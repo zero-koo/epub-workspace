@@ -639,9 +639,24 @@ The multi-reviewer pass surfaced these as below-the-line concerns. None block MV
 - **Search and global word-count** across a project.
 - **ACE by DAISY** accessibility validation on exported EPUBs (separate from authoring-tool a11y).
 
-### 11.C Open questions for the user
+### 11.C Resolved policy decisions (from open-questions pass)
 
-Recorded here as a checklist; will be batched and asked at the end of this revision pass before the spec is final.
+| Concern | Decision |
+|---|---|
+| Backup key model & access | Platform-managed encryption-at-rest (Neon + Vercel defaults). Restore-to-scratch operations require **two-person approval** (operator + approver) — process documented in `docs/runbooks/restore.md`. |
+| Signed-URL leak model | 15-minute signed URLs are acceptable as bearer tokens for MVP. Premium-manuscript flows can revisit by adding an authenticated streaming endpoint without changing the storage layout. |
+| epubcheck sandbox | Confirmed: isolated Fluid Compute function with no DB/Blob credentials and outbound network disabled (already baked, Decision #26). |
+| Account deletion | 30-day soft-delete → hard-delete cascade. Neon PITR retention configured to 5 days, giving a 35-day worst-case data lifetime after a deletion request. Restore-during-soft-delete is supported via the same two-person workflow. |
+| Per-user account quotas (initial) | 20 active projects · 3 concurrent imports · 30 exports/day · 5 GB total Blob storage · 50 epubcheck runs/day (across all projects per user). Numbers are configurable; revisited when paid tiers ship. |
+| Performance budgets (p95) | (a) Typing input-to-paint < **50 ms** on a 10 k-word chapter; (b) Export wall time < **30 s** on a 1 000-chapter book; (c) Live-preview re-render on chapter switch < **200 ms**. CI fails if any regresses by > 20%. |
+| Accessibility | WCAG 2.1 AA on the editor UI. `axe-core` gate in CI fails the build on AA violations. ACE-by-DAISY for exports is post-MVP (§11.B). |
+| Cross-browser matrix | Chromium + WebKit channels in Playwright (already in §9.1). Firefox added when first non-Chromium-specific bug ships. |
+| epubcheck version policy | Pin 5.x latest. Quarterly upgrade review. False-positive triage assigned on a release rotation; KNOWN_WARNINGS.md is the system of record. |
+| "Cleanly opens" acceptance | Each release: automated `ebook-convert` (Calibre headless) round-trip + manual checklist per reader app (no error dialog · first chapter renders · TOC navigable · cover visible) tracked in `RELEASE_CHECKLIST.md`. |
+| Manuscript-as-PII | Sensitive PII. Already baked into §10. Adds: any internal restore-from-backup operation involving a customer manuscript triggers an audit log entry AND a user email notification before access. |
+| Sweeper safety | The three-condition invariant in §3.3 (terminal status + 24 h age + advisory lock) is the contract. A regression test (long-running import + concurrent sweeper) is required (§9.1 row 5). |
+| RLS unset behavior | `current_user_id()` raises (Decision #21, already in §3.2). Loud failure surfaces bugs in dev/CI; no silent zero-row exposure path. |
+| Fixture provenance | Both `fixtures/synthetic/` and `fixtures/real/` (already in §9.2). |
 
 ---
 
