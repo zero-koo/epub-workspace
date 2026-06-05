@@ -63,13 +63,13 @@ Each module is plain TypeScript, framework-agnostic, and independently unit-test
 | `nav-writer` | TOC → `nav.xhtml` (with landmarks). |
 | `epub-zip` | Files dict → `.epub` Buffer with the EPUB-mandated layout (`mimetype` first, STORED, no extra fields; everything else DEFLATE). Owns the zip-layout invariant. |
 | `epub-validate` | Runs `epubcheck` (pinned jar version) against a `.epub` buffer; returns structured issues. **Runs in an isolated Fluid Compute function** (see §7) with no DB credentials and no Blob write tokens. |
-| `chapter-codec` | ProseMirror JSON ↔ EPUB XHTML. **Shared between browser preview and server export.** Pure; depends on an injected `{ parseXML, serializeXML }` adapter. Exposes `normalize(doc)` (the canonical-form normalizer used by the round-trip test) and `validate(doc)` (the server-side schema/attribute/bounds validator described in §6.2.1). |
+| `chapter-codec` | ProseMirror JSON ↔ EPUB XHTML. **Shared between browser preview and server export.** Pure; depends on an injected `{ parseXML, serializeXML }` adapter. Exposes `normalize(doc)` (the canonical-form normalizer used by the round-trip test) and `validateShape(doc)` (pure schema/attribute/bounds checks — node/mark allowlist, href scheme allowlist, document size/depth/length caps, prototype-pollution-safe parse). Cross-references to other tables (`image.src` UUIDs in `assets`) are validated by `chapter-ops.validateReferences(doc, project_id)` instead, which is impure by design. |
 | `chapter-migrations` | Versioned forward-migration chain (`doc_schema_version` v1 → v2 → …). Separate from `chapter-codec` so codec stays single-purpose. |
 | `xml-adapter` | Two implementations: `node-xml-adapter` (`fast-xml-parser` hardened with `ignoreDeclaration: true`, `processEntities: false`, no DTD) and `browser-xml-adapter` (`DOMParser`/`XMLSerializer`). Both expose the same `{ parseXML, serializeXML, canonicalizeXHTML }` interface. |
-| `chapter-ops` | Domain layer between server functions and `project-store`. Owns reorder-with-gapped-positions, draft toggling, restore-as-current vs restore-as-new-chapter, footnote integrity at split time. |
+| `chapter-ops` | Domain layer between server functions and `project-store`. Owns reorder-with-gapped-positions, draft toggling, restore-as-current vs restore-as-new-chapter, footnote integrity at split time, and `validateReferences(doc, project_id)` — the impure half of doc validation that cross-checks `image.src` UUIDs against `assets` rows. |
 | `project-store` | Postgres adapter for projects, chapters, autosaves, imports, exports, validation runs. Plain CRUD; no business logic. **Only Postgres caller** in the codebase (Marketplace lock-in escape hatch). |
 | `asset-store` | Vercel Blob adapter for binaries. Owns the upload-token minting policy in §5.1, §5.7. |
-| `epub-pending-sweeper` | Daily Vercel Cron. Deletes blobs under `projects/_pending/` matching the three-condition invariant in §3.3. Idempotent. |
+| `epub-pending-sweeper` | Daily Vercel Cron. Deletes blobs under `imports/_staging/` matching the three-condition invariant in §3.3. Idempotent. |
 | `validation-cache-sweeper` | Daily Vercel Cron. Evicts `validation_results` rows older than 30 days. |
 | `autosave-retention-sweeper` | Daily Vercel Cron. Enforces tiered autosave retention (see §6.3). |
 
@@ -109,6 +109,7 @@ projects                                       -- one book
   cover_asset_id  uuid → assets nullable
   source_import_asset_id uuid → assets nullable -- original uploaded .epub, if any
   project_version bigint NOT NULL DEFAULT 0     -- bumped by trigger on any chapter/metadata save; used for export idempotency
+  deleted_at      timestamptz nullable          -- soft-delete (§11.C). NULL = active; non-null = scheduled for hard-delete after 30d
   created_at      timestamptz
   updated_at      timestamptz
 
@@ -116,6 +117,7 @@ chapters                                       -- ordered list inside a project
   id                  uuid pk
   project_id          uuid → projects
   owner_id            uuid → users               -- denormalized from projects for RLS speed (kept in sync via trigger)
+  deleted_at          timestamptz nullable       -- denormalized from projects.deleted_at by the same trigger family
   position            integer                   -- gapped (1024, 2048…) for cheap reorders
   title               text
   doc                 jsonb                     -- ProseMirror JSON
@@ -124,12 +126,13 @@ chapters                                       -- ordered list inside a project
   word_count          integer                   -- cached
   is_draft            boolean DEFAULT false
   updated_at          timestamptz                -- human-facing only; NEVER used for concurrency checks
-  unique(project_id, position)
+  unique(project_id, position) WHERE deleted_at IS NULL
 
 chapter_autosaves                              -- bounded version log
   id              uuid pk
   chapter_id      uuid → chapters
   owner_id        uuid → users                   -- denormalized (trigger-maintained) for RLS
+  deleted_at      timestamptz nullable           -- denormalized; rows belonging to a soft-deleted project are hidden by RLS
   doc             jsonb
   doc_schema_version integer
   saved_at        timestamptz
@@ -139,6 +142,7 @@ assets                                         -- manifest of Blob objects
   id              uuid pk
   project_id      uuid → projects
   owner_id        uuid → users                   -- denormalized (trigger-maintained) for RLS
+  deleted_at      timestamptz nullable           -- denormalized
   kind            text                          -- 'cover' | 'image' | 'font' | 'source-epub' | 'export-epub'
   blob_path       text unique                   -- path inside Vercel Blob (private)
   content_type    text
@@ -166,11 +170,13 @@ exports
   id              uuid pk
   project_id      uuid → projects
   owner_id        uuid → users                   -- denormalized (trigger-maintained) for RLS
+  deleted_at      timestamptz nullable           -- denormalized
   status          text                          -- 'pending'|'packaging'|'validating'|'done'|'failed'|'superseded'
   options         jsonb                         -- { include_drafts, validate, ... }
   base_project_version  bigint                  -- snapshot token; see §8.4
-  asset_id        uuid → assets nullable        -- set when status='done'
+  asset_id        uuid → assets nullable        -- set when status='done' AND not superseded; superseded exports never gain an asset_id (see §8.4)
   validation      jsonb                         -- { errors[], warnings[], status: 'pass'|'fail'|'skipped-by-user'|'skipped-rate-limited' }
+  supplanted_by   uuid → exports nullable        -- forward pointer when status='superseded'
   started_at      timestamptz
   finished_at     timestamptz nullable
   error           text nullable
@@ -185,6 +191,19 @@ validation_runs                                 -- per-project daily run counter
   run_date        date                          -- YYYY-MM-DD in project owner's timezone (default UTC)
   run_count       integer NOT NULL DEFAULT 0
   primary key (project_id, run_date)
+
+audit_log                                       -- append-only operational audit log (§11.C manuscript-PII)
+  id              uuid pk
+  occurred_at     timestamptz NOT NULL DEFAULT now()
+  actor_role      text NOT NULL                 -- 'service_admin' | 'user' | 'system'
+  actor_id        uuid nullable                 -- the user_id when actor_role='user', else null
+  target_user_id  uuid → users nullable         -- user whose data was touched (e.g. restore-from-backup affected user)
+  target_resource text                          -- 'project' | 'export-epub' | 'source-epub' | ...
+  target_id       uuid nullable
+  action          text NOT NULL                 -- 'restore-from-backup' | 'soft-delete' | 'hard-delete' | 'transfer-ownership' | ...
+  notes           jsonb                         -- structured context (does NOT include manuscript content)
+  -- RLS: read-only to the affected user (`target_user_id = current_user_id()`) AND to service_admin role.
+  -- INSERTs only allowed via privileged role; no UPDATE/DELETE policy (append-only).
 ```
 
 ### 3.2 Row-Level Security
@@ -193,10 +212,23 @@ RLS is enabled on `projects`, `chapters`, `assets`, `chapter_autosaves`, `import
 
 **Denormalized owner column.** Every table denormalizes `owner_id` (kept in sync by a `BEFORE INSERT/UPDATE` trigger sourced from `projects.owner_id`). This removes the `EXISTS (SELECT 1 FROM projects...)` join from every RLS check — every policy is the same constant-time predicate `owner_id = current_user_id()`. The trigger is the single source of truth; application code never sets `owner_id` directly on child tables.
 
-**Per-table policy** (uniform shape):
-- `projects`: `owner_id = current_user_id()`
-- `chapters`, `assets`, `chapter_autosaves`, `exports`: `owner_id = current_user_id()` (denormalized column)
-- `imports`: `created_by = current_user_id()` (`owner_id` is meaningless until persist completes; `created_by` is set at upload-token mint time and is RLS-keyed instead)
+**Per-table policy** (uniform shape; soft-delete filter applies on read paths):
+- `projects`:
+  - `USING (owner_id = current_user_id() AND (deleted_at IS NULL OR current_setting('app.include_deleted', true) = 'true'))`
+  - `WITH CHECK (owner_id = current_user_id())` — users cannot transfer ownership; the OLD/NEW comparison is enforced by an additional `BEFORE UPDATE` trigger that rejects `OLD.owner_id IS DISTINCT FROM NEW.owner_id` unless the executing role is the privileged `service_admin` role (used by a future account-transfer feature; not exposed to MVP authors).
+- `chapters`, `assets`, `chapter_autosaves`, `exports`: `USING (owner_id = current_user_id() AND deleted_at IS NULL)` plus `WITH CHECK (owner_id = current_user_id())`. The `deleted_at` column is denormalized from `projects.deleted_at` by the same trigger family that maintains `owner_id`.
+- `imports`: `USING (created_by = current_user_id())` plus `WITH CHECK (created_by = current_user_id())`. `created_by` is set at upload-token mint time and is RLS-keyed instead of `owner_id` (since `project_id` is null during the awaiting-upload window).
+
+**Trash / soft-delete escape hatch.** A "Trash" surface for the user requires reading soft-deleted projects. The session sets `SET LOCAL app.include_deleted = 'true'` for the duration of the trash-list / restore-from-trash transaction. The flag is `LOCAL`-scoped so it cannot leak across requests. Other RLS-protected operations (write paths, child-table reads) never see soft-deleted rows regardless of this flag.
+
+**Ownership transfer.** Not in MVP (per §11.B). When it lands as part of the collab sub-project, an `AFTER UPDATE OF owner_id ON projects` cascade trigger must rewrite `owner_id` on every child row (chapters, assets, chapter_autosaves, exports) in the same transaction; otherwise RLS will momentarily hide the moved data from the new owner. The trigger pattern is recorded here so the MVP shape is future-compatible.
+
+**Roles & RLS bypass.** Three Postgres roles in MVP:
+- `editor_app` — used by Fluid Compute server functions. RLS is `FORCE`d for this role; every query must `SET LOCAL app.current_user_id`. This is the user-facing data plane.
+- `service_admin` — used by the sweepers, the audit-log writer, the ownership-transfer trigger, and the restore-from-backup tooling. Has `BYPASSRLS`. Never holds outbound network credentials; only used inside dedicated sweeper / cron functions.
+- Neon platform / system roles — used by autovacuum, health checks, the startup pool-config check. `BYPASSRLS` (platform default).
+
+The MVP application connection pool uses `editor_app`; sweepers connect via a separate pool that uses `service_admin`. Mixing roles on the same pool is disallowed.
 
 **`current_user_id()` semantics:**
 - Resolves a session-scoped Postgres setting `app.current_user_id`.
@@ -219,15 +251,17 @@ projects/{project_id}/fonts/{asset_id}.{ext}
 projects/{project_id}/exports/{ts}-{asset_id}.epub
 ```
 
-**Paths created by import** (assets stay at the staging path even after the import transaction commits; the path is the asset's permanent location):
+**Paths created by import.** Blobs are uploaded to a transient `_staging/` prefix and a Postgres `assets` row inserted in stage 5 records the same path as the permanent location. Naming convention:
 
 ```text
-projects/_pending/{import_id}/source.epub
-projects/_pending/{import_id}/images/{n}.{ext}
-projects/_pending/{import_id}/fonts/{n}.{ext}
+imports/_staging/{import_id}/source.epub          -- during upload + parse (sweeper-eligible if abandoned)
+imports/_staging/{import_id}/images/{n}.{ext}
+imports/_staging/{import_id}/fonts/{n}.{ext}
 ```
 
-Blob paths are immutable references — promoting an asset to "final" means inserting an `assets` row that points at the staging path inside the import transaction (§5.2 stage 5). The `epub-pending-sweeper` cron only deletes a `_pending/{import_id}/...` blob when **all three** of the following hold:
+The `_staging/` prefix is **operationally meaningful**: any blob under `imports/_staging/` that no `assets` row references is a candidate for sweep. A blob remains under `imports/_staging/` even after stage 5 commits — Blob paths are immutable references, and rewriting the path would either require a copy (cost) or a delete-and-recreate (race). The `assets` row's path serves as the public reference; the directory name is internal-implementation detail. We document this so future maintainers don't read "_staging" and assume the blob is transient.
+
+The `epub-pending-sweeper` cron only deletes an `imports/_staging/{import_id}/...` blob when **all three** of the following hold:
 
 1. No `assets` row references it,
 2. The associated `imports.status` is in a **terminal** state — `'failed'`, or `'done'` with `project_id IS NULL` (a no-op import), or no `imports` row exists at all,
@@ -272,7 +306,7 @@ Default: a single-canvas writing surface (wide column, focused writing). A toolb
 
 ### 4.3 Preview pane
 
-Renders the current chapter via the browser adapter of `chapter-serializer` into a sandboxed iframe. The iframe is served from a **dedicated origin** (e.g. `preview.<host>`) and uses `sandbox` without `allow-scripts`. CSP on the preview origin blocks all script. See §7.
+Renders the current chapter via `chapter-codec` (with the injected `browser-xml-adapter`) into a sandboxed iframe. The iframe is served from a **dedicated origin** (e.g. `preview.<host>`) and uses `sandbox` without `allow-scripts`. CSP on the preview origin blocks all script. See §7.
 
 ---
 
@@ -289,7 +323,7 @@ Browser                                      Server
                                              ┌──────────────────────────────────────┐
                                              │ Mints a @vercel/blob client token    │
                                              │ scoped to:                            │
-                                             │   pathname = projects/_pending/        │
+                                             │   pathname = imports/_staging/        │
                                              │              {import_id}/source.epub  │
                                              │   allowOverwrite = false              │
                                              │   addRandomSuffix = false             │
@@ -303,10 +337,17 @@ Browser                                      Server
 2. POST import.begin({ import_id })
                                              ┌──────────────────────────────────────┐
                                              │ Re-stream the uploaded blob, recompute│
-                                             │ server_sha256. Reject if mismatch     │
-                                             │ with client_sha256 (TOCTOU defense).  │
-                                             │ Revoke further write tokens to the    │
-                                             │ path (effectively immutable).         │
+                                             │ server_sha256. On mismatch:           │
+                                             │   UPDATE imports SET status='failed', │
+                                             │     upload_token_revoked=true,        │
+                                             │     error='sha256 mismatch'           │
+                                             │   (no parse, no async worker)         │
+                                             │   The blob is now eligible for sweep  │
+                                             │   per §3.3 condition 2 (terminal      │
+                                             │   status). Client gets 409 with the   │
+                                             │   structured reason.                  │
+                                             │ On match, revoke further write tokens │
+                                             │ to the path (effectively immutable). │
                                              │ Idempotency: if (created_by,          │
                                              │   server_sha256) maps to an existing  │
                                              │   'done' import on this user, return  │
@@ -318,9 +359,14 @@ Browser                                      Server
 ```
 
 **Why the two-step upload pattern:**
-- Client uploads directly to Blob (no proxy through Fluid Compute → no 80 MB streaming cost on the server) but only with a token that pins path, size, and expiry. A malicious client cannot overwrite another user's `_pending/` blob or write to arbitrary paths.
+- Client uploads directly to Blob (no proxy through Fluid Compute → no 80 MB streaming cost on the server) but only with a token that pins path, size, and expiry. A malicious client cannot overwrite another user's `imports/_staging/` blob or write to arbitrary paths.
 - The server **re-hashes** the bytes after upload and compares to the client-asserted hash. A racing-replace attack (modify bytes between upload and parse) fails the check. After re-hashing, the path's write tokens are revoked so the bytes are effectively immutable.
 - The `imports` row's idempotency key uses the **server-computed** `server_sha256`, never the client's claim.
+
+**Double-click / retry semantics.** The user double-clicks "Upload" → two `import.create_upload` calls succeed in parallel, each returns a distinct `import_id` and a distinct upload path. Both client uploads complete, both `import.begin` calls fire, both rehash to the same `server_sha256`. Inside `import.begin`:
+- The first to UPDATE `imports SET server_sha256 = ...` wins.
+- The second hits the partial unique constraint `unique(created_by, server_sha256) WHERE server_sha256 IS NOT NULL`. The constraint violation is caught and reconciled: the second row is marked `status='failed'`, `error='duplicate of <first_import_id>'`, its blob becomes sweep-eligible, and the server returns the first row's `import_id` to the client (idempotent retry behavior — the user sees one import, not two).
+- If the first import is still in a non-terminal state when the second fires, the second just polls the first's status via the returned `import_id`.
 
 ### 5.2 Server stages
 
@@ -330,9 +376,9 @@ Each stage updates `imports.status` so the client can render progress.
 |---|---|---|---|
 | 1 | **Stream-open archive** | Stream-unzip into memory enforcing three caps: total uncompressed ≤ 200 MB, per-entry compression ratio ≤ 100×, entry count ≤ 10 000. Reject any entry whose normalized path escapes the archive root. Validate `mimetype` entry, container.xml. | Hard fail (zip bomb, path traversal, bad container). |
 | 2 | **Read package** | OPF parsed with `fast-xml-parser` (`ignoreDeclaration: true`, `processEntities: false`, no DTD). Detect DRM via `META-INF/encryption.xml`: any non-obfuscation algorithm → hard-fail "DRM-protected, cannot import". Reject manifest items with the `remote-resources` property. | Hard fail. |
-| 3 | **Convert chapters** | Each spine XHTML → ProseMirror JSON via `chapter-serializer` (node adapter). Lossy nodes are downgraded to `paragraph` and recorded as warnings. Strip MediaOverlays / fixed-layout metadata / scripted content with warnings. | Soft fail per chapter. |
-| 4 | **Extract assets, de-obfuscate fonts** | Upload manifest entries to staging prefix `projects/_pending/{import_id}/...`. Apply IDPF + Adobe font de-obfuscation when `encryption.xml` declares it. SVG sanitized via DOMPurify with `USE_PROFILES: { svg: true, svgFilters: true }`. Unsupported MIME → skip + warn. | Soft fail per asset. |
-| 5 | **Persist** | One Postgres transaction: insert `projects` (with `source_import_asset_id` pointing at the staging source.epub), `chapters` (with `doc_schema_version`), and `assets` rows recording the final blob paths (which remain at the `_pending` paths — paths are immutable refs, the sweeper only deletes paths *not* referenced by any `assets` row). Update `imports.status='done'`. | Hard fail: TX rollback. Orphaned blobs in `_pending/` are cleaned up by the daily sweeper. |
+| 3 | **Convert chapters** | Each spine XHTML → ProseMirror JSON via `chapter-codec` (with `node-xml-adapter`). Lossy nodes are downgraded to `paragraph` and recorded as warnings. Strip MediaOverlays / fixed-layout metadata / scripted content with warnings. After conversion, run `chapter-codec.validateShape(doc)` on each chapter; phase-B `validateReferences` runs in stage 5 instead. | Soft fail per chapter. |
+| 4 | **Extract assets, de-obfuscate fonts** | Upload manifest entries to staging prefix `imports/_staging/{import_id}/...`. Apply IDPF + Adobe font de-obfuscation when `encryption.xml` declares it. SVG sanitized via DOMPurify with `USE_PROFILES: { svg: true, svgFilters: true }`. Unsupported MIME → skip + warn. | Soft fail per asset. |
+| 5 | **Persist** | One Postgres transaction: insert `projects` (with `source_import_asset_id` pointing at the staging source.epub), `chapters` (with `doc_schema_version`), and `assets` rows recording the final blob paths (which remain at the `_pending` paths — paths are immutable refs, the sweeper only deletes paths *not* referenced by any `assets` row). Update `imports.status='done'`. | Hard fail: TX rollback. Orphaned blobs in `imports/_staging/` are cleaned up by the daily sweeper. |
 
 ### 5.3 EPUB 2 → 3 internal upgrade
 
@@ -358,7 +404,7 @@ When `imports.status` reaches `done`, the UI shows:
 
 ### 5.6 Source archive retention
 
-The original imported `.epub` stays in Blob at the staging path `projects/_pending/{import_id}/source.epub` (referenced from an `assets` row of `kind='source-epub'`, so the sweeper leaves it alone) while the project is active. It is deleted only when the project itself is deleted. This enables a future "compare to original" feature and lets us re-import on a future serializer bugfix.
+The original imported `.epub` stays in Blob at the staging path `imports/_staging/{import_id}/source.epub` (referenced from an `assets` row of `kind='source-epub'`, so the sweeper leaves it alone) while the project is active. It is deleted only when the project itself is deleted. This enables a future "compare to original" feature and lets us re-import on a future serializer bugfix.
 
 ### 5.7 In-editor asset upload (images, fonts, cover)
 
@@ -394,17 +440,26 @@ Distinct from `.epub` import: when an author inserts an image mid-chapter or upl
                                             │   (decompression-bomb defense)       │
                                             │ For SVG: DOMPurify with              │
                                             │   USE_PROFILES:{svg:true,svgFilters: │
-                                            │   true}, then re-serialize and       │
-                                            │   overwrite the blob with the clean  │
-                                            │   version (or rasterize to PNG)      │
+                                            │   true}, re-serialize, then write    │
+                                            │   the CLEAN bytes to a FRESH path    │
+                                            │   (projects/{project_id}/images/     │
+                                            │   {asset_id}-sanitized.svg) using    │
+                                            │   the server's service credential.   │
+                                            │   The original upload path is        │
+                                            │   deleted in the same TX. Avoids the │
+                                            │   overwrite-after-revoke contradict- │
+                                            │   tion entirely.                     │
                                             │ Revoke upload token; INSERT assets   │
-                                            │ row only after all checks pass       │
+                                            │ row pointing at the SANITIZED path,  │
+                                            │ only after all checks pass           │
                                             └──────────────────────────────────────┘
 ```
 
 **Asset serving:**
 - Editor reads assets via signed Blob URLs (15-min TTL, same as exports).
-- Assets are **never** served from the editor origin — they go through `assets.<host>` (separate eTLD+1) with `Content-Disposition: attachment` for fonts and `X-Content-Type-Options: nosniff` for everything. Polyglot files cannot be reinterpreted as scripts under the editor origin.
+- Assets are **never** served from the editor origin — they go through `assets.<eTLD+1>` (separate eTLD+1) with `X-Content-Type-Options: nosniff` and `Cross-Origin-Resource-Policy: cross-origin` on every response. Polyglot files cannot be reinterpreted as scripts under the editor origin.
+- **Fonts** are served WITHOUT `Content-Disposition: attachment` (which would defeat `@font-face`). Instead, `Cross-Origin-Resource-Policy: cross-origin` + explicit `Access-Control-Allow-Origin: https://preview.<eTLD+1>` (with `Vary: Origin`) lets the preview iframe load fonts via `@font-face`. Non-font kinds (images) use the same CORP header; `<img>` no-CORS loads work without explicit ACAO.
+- **Cross-origin policy file** at `assets.<eTLD+1>/.well-known/...` defines the ACAO allowlist so the policy is auditable.
 
 ---
 
@@ -433,20 +488,42 @@ ProseMirror change → local pending doc → debounce 800 ms OR
 
 ### 6.2 Concurrency & crash recovery
 - **Optimistic concurrency** via the monotonic `chapters.version` column. Client sends the value it loaded; server's UPDATE is conditional on `version=:base_version` and increments it atomically. 0 rows affected → 409 stale. UI surfaces a non-destructive banner: "This chapter changed in another tab. Reload to continue or keep editing locally and merge." (`updated_at` is human-facing only and is never used as a concurrency token — same-millisecond saves are not a race because `version` advances per UPDATE.)
-- **IndexedDB crash buffer.** The pending doc is mirrored to IndexedDB on every transaction, along with the `version` it was based on. On reopen, the client compares local `version` against the server's current `version` and, when different, asks: "Restore unsaved changes from 14:32?" The decision is made by a pure function `shouldOfferRestore({ localDoc, localVersion, localTs, serverDoc, serverVersion }) → boolean` that is unit-tested directly (see §9.1).
+- **IndexedDB crash buffer.** The pending doc is mirrored to IndexedDB on every transaction, along with the `version` it was based on. On reopen, the client compares local `version` against the server's current `version` and, when different, asks: "Restore unsaved changes from 14:32?" The decision is made by a pure function `shouldOfferRestore({ localDoc, localVersion, localTs, serverDoc, serverVersion }) → boolean` that is unit-tested directly (see §9.1). **Pinned decision matrix** (test cases are derived directly from this table):
+
+  | localDoc | localVersion | serverDoc | serverVersion | Decision |
+  |---|---|---|---|---|
+  | null | — | — | — | `false` (nothing to restore) |
+  | present | null | present | any | `true` (local edits never saved — strongest case) |
+  | present | V | present | V | `false` (in sync; local has no unsaved edits) |
+  | present | V | present | V (same value, but local doc differs from server doc) | `true` (unsaved edits since the last successful save) |
+  | present | V | present | V+k (server ahead) | `true` AND show a "another tab/device saved newer changes" notice; restoring writes a new autosave under `source='manual'` so the user's local work isn't lost |
+  | present | V | present | V−k (impossible under monotonic version) | `true` AND log a structured anomaly; treat as the V+k case for UX |
+  | present | V | null (server row missing) | — | `true` AND show "your project was deleted on another device — restore as a new project?" |
 - **Per-chapter saves** — a failure in one chapter does not block another. Metadata + cover changes use a separate `project.save` with the same pattern.
 
 ### 6.2.1 Server-side document validation
 
-Every `chapter.save` and `project.save` runs the incoming `jsonb` through `chapter-codec.validate(doc)` **before** the UPDATE. The validator:
+Validation is split into two phases — **pure shape** and **impure references** — so that `chapter-codec` stays a pure module.
+
+**Phase A — `chapter-codec.validateShape(doc)` (pure):** runs on every `chapter.save`, `project.save`, and at the import path's stage 3 output (since stage 3 happens before `assets` rows exist).
 
 - **Schema enforcement** — rejects any node or mark type outside the MVP schema (§3.4). Unknown types do not silently round-trip.
-- **Attribute allowlist** — `link.href` must match `^(https?:|mailto:)` (case-insensitive). `javascript:`, `data:`, and other schemes are rejected. `image.src` must be a UUID matching an `assets` row owned by the same project.
+- **Attribute allowlist (shape only)** — `link.href` must match `^(https?:|mailto:)` (case-insensitive). `javascript:`, `data:`, and other schemes are rejected. `image.src` must be a syntactically-valid UUID (cross-table membership is checked in phase B).
 - **Bounds** — total serialized JSON size ≤ 2 MB; nesting depth ≤ 32; total text content ≤ 250 000 characters (~50 k words). A chapter exceeding these is rejected and the UI prompts the author to split it.
-- **Prototype pollution** — JSON is parsed with a reviver that strips keys named `__proto__`, `constructor`, `prototype` at every level. (`fastest-validator`-style hot path; alternative: `JSON.parse(s, reviver)` followed by recursive sanitization.)
+- **Prototype pollution defense (concrete contract):** the parser unconditionally strips keys whose name (string-compared) equals `__proto__`, `constructor`, or `prototype` — regardless of the value type at that key, regardless of whether the container is an array or object, recursively across every level. Output objects are `Object.create(null)`-rooted so they cannot inherit a polluted `Object.prototype` even by accident. **Required failing tests** (both in §9.1):
+  - `{"attrs": {"__proto__": {"polluted": true}}}`
+  - `{"content": [{"attrs": {"constructor": {"prototype": {"x": 1}}}}]}`
+  - `[{"__proto__": [{"foo": 1}]}]` (array containers)
+  - `{"attrs": {"prototype": {"y": 2}}}` (string-keyed prototype, plain object)
 - **Ruby + footnote integrity** — `footnote` mark IDs must reference a `footnote_block` in the same doc; orphan refs are rejected.
 
-The validator is a pure function and is unit-tested per §9.1. The same validator runs on the import path (stage 3 output before persistence in stage 5), so any doc that reaches Postgres has already passed validation regardless of how it got there.
+**Phase B — `chapter-ops.validateReferences(doc, project_id)` (impure):** runs **after** `validateShape` and **after** the import transaction's stage 5 (or before each `chapter.save` commits, inside the same TX). It:
+
+- Cross-checks every `image.src` UUID against `assets` rows where `assets.project_id = project_id AND assets.kind IN ('image','cover')`. Orphan refs are rejected.
+- On import, runs inside the stage-5 transaction *after* the `assets` rows are inserted but *before* the `chapters` rows are inserted, so the references-check sees the newly-inserted manifest. Failure → TX rollback.
+- On `chapter.save`, runs inside the save TX after the UPDATE's `RETURNING`; on failure the TX is rolled back and the client gets a structured error listing the orphan refs.
+
+Both phases run on the import path: phase A on stage-3 output, phase B inside stage 5. Any doc that reaches Postgres in a committed state has passed both.
 
 ### 6.3 Tiered retention
 
@@ -481,7 +558,7 @@ Per-chapter History modal lists timestamped autosaves with source labels (`autos
 | Direct-to-Blob upload tokens (§5.1, §5.7) | Client tokens are scoped to a specific pathname, max byte size, no-overwrite, no-random-suffix, and 10-minute expiry. Server re-hashes the bytes after upload and revokes further write tokens before parsing — TOCTOU defense. Idempotency keys use the **server-computed** hash, never the client's claim. |
 | Server-side ProseMirror schema validation (§6.2.1) | `chapter-codec.validate(doc)` runs on every `chapter.save` and on stage-3 import output. Enforces node/mark allowlist, `link.href` scheme allowlist (`http`/`https`/`mailto:` only), `image.src` must be a UUID of a same-project asset, 2 MB / 32-deep / 250 k-char bounds, and prototype-pollution-safe parse. |
 | In-editor asset upload validation (§5.7) | Magic-byte sniff (not Content-Type), MIME allowlist, per-kind size caps, 50 MP pixel-dimension cap for rasters (image-bomb defense), DOMPurify on SVG before storage. Assets served from a separate `assets.<host>` origin with `nosniff` + `Content-Disposition: attachment` for fonts; polyglot files cannot be reinterpreted under the editor origin. |
-| Preview iframe origin deployment | `preview.<eTLD+1>` is a **genuinely separate Vercel project** (distinct deployment, distinct domain — not just a rewrite/path), so it lives at a different eTLD+1 from the editor. Editor session cookies are scoped to the editor origin's eTLD+1 and cannot be read from preview. CSP on the preview origin: `default-src 'self'; script-src 'none'; style-src 'unsafe-inline'; img-src data: blob: https:; font-src data: blob:; frame-ancestors editor.<host>`. |
+| Preview iframe origin deployment | `preview.<eTLD+1>` is a **genuinely separate Vercel project** (distinct deployment, distinct domain — not just a rewrite/path), so it lives at a different eTLD+1 from the editor. Editor session cookies are scoped to the editor origin's eTLD+1 and cannot be read from preview. CSP on the preview origin: `default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src 'self' https://assets.<eTLD+1> data: blob:; font-src 'self' https://assets.<eTLD+1> data: blob:; frame-ancestors https://editor.<eTLD+1>; connect-src 'none'; base-uri 'none'; form-action 'none'`. The narrow `img-src`/`font-src` allowlist eliminates the tracking-pixel beacon vector even if a malicious doc bypasses `validateShape`. |
 | `epubcheck` JVM sandboxing | `epub-validate` runs in a **separate Fluid Compute function** ("epubcheck-runner") with no DB credentials, no Blob write tokens, and `NODE_OPTIONS` / function env that disables outbound network. It receives a buffer over RPC, returns issues. A worst-case JVM exploit in epubcheck cannot reach Postgres or Blob. |
 | Account-level abuse quotas | Per-user caps enforced at the application layer: max active projects, max concurrent imports, max daily exports, max total Blob bytes. Specific numbers in §11.A. epubcheck has both per-project AND per-user daily caps so an attacker creating many projects cannot bypass the limit. |
 | ProseMirror JSON DoS | 2 MB / 32-deep / 250 k-char caps in `chapter-codec.validate()` (§6.2.1). `__proto__` / `constructor` / `prototype` keys stripped during parse. |
@@ -500,11 +577,14 @@ Browser                                      Server
 1. Open Export dialog → choose options (include_drafts, validate)
 2. POST export.begin(project_id, options)
                                              ┌──────────────────────────────────────┐
+                                             │ Read projects.project_version, set as │
+                                             │   base_project_version on the new row │
                                              │ Idempotency key =                     │
-                                             │   sha256(project_id, project.updated_at, options) │
-                                             │ Identical request returns existing    │
-                                             │ export_id. One active export per      │
-                                             │ project at a time.                    │
+                                             │   sha256(project_id,                  │
+                                             │          base_project_version,        │
+                                             │          options)                     │
+                                             │ Same key → existing export_id; new    │
+                                             │ key → supersede rule in §8.4          │
                                              └──────────────────────────────────────┘
 3. poll/SSE export.status(export_id)
 4. on done → show signed download URL + validation summary
@@ -515,7 +595,7 @@ Browser                                      Server
 | # | Stage | Module | Notes |
 |---|---|---|---|
 | 1 | **Read** | `project-store` | Read-only PG TX snapshots project + chapters + assets. RLS enforces ownership. |
-| 2 | **Serialize chapters** | `chapter-serializer` (node adapter) | Same code path as live preview. Forward-migrates docs older than current `doc_schema_version`. |
+| 2 | **Serialize chapters** | `chapter-codec` (with `node-xml-adapter`); `chapter-migrations` forward-migrates docs older than current `doc_schema_version` first | Same code path as live preview. |
 | 3 | **Package** | `epub-build` | Synthesizes `container.xml`, OPF3 (manifest + spine + Dublin Core), `nav.xhtml` (TOC + landmarks), pulls images/fonts from Blob. |
 | 4 | **Zip** | `epub-build` | `mimetype` first, STORED (uncompressed, no extra fields); everything else DEFLATE. EPUB-spec-mandated layout. |
 | 5 | **Validate** | `epub-validate` | sha256(buffer) keys `validation_results` cache (server-internal; never exposed by hash to clients — clients only see validation via `exports.export_id` they already own). Miss → run `epubcheck` subject to per-project daily cap (default 50). Cap-hit → status `done`, validation `'skipped-rate-limited'`. |
@@ -533,9 +613,11 @@ Browser                                      Server
 - **Snapshot reads.** An export started at `base_project_version = V` always reads from that snapshot. Edits during the run do not affect the artifact.
 - **One in-flight per project.** A second `export.begin` while one is running:
   - Same `base_project_version` AND same `options` → returns the existing `export_id` (idempotent retry, no new work).
-  - Different `base_project_version` OR different `options` → the in-flight export's `status` is moved to `'superseded'` (it still finishes packaging but its `asset_id` is not surfaced), and a new export begins. The author is *not* blocked behind a stale version.
-  - This rule is implementable as a single `INSERT … ON CONFLICT (project_id) WHERE status IN ('pending','packaging','validating') DO UPDATE SET status='superseded' RETURNING ...` followed by the new `INSERT`.
-- **Status fetch.** Calling `export.status` on a completed export mints a fresh signed download URL (15-min TTL). On a superseded export, it returns the supersession marker plus the `export_id` of the export that supplanted it, so a stale client can follow the chain forward.
+  - Different `base_project_version` OR different `options` → the in-flight export's `status` is moved to `'superseded'` and a new export begins. Implementable as a single `INSERT … ON CONFLICT (project_id) WHERE status IN ('pending','packaging','validating') DO UPDATE SET status='superseded', supplanted_by=:new_id RETURNING ...` followed by the new `INSERT`.
+- **Worker behavior on supersession.** The export worker checks `exports.status` at the start of each stage. On observing `'superseded'`, it **aborts before stage 6** — no Blob upload, no `assets` row, no orphan artifact. (If it has already committed stage 6 in a race, the immediately-following check inside the same TX rolls back the upload + `assets` row.) This means a superseded export's `asset_id` is always `NULL` by construction.
+- **Status fetch.** Calling `export.status` on a completed export mints a fresh signed download URL (15-min TTL). On a superseded export, it returns `{ status: 'superseded', supplanted_by: <new_export_id> }`.
+- **Client UX contract.** A client polling a superseded export **must auto-redirect** its progress UI to `supplanted_by` and continue polling from there. From the author's point of view, the second "Export" click subsumes the first — they see one continuous progress sequence, not two competing ones. (This is a single-sentence client contract; the spec records it here so it cannot drift.)
+- **Double-click race.** Two rapid `export.begin` calls with the same `base_project_version` and `options` produce the same idempotency key → second call returns the first's `export_id`. No supersession occurs.
 
 ### 8.5 Exports list
 
@@ -549,15 +631,17 @@ Project view shows the last N exports with timestamp + validation summary; the a
 
 | Layer | Tool | What it proves |
 |---|---|---|
-| Pure modules (`epub-parse`, `epub-build`, `chapter-codec`, `chapter-migrations`) | Vitest | Unit tests against fixture .epubs. Round-trip asserts `normalize(parse(build(parse(buf)))) === normalize(parse(buf))` where `normalize()` is `chapter-codec.normalize(doc)` — a committed canonical form (sorted mark order, adjacent text-node coalescing, empty paragraphs stripped). Normalizer is part of the module's public API and is itself unit-tested. |
-| Serializer cross-platform parity | Vitest + jsdom + node | Same fixture doc serialized by browser adapter and node adapter, both run through `canonicalizeXHTML()` (sorted attributes, fixed self-closing form, LF newlines, NFC text, normalized entity escaping), then asserted byte-equal. The canonicalization step is shared by both adapters and is itself unit-tested. |
+| Pure modules (`epub-parse`, `epub-build`, `chapter-codec`, `chapter-migrations`) | Vitest + `fast-check` (property) | Round-trip: `normalize(parse(build(parse(buf)))) === normalize(parse(buf))`. The `normalize()` function itself is tested against **three laws**: (1) idempotence `normalize(normalize(x)) === normalize(x)`, (2) congruence with the semantic equivalence relation `eq(a,b) ⇒ normalize(a) === normalize(b)`, (3) preservation `eq(x, normalize(x))`. Properties exercised via fast-check generators over the §3.4 schema. |
+| Serializer cross-platform parity | Vitest + jsdom + node | Same fixture run through both XML adapters + `canonicalizeXHTML()` is byte-equal. `canonicalizeXHTML()` itself is golden-tested against `(input XHTML, expected canonical XHTML)` pairs covering attribute reordering, NFC normalization, self-closing form, and entity escaping; plus a roundtrip law `parse(canon(serialize(parse(x)))) ≡ parse(x)` under DOM equivalence. |
 | Security regressions | Vitest | Zip bomb, path traversal, XXE OPF, billion laughs OPF, malicious SVG, DRM EPUB — each produces expected hard-fail or sanitized output. |
 | Storage adapters (`project-store`, `asset-store`) | Vitest + ephemeral Neon branch + local Blob emulator | RLS verified as a parametrized matrix: every RLS-protected table × `{SELECT, INSERT, UPDATE, DELETE}` × actor `{owner, stranger, unset-current-user-id}`. The `unset` case must `RAISE EXCEPTION` (per §3.2), not silently return zero rows. Includes a regression test that a reused pgbouncer connection cannot inherit a prior request's `app.current_user_id`. |
-| Server functions (`import.*`, `export.*`, `chapter.save`) | Vitest + supertest-style invocation | Full pipelines including partial-failure recovery (PG rollback + sweeper leaves no orphans). **Test seam:** every stage transition is an atomic `UPDATE imports/exports SET status=...` AND emits a NOTIFY event. Tests `await` the NOTIFY (no `waitFor` retry loops). A test-only `import._advanceToStage(id, target)` runs in-process for stage-isolation tests. |
+| Server functions (`import.*`, `export.*`, `chapter.save`) | Vitest + supertest-style invocation | Full pipelines including partial-failure recovery (PG rollback + sweeper leaves no orphans). **Test seam:** every stage transition is an atomic `UPDATE imports/exports SET status=...` AND emits a NOTIFY event. Tests `await` the NOTIFY (no `waitFor` retry loops). A test-only `import._advanceToStage(id, target)` runs in-process for stage-isolation tests; it is guarded by `if (process.env.NODE_ENV !== 'test') throw`. A CI step greps the production bundle and fails if the `_advanceToStage` symbol appears. Also covers: two-tab race (concurrent saves → 409 on the second), export supersede race (asserts `supplanted_by` chain + no orphan `assets` row on the superseded export), quota just-under/just-over for each of 5 quotas, audit-log row + email dispatch on restore-from-backup. |
 | End-to-end | Playwright (chromium + webkit channels) | (1) blank → type → export opens in Calibre; (2) import → edit → re-export round-trips; (3) tab-close mid-edit (Playwright `context.close({force:true})`) → reopen → recover prompt fires (Playwright tests only the prompt wiring; the *decision logic* is covered by a Vitest unit test of the pure `shouldOfferRestore({ localDoc, localVersion, localTs, serverDoc, serverVersion })` function described in §6.2). |
 | Visual regression (preview iframe) | Playwright + Chromatic/Percy | Snapshot the preview iframe rendering each fixture chapter. Catches serializer or stylesheet drift undetectable by HTML diff. |
-| Accessibility | axe-core inside the editor + preview iframe | Asserts heading order, image-alt presence, ruby semantics. WCAG scope decided per §11.A. |
-| Validity (external) | `epubcheck` CLI (pinned version) | `epubcheck.jar` is committed to the repo at a pinned major.minor (current target: 5.x; revisit per §11.policy). Every export-flow test asserts zero errors. Expected warnings live in `KNOWN_WARNINGS.md` as structured `{rule_id, fixture, reason}` entries. Adding to the snapshot requires PR justification; an `epubcheck` upgrade is a deliberate change recorded in the decision log. |
+| Accessibility | axe-core inside the editor + preview iframe | **Editor surface:** WCAG 2.1 AA gate in CI (build fails on AA violations); allowlist entries in `axe-allowlist.json` require PR justification. **Preview iframe:** axe-core configured at **AA-document-only** (heading order, image-alt presence, ruby `<rt>`/`<rb>` semantics, language attributes) — chrome controls (toolbar, sidebar) are out of scope inside the preview since the preview is rendering author content, not editor chrome. |
+| Validity (external) | `epubcheck` CLI (pinned version) | `epubcheck.jar` is committed to the repo at a pinned major.minor (current target: 5.x; revisit per §11.policy). Every export-flow test asserts zero errors. Expected warnings live in `KNOWN_WARNINGS.md` as structured `{rule_id, fixture, reason}` entries. Adding to the snapshot requires PR justification; an `epubcheck` upgrade is a deliberate change recorded in the decision log. Per-test timeout: 60 s per `epubcheck` invocation. |
+| Performance budgets | Vitest perf-harness + dedicated self-hosted runner | Three p95 targets from §11.C (typing < 50 ms, export < 30 s/1000-ch, preview re-render < 200 ms) enforced as: N ≥ 30 trials, **trimmed mean** of the middle 80% reported, baseline = rolling 7-day median on `main`. The gate is **two-condition**: `p95 > absolute budget` **AND** `median > 1.2× rolling baseline`. Single-condition trips do not fail CI (avoids noise-flap). On trip, CI labels the PR `perf-regression` and blocks merge until an owner ack is appended. |
+| Soft-delete lifecycle | Vitest + ephemeral Neon branch | (a) soft-deleted project hidden from default library list; (b) reachable via the trash flow with `SET LOCAL app.include_deleted = 'true'`; (c) restore returns the project to active and clears `deleted_at` cascade through child tables; (d) hard-delete sweeper fires at `deleted_at + 30d` and removes all associated rows + blobs (verified against an inventory check); (e) PITR retention configured to 5 days so 35-day worst-case is enforced at the platform layer. |
 | Reader-app smoke | Manual on release | Sample export opens cleanly in Apple Books, Calibre, Google Play Books. Tracked in release checklist. |
 
 ### 9.2 Fixture EPUBs in the repository
@@ -583,7 +667,11 @@ Two directories: `fixtures/synthetic/` (generated by the build pipeline — fast
 **Real (public-domain):**
 - `real/gutenberg-kr-short.epub`, `real/gutenberg-en-short.epub` — small Project Gutenberg EPUBs (curated by hand)
 - `real/wikisource-kr-classical.epub` — Wikisource Korean classical text with Hanja
-- Two or three more added as we encounter real-world incompatibilities, with `fixtures/real/README.md` recording source URLs and licenses
+- Two or three more added as we encounter real-world incompatibilities. **License manifest enforcement:** `fixtures/real/LICENSES.yaml` lists every `.epub` with `{ filename, source_url, license_spdx, attribution }`. A CI step (`scripts/check-fixture-licenses.ts`) walks `fixtures/real/` and fails the build if any `.epub` is missing from the manifest or any manifest entry references a missing file.
+
+**Synthetic generator reproducibility:** every fixture in `fixtures/synthetic/` is produced by `scripts/build-fixtures.ts` from a pinned seed (`FIXTURE_SEED=0xEPUB`) using a pinned generator-version constant (`FIXTURE_GENERATOR_VERSION = 1`). Regenerating from the same seed + version produces byte-identical output (asserted in CI). Bumping the version requires a commit explaining the divergence and reviewing every fixture-based test snapshot.
+
+**Visual regression budget:** Chromatic/Percy snapshots are scoped to `{ happy-path fixtures } × { mobile + desktop viewports } × { first, middle, last chapter }` — ~3 fixtures × 2 viewports × 3 chapters = 18 snapshots per build. Snapshot diffs require a CODEOWNERS approval on PR; the `docs/runbooks/visual-regression.md` runbook covers triage and "regenerate baseline" workflow.
 
 **Security regression suite (synthetic):**
 - `edge/zip-bomb.epub` (the 42.zip-style amplification), `edge/path-traversal.epub`, `edge/xxe-opf.epub`, `edge/billion-laughs.epub`, `edge/malicious-svg.epub`, `edge/drm.epub`, `edge/oversize-compressed.epub` (just exceeds 80 MB cap), `edge/oversize-uncompressed.epub` (just exceeds 200 MB cap), `edge/too-many-entries.epub` (>10 000 entries), `edge/polyglot-image.epub` (PNG that is also valid HTML), `edge/svg-with-script.epub`
@@ -626,6 +714,12 @@ The multi-reviewer pass surfaced these as below-the-line concerns. None block MV
 | D9 | "Cleanly opens in Apple Books / Calibre / Google Play Books" acceptance script. | Listed as §1.1 goal; Calibre headless CLI smoke can be automated, but a written pass/fail script doesn't exist. | First "looks broken in Apple Books" bug. Action: §11.C question to user, then write the script. |
 | D10 | Right-to-deletion compliance. | We persist autosaves, source `.epub`, exports, and PG PITR backups. A "delete my account" workflow isn't designed. | First privacy request / GDPR-style customer. Action: §11.C question to user, then design when the Auth sub-project lands. |
 | D11 | Supply-chain monitoring. | Dependencies pinned via lockfile and Renovate is enabled (§7), but `epubcheck` upgrade cadence and JVM-CVE response runbook aren't pinned. | First epubcheck CVE that affects us. Action: §11.C question. |
+| D12 | `epubcheck-runner` back-pressure / failure budget. | The isolated function has no timeout/retry contract for crashes mid-validation; an `exports` row could be stuck in `'validating'` forever. | First production hang. Action: spec a max-run timeout (e.g. 90 s) and a single retry; after the retry, set `validation.status = 'failed'` with a structured error and let the user re-trigger. |
+| D13 | `chapters.position` reorder transaction shape. | `unique(project_id, position)` + gapped positions assumes single-writer reorders. Two tabs both reordering, or `chapter-ops.reorder` racing with `chapter.save`, can hit unique-violations mid-batch. | First multi-tab reorder bug. Action: `chapter-ops.reorder` takes a project-level advisory lock; documented separately from the OCC token. |
+| D14 | Schema-migration ordering at scale. | A 1000-chapter project after a v1→v5 bump must forward-migrate every chapter on first read (lazy) or as a background job at deploy (eager). The export p95 target (§11.C) implies eager but it's not stated. | First post-bump perf regression. Action: pick lazy vs eager when v2 is designed. |
+| D15 | `chapter_autosaves` Postgres byte growth. | Tiered retention bounds count, not bytes. 50 KB doc × ~25 retained × 1000 chapters × 1000 users = ~1.25 TB plausible. The 5 GB/user Blob quota doesn't cover Postgres `jsonb`. | First Neon storage-cost spike. Action: add a per-user PG bytes quota OR a tighter autosave-size cap when the issue surfaces. |
+| D16 | Soft-deleted source `.epub` retention semantics. | §5.6 retains "while project is active". Soft-deleted ≠ active in a colloquial sense, but the spec is silent on whether the 30-day soft-delete window keeps the source archive. Today: source asset's `deleted_at` is set on soft-delete, so RLS hides it AND the sweeper would eventually clean it up post-hard-delete — same lifecycle as the rest of the project. Document this explicitly when the deletion runbook is written. | Privacy audit. Action: deletion-runbook authoring (D4). |
+| D17 | Sweeper credentials. | Sweepers run under `service_admin` (§3.2) but the Blob credential is unspecified. Should be a service-scoped Blob token with delete-only capability, not the same one that mints upload tokens. | Operational incident. Action: split tokens when the sweeper module is implemented. |
 
 ### 11.B Out-of-scope sub-projects (other specs)
 
@@ -647,7 +741,7 @@ The multi-reviewer pass surfaced these as below-the-line concerns. None block MV
 | Signed-URL leak model | 15-minute signed URLs are acceptable as bearer tokens for MVP. Premium-manuscript flows can revisit by adding an authenticated streaming endpoint without changing the storage layout. |
 | epubcheck sandbox | Confirmed: isolated Fluid Compute function with no DB/Blob credentials and outbound network disabled (already baked, Decision #26). |
 | Account deletion | 30-day soft-delete → hard-delete cascade. Neon PITR retention configured to 5 days, giving a 35-day worst-case data lifetime after a deletion request. Restore-during-soft-delete is supported via the same two-person workflow. |
-| Per-user account quotas (initial) | 20 active projects · 3 concurrent imports · 30 exports/day · 5 GB total Blob storage · 50 epubcheck runs/day (across all projects per user). Numbers are configurable; revisited when paid tiers ship. |
+| Per-user account quotas (initial) | 20 active projects · **3 concurrent imports** (counted as `imports.status IN ('awaiting-upload','pending','parsing','persisting')`) · 30 exports/day · **5 GB total Blob storage** (counted INCLUDING outstanding `imports/_staging/` byte_size of non-terminal `imports` rows, so storage-exhaustion abuse via abandoned uploads is bounded) · 50 epubcheck runs/day (across all projects per user). Numbers are configurable; revisited when paid tiers ship. |
 | Performance budgets (p95) | (a) Typing input-to-paint < **50 ms** on a 10 k-word chapter; (b) Export wall time < **30 s** on a 1 000-chapter book; (c) Live-preview re-render on chapter switch < **200 ms**. CI fails if any regresses by > 20%. |
 | Accessibility | WCAG 2.1 AA on the editor UI. `axe-core` gate in CI fails the build on AA violations. ACE-by-DAISY for exports is post-MVP (§11.B). |
 | Cross-browser matrix | Chromium + WebKit channels in Playwright (already in §9.1). Firefox added when first non-Chromium-specific bug ships. |
@@ -657,6 +751,18 @@ The multi-reviewer pass surfaced these as below-the-line concerns. None block MV
 | Sweeper safety | The three-condition invariant in §3.3 (terminal status + 24 h age + advisory lock) is the contract. A regression test (long-running import + concurrent sweeper) is required (§9.1 row 5). |
 | RLS unset behavior | `current_user_id()` raises (Decision #21, already in §3.2). Loud failure surfaces bugs in dev/CI; no silent zero-row exposure path. |
 | Fixture provenance | Both `fixtures/synthetic/` and `fixtures/real/` (already in §9.2). |
+
+### 11.D Still-open questions (round-2 leftovers; non-blocking)
+
+These came out of the second review pass and don't block the MVP design, but should be revisited before launch:
+
+- **Perf-gate rollback behavior.** `perf-regression` label currently blocks merge; should it auto-revert HEAD on `main` if a regression slips post-merge?
+- **Chromatic/Percy cost ceiling.** Monthly snapshot budget + fixture-pruning policy not yet quantified.
+- **Coverage / mutation testing floor.** No coverage threshold pinned (e.g. 80% on `chapter-codec`, `epub-build`); the test suite can decay silently.
+- **Restore-from-backup drill cadence.** Quarterly? Annual? §11.C committed to the workflow but not the rehearsal frequency.
+- **NFC/NFD fixture pass criteria.** Preserve verbatim on round-trip, or normalize to NFC at import? Either is reasonable; we have no decision yet.
+- **`KNOWN_WARNINGS.md` review cadence.** Snapshot grows; periodic prune?
+- **Audit log retention.** `audit_log` is append-only but unbounded. How long do we retain? Likely tied to a future compliance posture.
 
 ---
 
@@ -694,6 +800,20 @@ The multi-reviewer pass surfaced these as below-the-line concerns. None block MV
 | 28 | Account-level quotas (projects, concurrent imports, daily exports, total Blob bytes) | epubcheck's per-project cap was bypassable by creating many projects; per-user caps close that gap. |
 | 29 | `canonicalizeXHTML()` shared by both XML adapters; round-trip tests assert canonical equality, not byte equality | Byte-equal across adapters is unachievable in practice (entity escaping, attribute order). Canonical equality is enforceable. |
 | 30 | Sweeper invariant: terminal status + 24h age + advisory lock | Eliminates the slow-import-versus-sweeper race; doesn't add user-visible latency since the sweeper is daily. |
+| 31 | Split `chapter-codec.validate()` into `validateShape` (pure) + `chapter-ops.validateReferences` (impure) | Preserves the "pure module" claim for `chapter-codec`. Reference cross-checks naturally belong to a domain layer with DB access. |
+| 32 | Soft-delete schema (`deleted_at` on every owner-keyed table); RLS filters by default; trash hatch via `app.include_deleted` LOCAL setting | The §11.C 30-day soft-delete commitment was policy without schema; this closes the gap. |
+| 33 | `WITH CHECK (owner_id = current_user_id())` + privileged-role-only `owner_id` UPDATE | Without this, RLS allows a user to set `owner_id` to a victim's UUID since they own the row. |
+| 34 | Three Postgres roles: `editor_app` (FORCE RLS), `service_admin` (BYPASSRLS), platform-system (BYPASSRLS) | Background jobs (sweepers, autovacuum) cannot run under the user-facing role; explicit role discipline prevents accidental RLS leaks. |
+| 35 | Superseded exports abort before stage 6; client UX auto-redirects to `supplanted_by` | No orphan blobs/assets rows; the author sees one continuous progress sequence. |
+| 36 | SVG sanitize writes to a fresh path with a service credential, not an overwrite | Resolves the `allowOverwrite=false` + sanitize-rewrite contradiction. |
+| 37 | `imports/_staging/` (renamed from `projects/_pending/`) | The prefix is operationally meaningful; future maintainers don't confuse it with "transient blobs that get deleted soon". |
+| 38 | `audit_log` table with read-RLS to the affected user + service_admin | Manuscript-PII commitment in §11.C needs a substrate; this is it. |
+| 39 | Perf-gate is two-condition (`p95 > budget` AND `median > 1.2× baseline`); CI runs on a self-hosted runner with N≥30 trials and trimmed mean | Single-condition gates flap; two-condition removes noise without hiding regressions. |
+| 40 | `shouldOfferRestore()` decision matrix pinned in §6.2 (7 rows) | Spec-derived tests; no ambiguity about edge cases. |
+| 41 | `chapter-codec.normalize()` test laws: idempotence + congruence + preservation, property-tested with fast-check | Without the laws, "round-trip preserves semantics" is vacuous. |
+| 42 | `canonicalizeXHTML()` golden-tested for correctness, not just cross-adapter agreement | Without golden inputs, the parity test could pass on identically-wrong output. |
+| 43 | `imports.unique(created_by, server_sha256) WHERE server_sha256 IS NOT NULL` + double-click reconciliation rule | Idempotent retry behavior on user double-click; constraint violation is caught and resolved without UX impact. |
+| 44 | Preview CSP narrows `img-src`/`font-src` to `'self' https://assets.<eTLD+1> data: blob:`; `assets.<eTLD+1>` serves fonts with explicit CORS + CORP | Tracking-pixel beacon vector closed; `@font-face` still works in preview. |
 
 ---
 
