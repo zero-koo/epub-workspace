@@ -59,7 +59,7 @@ export interface Project {
   metadata: ProjectMetadata;
   coverAssetId: AssetId | null;
   sourceImportAssetId: AssetId | null;
-  projectVersion: bigint;
+  projectVersion: number;
   deletedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -77,7 +77,7 @@ export interface Chapter {
   title: string;
   doc: ChapterDoc;
   docSchemaVersion: number;
-  version: bigint;
+  version: number;
   wordCount: number;
   isDraft: boolean;
   updatedAt: Date;
@@ -91,7 +91,7 @@ export interface Asset {
   kind: AssetKind;
   blobPath: string;
   contentType: string;
-  byteSize: bigint;
+  byteSize: number;
   sha256: string;
   createdAt: Date;
 }
@@ -114,7 +114,7 @@ export interface ImportRow {
   sourceBlobPath: string;
   clientSha256: string;
   serverSha256: string | null;
-  byteSize: bigint;
+  byteSize: number;
   status: ImportStatus;
   warnings: unknown;
   uploadTokenRevoked: boolean;
@@ -130,7 +130,7 @@ export interface ExportRow {
   deletedAt: Date | null;
   status: ExportStatus;
   options: { includeDrafts: boolean; validate: boolean };
-  baseProjectVersion: bigint;
+  baseProjectVersion: number;
   assetId: AssetId | null;
   validation: {
     errors: unknown[];

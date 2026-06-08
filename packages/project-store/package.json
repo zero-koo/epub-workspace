@@ -10,7 +10,7 @@
     "build": "tsc -b",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc -b",
+    "typecheck": "tsc --noEmit -p .",
     "migrate": "tsx src/migrate.ts"
   },
   "dependencies": {
