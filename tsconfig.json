@@ -1,0 +1,8 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./packages/shared-types" },
+    { "path": "./packages/project-store" },
+    { "path": "./packages/asset-store" }
+  ]
+}
