@@ -2,7 +2,7 @@
 
 - **상태**: 수용됨
 - **날짜**: 2026-06-05
-- **관련**: `docs/ARCHITECTURE.md` §7.2 · §11 · 원 결정 로그 #14
+- **관련**: `docs/ARCHITECTURE.md` §7.2 · §11 · §15 #14
 
 ## 맥락
 
@@ -10,7 +10,7 @@
 
 ## 결정
 
-**`encryption.xml` 에 난독화가 아닌 알고리즘이 있으면 가져오기 2단계에서 "DRM-protected, cannot import" 로 거절한다.** DRM 을 탐지하거나 떼어 내려 하지 않는다. IDPF 와 Adobe 폰트 난독화는 4단계에서 풀어 손실 없이 보존한다.
+**`encryption.xml` 에 난독화가 아닌 알고리즘이 있으면 가져오기 2단계에서 "DRM-protected, cannot import" 로 거절한다.** DRM 을 파헤치거나(우회 시도) 떼어 내지 않는다. IDPF 와 Adobe 폰트 난독화는 4단계에서 풀어 손실 없이 보존한다.
 
 ## 근거
 

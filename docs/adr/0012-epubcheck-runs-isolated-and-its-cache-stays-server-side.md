@@ -2,7 +2,7 @@
 
 - **상태**: 수용됨
 - **날짜**: 2026-06-05
-- **관련**: `docs/ARCHITECTURE.md` §10.2 · §11 · 원 결정 로그 #9 · #16 · #24 · #26 · #28
+- **관련**: `docs/ARCHITECTURE.md` §10.2 · §11 · §15 #9 · #16 · #24 · #26 · #28
 
 ## 맥락
 
@@ -12,7 +12,7 @@ epubcheck 는 신뢰할 수 없는 입력을 받는 JVM 도구이고 CPU 를 많
 
 1. **격리 실행.** `epub-validate` 는 별도 Fluid Compute 함수(`epubcheck-runner`)에서 돈다. DB 자격 증명도, Blob 쓰기 토큰도 없고, 외부 네트워크가 꺼져 있다. RPC 로 버퍼를 받아 이슈만 돌려준다.
 2. **해시 캐시.** 결과는 `validation_results` 에 파일 sha256 을 키로 30일 캐시한다. 이 테이블은 서버 내부 전용이다. 클라이언트는 자기가 가진 `export_id` 를 통해서만 검증 결과를 본다.
-3. **하루 상한.** 프로젝트당 하루 50회(기본값)와 작가당 하루 50회를 함께 건다. 프로젝트 상한은 `validation_runs(project_id, run_date)` 테이블 카운터로 센다. 상한에 걸리면 내보내기는 `done` 으로 끝나고 검증은 `skipped-rate-limited` 가 된다.
+3. **하루 상한을 프로젝트별과 작가별로 함께 건다.** 프로젝트 상한은 `validation_runs(project_id, run_date)` 테이블 카운터로 센다. 상한에 걸리면 내보내기는 `done` 으로 끝나고 검증은 `skipped-rate-limited` 가 된다. 수치는 `docs/REQUIREMENTS.md` §7 에 있다.
 
 ## 근거
 

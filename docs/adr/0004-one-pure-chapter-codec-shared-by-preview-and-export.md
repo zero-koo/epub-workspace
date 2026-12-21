@@ -2,7 +2,7 @@
 
 - **상태**: 수용됨
 - **날짜**: 2026-06-05
-- **관련**: `docs/ARCHITECTURE.md` §4 · §9.3 · 원 결정 로그 #22 · #23 · #29 · #31
+- **관련**: `docs/ARCHITECTURE.md` §4 · §9.3 · §15 #22 · #23 · #29 · #31
 
 ## 맥락
 
@@ -12,13 +12,7 @@
 
 **ProseMirror JSON ↔ EPUB XHTML 변환은 `chapter-codec` 하나가 맡고, 브라우저와 서버가 같은 코드를 쓴다.** 플랫폼 차이는 주입받는 `xml-adapter`(`node-xml-adapter` / `browser-xml-adapter`)가 흡수한다. 두 어댑터는 같은 `canonicalizeXHTML()` 을 내보내고, 왕복 테스트는 바이트가 아니라 정규형이 같은지를 본다.
 
-축마다 모듈을 나눈다.
-
-- `chapter-codec` — 변환, `normalize`, 순수한 모양 검사 `validateShape`. DB 에 닿지 않는다.
-- `xml-adapter` — 플랫폼.
-- `chapter-migrations` — 스키마 버전 이전 사슬.
-- `chapter-ops` — 서버 함수와 `project-store` 사이의 도메인 층. 순서 바꾸기, 초안 표시, 두 가지 복원, 각주 무결성, 그리고 `assets` 를 조회하는 `validateReferences` 를 맡는다.
-- `epub-build` 도 `opf-writer`, `nav-writer`, `epub-zip` 으로 나눈다.
+`chapter-codec` 은 순수하게 둔다. DB 를 봐야 하는 참조 검사(`validateReferences`)는 도메인 층 `chapter-ops` 로 뺀다. 변환·플랫폼·스키마 버전을 축마다 다른 모듈로 나눈 구체적인 표는 `docs/ARCHITECTURE.md` §4 에 있다.
 
 ## 근거
 

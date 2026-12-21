@@ -2,16 +2,16 @@
 
 - **상태**: 수용됨
 - **날짜**: 2026-06-05
-- **관련**: `docs/ARCHITECTURE.md` §9 · 원 결정 로그 #13 · #17 · #40
+- **관련**: `docs/ARCHITECTURE.md` §9 · §15 #13 · #17 · #40
 
 ## 맥락
 
-MVP 는 작가 한 명이 쓴다. 다만 같은 작가가 탭이나 기기 둘에서 같은 챕터를 열 수 있고, 브라우저가 저장 전에 닫힐 수 있다. CRDT 는 실시간 공동 집필을 풀지만 MVP 에는 과하다. `updated_at` 을 동시성 토큰으로 쓰면 같은 밀리초 저장이 조용히 쓰기를 잃는다.
+MVP 는 작가 한 명이 쓴다. 다만 같은 작가가 탭이나 기기 둘에서 같은 챕터를 열 수 있고, 브라우저가 저장 전에 비정상 종료될 수 있다. CRDT 는 실시간 공동 집필을 풀지만 MVP 에는 과하다. `updated_at` 을 동시성 토큰으로 쓰면 같은 밀리초 저장이 조용히 쓰기를 잃는다.
 
 ## 결정
 
 1. **`chapters.version bigint` 를 낙관적 동시성 토큰으로 쓴다.** 저장은 `UPDATE … SET version = version + 1 WHERE id = ? AND version = :base_version` 이고, 0행이면 409(오래된 저장)를 돌려준다. `updated_at` 은 사람에게 보여주는 용도뿐이다.
-2. **IndexedDB 충돌 버퍼.** 저장 전 문서를 트랜잭션마다 기반 `version` 과 함께 IndexedDB 에 비춘다. 다시 열 때 복구 제안 여부는 순수 함수 `shouldOfferRestore` 가 고정된 7행 결정표(`docs/ARCHITECTURE.md` §9.2)대로 정한다.
+2. **IndexedDB 복구 버퍼.** 저장 전 문서를 ProseMirror 트랜잭션(편집)마다 기반 `version` 과 함께 IndexedDB 에 비춘다. 다시 열 때 복구 제안 여부는 순수 함수 `shouldOfferRestore` 가 고정된 7행 결정표(`docs/ARCHITECTURE.md` §9.2)대로 정한다.
 
 ## 근거
 
@@ -25,4 +25,4 @@ MVP 는 작가 한 명이 쓴다. 다만 같은 작가가 탭이나 기기 둘�
 
 ## 이 결정을 뒤집어야 할 신호
 
-- 실시간 공동 집필 하위 프로젝트가 시작되는 경우. `chapters.version` 열, 저장 모양, RLS 는 남고 저장 엔드포인트가 바뀐다.
+- 실시간 공동 집필 하위 프로젝트가 시작되는 경우. `chapters.version` 열, 저장소 모양(테이블 구조), RLS 는 남고 저장 엔드포인트가 바뀐다.

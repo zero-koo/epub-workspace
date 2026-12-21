@@ -2,7 +2,7 @@
 
 - **상태**: 수용됨
 - **날짜**: 2026-06-05
-- **관련**: `docs/ARCHITECTURE.md` §8.2 · §11 · 원 결정 로그 #27 · #44
+- **관련**: `docs/ARCHITECTURE.md` §8.2 · §11 · §15 #27 · #44
 
 ## 맥락
 
@@ -25,4 +25,4 @@
 
 ## 메모
 
-- 원 스펙 §7 보안 표 한 줄은 폰트에 `Content-Disposition: attachment` 를 붙인다고 적었다. 같은 스펙 §5.7 과 결정 #44 가 이를 뒤집었으므로 이 ADR 은 뒤의 것을 따른다.
+- 원 스펙(`git show ebdf459:docs/superpowers/specs/2026-06-05-epub-editor-core-design.md`) §7 보안 표 한 줄은 폰트에 `Content-Disposition: attachment` 를 붙인다고 적었다. 같은 스펙 §5.7 과 결정 #44 가 이를 뒤집었으므로 이 ADR 은 뒤의 것을 따른다.

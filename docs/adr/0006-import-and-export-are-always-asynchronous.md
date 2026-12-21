@@ -2,7 +2,7 @@
 
 - **상태**: 수용됨
 - **날짜**: 2026-06-05
-- **관련**: `docs/ARCHITECTURE.md` §7 · §10 · 원 결정 로그 #5
+- **관련**: `docs/ARCHITECTURE.md` §7 · §10 · §15 #5
 
 ## 맥락
 
@@ -24,4 +24,4 @@
 
 ## 범위 밖
 
-- 압축 해제 합계 200 MB 를 넘는 가져오기를 큐로 돌리는 것은 별도 하위 프로젝트다(Vercel Queues / Workflow).
+- 200 MB 이하의 가져오기·내보내기는 필요한 곳에서 Vercel Queues 로 비동기 처리할 수 있다(`docs/ARCHITECTURE.md` §2). 압축 해제 합계 200 MB 를 넘는 가져오기를 백그라운드 큐로 받는 것은 별도 하위 프로젝트다(Vercel Queues / Workflow).

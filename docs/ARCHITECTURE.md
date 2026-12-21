@@ -62,7 +62,7 @@ Editor Core 는 인증을 소유하지 않는다. 별도 Auth 하위 프로젝�
 - 인증된 작가는 편집기 엔드포인트에 닿기 전에 `users` 행을 이미 가지고 있다.
 - 가입·로그인·세션 수명은 이 문서의 범위가 아니다.
 
-공급자는 Auth 하위 프로젝트가 Vercel Marketplace 인증 통합(예: Clerk) 중에서 고른다. Editor Core 코드는 `current_user_id()` 와 `assertOwnership(user_id, project_id)` 만 부르고 뒤에 어떤 공급자가 있는지 모른다. 공급자를 이 설계에서 고르지 않은 것은 의도다(원 결정 #15).
+공급자는 Auth 하위 프로젝트가 Vercel Marketplace 인증 통합(예: Clerk) 중에서 고른다. Editor Core 코드는 `current_user_id()` 와 `assertOwnership(user_id, project_id)` 만 부르고 뒤에 어떤 공급자가 있는지 모른다. 공급자를 이 설계에서 고르지 않은 것은 의도다(ADR-0009).
 
 Phase 1 은 `app.current_user_id` 를 픽스처 UUID 로 설정하는 테스트용 shim(`withSession(userId, fn)`)을 이음새로 쓴다.
 
@@ -232,7 +232,7 @@ RLS 는 애플리케이션 소유권 검사 위에 겹치는 다층 방어다(AD
 
 **소유권 이전.** MVP 에는 없다. 협업 하위 프로젝트에서 들어오면 `AFTER UPDATE OF owner_id ON projects` 연쇄 트리거가 같은 트랜잭션에서 chapters, assets, chapter_autosaves, exports 의 `owner_id` 를 모두 고쳐야 한다. 그러지 않으면 RLS 가 새 소유자에게서 옮긴 데이터를 잠시 숨긴다.
 
-**역할(ADR-0009).**
+**역할(ADR-0008 결정 5).**
 
 - `editor_app` — Fluid Compute 서버 함수. RLS `FORCE`. 모든 쿼리 전에 `SET LOCAL app.current_user_id`.
 - `service_admin` — 스위퍼, 감사 로그 기록기, 소유권 이전 트리거, 백업 복원 도구. `BYPASSRLS`. 외부 네트워크 자격 증명 없음. 전용 스위퍼·크론 함수 안에서만 쓴다.
@@ -428,10 +428,10 @@ ProseMirror 변경 → 로컬 대기 문서 → 디바운스 800 ms 또는 마�
 
 챕터마다 따로 저장한다. 한 챕터의 실패가 다른 챕터를 막지 않는다. 메타데이터와 표지는 같은 패턴의 `project.save` 로 저장한다.
 
-### 9.2 동시성과 충돌 복구
+### 9.2 동시성과 복구 제안
 
 - **낙관적 동시성**은 단조 증가 `chapters.version` 으로 한다(ADR-0010). 클라이언트는 불러온 값을 보내고 서버의 UPDATE 는 `version=:base_version` 일 때만 원자적으로 올린다. 0행이면 409 다. UI 는 파괴적이지 않은 배너를 띄운다. "This chapter changed in another tab. Reload to continue or keep editing locally and merge." `updated_at` 은 동시성 토큰으로 쓰지 않는다.
-- **IndexedDB 충돌 버퍼.** 대기 문서를 트랜잭션마다 기반 `version` 과 함께 IndexedDB 에 비춘다. 다시 열 때 로컬 `version` 과 서버 `version` 이 다르면 "Restore unsaved changes from 14:32?" 를 묻는다. 판단은 순수 함수 `shouldOfferRestore({ localDoc, localVersion, localTs, serverDoc, serverVersion }) → boolean` 이 하며 아래 결정표가 그대로 테스트 케이스가 된다.
+- **IndexedDB 복구 버퍼.** 대기 문서를 ProseMirror 트랜잭션(편집)마다 기반 `version` 과 함께 IndexedDB 에 비춘다. 다시 열 때 로컬 `version` 과 서버 `version` 이 다르면 "Restore unsaved changes from 14:32?" 를 묻는다. 판단은 순수 함수 `shouldOfferRestore({ localDoc, localVersion, localTs, serverDoc, serverVersion }) → boolean` 이 하며 아래 결정표가 그대로 테스트 케이스가 된다.
 
 | localDoc | localVersion | serverDoc | serverVersion | 판단 |
 |---|---|---|---|---|
@@ -443,11 +443,11 @@ ProseMirror 변경 → 로컬 대기 문서 → 디바운스 800 ms 또는 마�
 | 있음 | V | 있음 | V−k(단조 증가에서는 불가능) | `true` + 구조화된 이상 로그. UX 는 V+k 와 같게 |
 | 있음 | V | null(서버 행 없음) | — | `true` + "다른 기기에서 프로젝트가 삭제되었다. 새 프로젝트로 복원할까?" |
 
-### 9.3 서버 측 문서 검증
+### 9.3 서버 측 문서 검사
 
-클라이언트는 `jsonb` 에 무엇이 들어갈지 믿을 수 없다. 검증은 매 저장마다 돌고, 가져오기 3단계 출력에도 같은 검사기가 돌아 모든 경로가 모인다(원 결정 #19). 검증은 `chapter-codec` 을 순수하게 두려고 두 단계로 나뉜다(ADR-0004).
+클라이언트는 `jsonb` 에 무엇이 들어갈지 믿을 수 없다. 검사는 매 저장마다 돌고, 가져오기 3단계 출력에도 같은 검사기가 돌아 모든 경로가 모인다(§15 #19). 검사는 `chapter-codec` 을 순수하게 두려고 모양 검사와 참조 검사 두 단계로 나뉜다(ADR-0004). 용어집의 검증(epubcheck)과 다르다.
 
-**A 단계 — `chapter-codec.validateShape(doc)`(순수).** `chapter.save`, `project.save`, 가져오기 3단계 출력에 돈다.
+**A 단계, 모양 검사 — `chapter-codec.validateShape(doc)`(순수).** `chapter.save`, `project.save`, 가져오기 3단계 출력에 돈다.
 
 - **스키마 집행** — §5.4 밖의 노드·마크 타입을 거절한다. 모르는 타입이 조용히 왕복하지 않는다.
 - **속성 허용 목록(모양만)** — `link.href` 는 `^(https?:|mailto:)`(대소문자 무시)여야 한다. `javascript:`, `data:` 등은 거절. `image.src` 는 문법상 유효한 UUID 여야 한다(다른 테이블 소속 여부는 B 단계).
@@ -459,7 +459,7 @@ ProseMirror 변경 → 로컬 대기 문서 → 디바운스 800 ms 또는 마�
   - `{"attrs": {"prototype": {"y": 2}}}`(평범한 객체의 문자열 키 prototype)
 - **루비·각주 무결성** — `footnote` 마크 id 는 같은 문서의 `footnote_block` 을 가리켜야 한다. 고아 참조는 거절.
 
-**B 단계 — `chapter-ops.validateReferences(doc, project_id)`(DB 조회).** `validateShape` 뒤에 돈다.
+**B 단계, 참조 검사 — `chapter-ops.validateReferences(doc, project_id)`(DB 조회).** `validateShape` 뒤에 돈다.
 
 - 모든 `image.src` UUID 를 `assets.project_id = project_id AND assets.kind IN ('image','cover')` 인 행과 대조한다. 고아 참조는 거절.
 - 가져오기에서는 5단계 트랜잭션 안에서 `assets` 삽입 뒤, `chapters` 삽입 전에 돈다. 실패하면 롤백.
@@ -526,12 +526,12 @@ ADR-0011 의 요약.
 | SVG 를 통한 XSS | 저장 전 모든 SVG 를 DOMPurify `USE_PROFILES: { svg: true, svgFilters: true }` 로 정화. 편집기 업로드는 정화본을 새 경로에 씀(§8.1). 래스터화는 편집증 모드용 선택지. |
 | 미리보기 iframe XSS | 미리보기는 별도 Vercel 프로젝트, 별도 eTLD+1(`preview.<eTLD+1>`). iframe `sandbox` 에 `allow-scripts` 없음. 편집기 세션 쿠키는 편집기 eTLD+1 범위라 미리보기에서 읽을 수 없음. CSP 는 ADR-0013 참고(`img-src`/`font-src` 를 `'self' https://assets.<eTLD+1> data: blob:` 로 좁혀 `validateShape` 를 우회한 문서의 추적 픽셀도 막음). |
 | 매니페스트 원격 URL(SSRF) | 가져오기 2단계에서 거절. 서버는 외부 URL 을 가져오지 않음. |
-| DRM 우회 시도 | 난독화가 아닌 알고리즘의 `encryption.xml` 은 거절. DRM 을 탐지하거나 떼지 않음(ADR-0016). |
+| DRM 우회 시도 | 난독화가 아닌 알고리즘의 `encryption.xml` 은 거절. DRM 을 파헤치거나(우회 시도) 떼지 않음(ADR-0016). |
 | 다중 테넌트 격리 | 모든 서버 함수에서 `assertOwnership(user, project_id)`. 다층 방어로 Postgres RLS(§5.2, ADR-0008). |
 | Blob 권한 | 모든 Blob 비공개. 서버 함수가 인증된 세션에 묶인 15분 서명 URL 을 돌려줌. 경로만으로는 보안 경계가 아님. 15분 서명 URL 은 MVP 에서 bearer 토큰으로 받아들임(`docs/REQUIREMENTS.md` §6). |
 | Blob 직접 업로드 토큰 | 토큰은 특정 경로, 최대 크기, 덮어쓰기 금지, 무작위 접미사 금지, 10분 만료로 묶임. 서버가 업로드 뒤 재해시하고 파싱 전에 쓰기 토큰 무효화(TOCTOU 방어). 멱등 키는 서버 해시만(ADR-0007). |
-| 서버 측 ProseMirror 스키마 검증 | 매 저장과 가져오기 3단계 출력에 `validateShape`, 그 뒤 `validateReferences`(§9.3). 노드·마크 허용 목록, `link.href` 스킴 허용 목록, `image.src` 는 같은 프로젝트 에셋의 UUID, 2 MB / 깊이 32 / 25만 자 상한, 프로토타입 오염 안전 파싱. |
-| 편집기 에셋 업로드 검증 | 매직 바이트 판별, MIME 허용 목록, 종류별 크기 상한, 래스터 50 MP 상한, SVG DOMPurify(§8.1). 별도 `assets.<eTLD+1>` 출처에서 `nosniff` 로 서빙(§8.2). |
+| 서버 측 ProseMirror 문서 검사 | 매 저장과 가져오기 3단계 출력에 `validateShape`, 그 뒤 `validateReferences`(§9.3). 노드·마크 허용 목록, `link.href` 스킴 허용 목록, `image.src` 는 같은 프로젝트 에셋의 UUID, 2 MB / 깊이 32 / 25만 자 상한, 프로토타입 오염 안전 파싱. |
+| 편집기 에셋 업로드 검사 | 매직 바이트 판별, MIME 허용 목록, 종류별 크기 상한, 래스터 50 MP 상한, SVG DOMPurify(§8.1). 별도 `assets.<eTLD+1>` 출처에서 `nosniff` 로 서빙(§8.2). |
 | epubcheck JVM 격리 | `epubcheck-runner` 는 DB 자격 증명, Blob 쓰기 토큰 없이 `NODE_OPTIONS`·함수 환경으로 외부 네트워크를 끈 별도 함수. RPC 로 버퍼를 받아 이슈를 돌려줌(ADR-0012). |
 | 계정 단위 남용 | 활성 프로젝트, 동시 가져오기, 하루 내보내기, 총 Blob 바이트, 하루 epubcheck 실행에 작가 단위 상한(`docs/REQUIREMENTS.md` §7). epubcheck 는 프로젝트별·작가별 상한을 함께 걸어 프로젝트를 많이 만들어 우회할 수 없음. |
 | ProseMirror JSON DoS | §9.3 의 상한과 프로토타입 키 제거. |
@@ -570,7 +570,7 @@ ADR-0011 의 요약.
 - `long-series.epub` — **1 000+ 챕터**, 평문. OPF 스파인 크기, `nav.xhtml` 렌더 시간, 위치 정수 계산
 - `with-images.epub` — 본문 이미지와 표지
 - `with-ruby.epub` — 한자 + 한글 루비
-- `heavy-footnotes.epub` — 각주 100+ 개 챕터
+- `heavy-footnotes.epub` — 각주 100+ 개 챕터(각주 마크와 `footnote_block` 부하)
 - `legacy-2.epub` — NCX 와 OPF2 메타데이터의 EPUB 2
 - `obfuscated-fonts.epub` — IDPF 폰트 난독화
 
@@ -625,11 +625,11 @@ MVP 가 안고 가는 부채다. 어느 것도 MVP 를 막지 않지만 출시 �
 | D4 | 삭제 연쇄의 완전한 정의. | 프로젝트 삭제가 연쇄를 일으키지만 순서(Blob 과 검증 행을 동기로 지울지 스위퍼로 지울지)는 구현에 맡겨져 있다. | 첫 "프로젝트를 지웠는데 .epub 이 Blob 에 남아 있다" 신고. 출시 전 삭제 런북 작성. PG 행은 동기 삭제, Blob 은 스위퍼가 줍는 소프트 삭제. |
 | D5 | 스키마 버전 다운그레이드. | 버전은 앞으로만 가고 미래 문서는 시끄럽게 거절한다(ADR-0015). | 스키마 상승을 넘는 롤백 때. 배포 체크리스트가 역방향 이전 보조 코드를 요구. |
 | D6 | 브라우저 매트릭스. | Playwright 는 chromium + webkit. Firefox/Edge 는 안 봄. | Safari/iPad Pro 작가의 버그. 첫 비 Chromium 이슈가 나오면 CI 에 Firefox 채널 추가(해결됨, 정책 확정). |
-| D7 | 성능 예산. | 정량 목표가 없었다. | 해결됨. 세 p95 목표와 두 조건 게이트(`docs/REQUIREMENTS.md` §8, §12.1). |
-| D8 | 접근성 범위. | axe-core 는 붙였지만 통과 기준이 없었다. | 해결됨. 편집기 WCAG 2.1 AA 게이트. |
+| D7 | 성능 예산. | 정량 목표가 없었다. | 성능이 조용히 회귀할 때. 해결됨. 세 p95 목표(`docs/REQUIREMENTS.md` §8)와 두 조건 게이트(이 문서 §12.1). |
+| D8 | 접근성 범위. | axe-core 는 붙였지만 통과 기준이 없었다. | 고객이 접근성 감사를 요구할 때. 해결됨. 편집기 WCAG 2.1 AA 게이트. |
 | D9 | Apple Books / Calibre / Google Play Books 에서 "깨끗이 열림" 수용 스크립트. | 목표에 있지만 통과·실패 스크립트가 없었다. | 해결됨(정책). 스크립트와 `RELEASE_CHECKLIST.md` 는 아직 작성 전. |
 | D10 | 삭제 요청 권리 준수. | 자동 저장, 원본 `.epub`, 내보내기, PG PITR 백업을 보관한다. "내 계정 삭제" 흐름은 설계되지 않았다. | 첫 개인정보 요청. 30일 소프트 삭제 + PITR 5일 정책은 해결됨(ADR-0014). 흐름 설계는 Auth 하위 프로젝트가 들어올 때. |
-| D11 | 공급망 감시. | lockfile 고정과 Renovate 는 있다. | epubcheck 업그레이드 주기는 해결됨(분기 검토). JVM CVE 대응 런북은 아직 없음. |
+| D11 | 공급망 감시. | lockfile 고정과 Renovate 는 있다. | 우리에게 영향을 주는 첫 epubcheck CVE. 업그레이드 주기는 해결됨(분기 검토). JVM CVE 대응 런북은 아직 없음. |
 | D12 | `epubcheck-runner` 역압·실패 예산. | 격리 함수가 검증 도중 죽을 때의 시간 제한·재시도 계약이 없다. `exports` 행이 `'validating'` 에 영원히 머물 수 있다. | 첫 프로덕션 멈춤. 최대 실행 시간(예: 90 s)과 재시도 1회를 정하고, 재시도 뒤에는 `validation.status = 'failed'` 와 구조화된 오류를 남겨 작가가 다시 시작하게 한다. |
 | D13 | `chapters.position` 순서 바꾸기 트랜잭션 모양. | `unique(project_id, position)` 과 간격 위치는 순서 바꾸는 쪽이 하나라고 가정한다. 두 탭이 함께 바꾸거나 `chapter-ops.reorder` 가 `chapter.save` 와 경합하면 일괄 처리 도중 유일 위반이 날 수 있다. | 첫 다중 탭 순서 바꾸기 버그. `chapter-ops.reorder` 가 프로젝트 단위 advisory lock 을 잡는다. OCC 토큰과 따로 문서화. |
 | D14 | 대규모 스키마 이전 순서. | v1→v5 상승 뒤 1000 챕터 프로젝트는 첫 읽기에 모두 이전하거나(게으름) 배포 때 백그라운드로 이전해야 한다(미리). 내보내기 p95 목표는 미리 이전을 암시하지만 명시하지 않았다. | 상승 뒤 첫 성능 회귀. v2 설계 때 둘 중 하나를 고른다. |
@@ -659,11 +659,11 @@ MVP 가 안고 가는 부채다. 어느 것도 MVP 를 막지 않지만 출시 �
 | 12 | 단계별 자동 저장 보존 | REQUIREMENTS §5.5, 이 문서 §9.4 |
 | 13 | 낙관적 동시성 + IndexedDB, CRDT 아님 | ADR-0010 |
 | 14 | DRM 거절, 폰트 난독화 지원 | ADR-0016 |
-| 15 | 인증 공급자를 고르지 않음 | §3 |
+| 15 | 인증 공급자를 고르지 않음 | ADR-0009, §3 |
 | 16 | `validation_runs` 카운터 테이블 | ADR-0012 |
 | 17 | `updated_at` 이 아닌 단조 `version` | ADR-0010 |
 | 18 | 두 단계 Blob 업로드 + 서버 재해시 | ADR-0007 |
-| 19 | 매 저장 서버 측 스키마 검증 | §9.3 |
+| 19 | 매 저장 서버 측 문서 검사 | §9.3 |
 | 20 | 비정규화 `owner_id` | ADR-0008 |
 | 21 | `current_user_id()` 예외, 세션 모드 풀러 | ADR-0008 |
 | 22 | 직렬화기·빌드 모듈 분리 | ADR-0004 |
@@ -678,7 +678,7 @@ MVP 가 안고 가는 부채다. 어느 것도 MVP 를 막지 않지만 출시 �
 | 31 | `validateShape` / `validateReferences` 분리 | ADR-0004, §9.3 |
 | 32 | 소프트 삭제 스키마 | ADR-0014 |
 | 33 | `WITH CHECK` + 특권 역할만 `owner_id` 변경 | ADR-0008 |
-| 34 | Postgres 역할 셋 | ADR-0009 |
+| 34 | Postgres 역할 셋 | ADR-0008 |
 | 35 | 밀려난 내보내기는 6단계 전에 멈춤, 클라이언트 자동 이동 | ADR-0011 |
 | 36 | SVG 정화는 새 경로에 기록 | ADR-0007, §8.1 |
 | 37 | `imports/_staging/`(`projects/_pending/` 에서 개명) | ADR-0007 |
@@ -697,4 +697,7 @@ MVP 가 안고 가는 부채다. 어느 것도 MVP 를 막지 않지만 출시 �
 - §7 보안 표는 폰트에 `Content-Disposition: attachment` 를 붙인다고 했지만 §5.7 과 결정 #44 는 붙이지 않는다. 뒤의 것을 따른다(§8.2).
 - §7 보안 표는 `chapter-codec.validate(doc)` 가 `image.src` 의 같은 프로젝트 소속까지 본다고 했지만 결정 #31 이 이를 `validateShape` 와 `validateReferences` 로 나눴다. 나눈 쪽을 따른다(§9.3).
 - §5.2 5단계는 Blob 이 `_pending` 경로에 남는다고 했지만 결정 #37 이 `imports/_staging/` 로 개명했다. 개명을 따른다.
+- §8.2 내보내기 4단계의 모듈은 원문에서 `epub-build` 였지만 §2.3 이 ZIP 배치 불변식을 `epub-zip` 에 두므로 `epub-zip` 으로 적었다(`epub-build` 가 조율한다).
+- §3.1 의 `validation_runs` 는 프로젝트 키 테이블인데 §10 은 작가별 실행 수도 여기에 남긴다고 했다. 작가별 하루 상한을 어디서 셀지는 Phase 3 에서 정한다(프로젝트별 행을 합산하거나 작가 키 테이블을 더한다).
+- §11.C 계정 삭제 행의 "소프트 삭제 중 복원은 같은 2인 절차"는 계정 삭제 뒤 운영자가 되살리는 경우로 읽었다. 작가는 휴지통에서 직접 되살린다(ADR-0014).
 - §11.C 성능 예산은 "20% 넘게 회귀하면 CI 실패" 라 했지만 §9.1 과 결정 #39 는 두 조건 게이트다. 두 조건 게이트를 따른다.

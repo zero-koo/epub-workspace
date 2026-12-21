@@ -2,7 +2,7 @@
 
 - **상태**: 수용됨
 - **날짜**: 2026-06-05
-- **관련**: `docs/ARCHITECTURE.md` §5.1(`chapters.doc`) · §5.4 · 원 결정 로그 #2
+- **관련**: `docs/ARCHITECTURE.md` §5.1(`chapters.doc`) · §5.4 · §15 #2
 
 ## 맥락
 

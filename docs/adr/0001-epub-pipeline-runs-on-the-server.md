@@ -2,9 +2,11 @@
 
 - **상태**: 수용됨
 - **날짜**: 2026-06-05
-- **관련**: `docs/ARCHITECTURE.md` §1 · §4 · 원 결정 로그 #1
+- **관련**: `docs/ARCHITECTURE.md` §1 · §4 · §15 #1
 
 ## 맥락
+
+배포 대상(Vercel Fluid Compute)과 프레임워크(TanStack Start)는 원 스펙이 대안을 견주지 않고 주어진 조건으로 받았다. 이 ADR 은 그 위에서 일을 어디에 둘지를 정한다.
 
 EPUB 을 읽고 만드는 일을 브라우저에서 할지 서버에서 할지 정해야 했다. 브라우저에서 하면 서버 비용이 줄지만 epubcheck 는 JVM 도구라 브라우저에서 돌지 않는다. 앞으로 붙을 Publisher Collaboration 하위 프로젝트도 같은 패키징 결과를 서버에서 다시 만들 수 있어야 한다.
 
