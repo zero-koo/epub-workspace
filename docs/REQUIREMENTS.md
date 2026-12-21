@@ -85,7 +85,7 @@
 ### 5.4 편집기 안 에셋 업로드
 
 - 작가는 챕터 중간에 이미지를 넣거나 표지를 올린다.
-- 허용 형식: 이미지 PNG, JPEG, WebP, GIF, SVG. 폰트 WOFF2 만(EOT, TTF, OTF 불가).
+- 허용 형식: 본문 이미지 PNG, JPEG, WebP, GIF, SVG. 표지 PNG, JPEG, WebP 만(2026-12-21 오너 결정). 폰트 WOFF2 만(EOT, TTF, OTF 불가).
 - 크기 상한: 이미지 10 MB, 표지 10 MB, 폰트 2 MB. 래스터 이미지는 5천만 화소 상한.
 - 표지는 내보낼 때 자동으로 쓰이며 내보내기 때 따로 올리지 않는다.
 
@@ -202,6 +202,7 @@ Phase 1 이 끝났다고 말하려면 다음이 참이어야 한다.
 - 마이그레이션이 Neon 프로젝트(프로덕션 브랜치)에 적용됨.
 - `DATABASE_URL_EDITOR`(RLS 에 묶인 `editor_app`)와 `DATABASE_URL_ADMIN`(`service_admin`, `BYPASSRLS`)이 둘 다 동작(`psql … -c "SELECT current_user;"`).
 - 개발자가 `withSession`, `createProject`, `createChapter`, `saveChapter` 를 가져다 데이터 층을 끝까지 다룰 수 있고, 테스트가 RLS 격리를 증명.
+- 재사용된 풀 연결이 이전 요청의 `app.current_user_id` 를 물려받지 않는다는 회귀 테스트가 초록이고, 편집기 연결 풀러가 세션 모드가 아니면 시작 시 점검이 실패시킴(2026-12-21 오너 결정으로 Phase 1 에 포함).
 - 프로덕션에서 RLS 스모크가 테넌트 격리를 보여줌.
 - `phase-1-complete` 태그.
 

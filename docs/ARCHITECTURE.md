@@ -245,7 +245,7 @@ RLS 는 애플리케이션 소유권 검사 위에 겹치는 다층 방어다(AD
 - 세션 범위 Postgres 설정 `app.current_user_id` 를 읽는다.
 - 설정이 없거나 빈 문자열이면 `RAISE EXCEPTION 'app.current_user_id is not set'`. 조용히 열리지 않는다.
 - 요청마다 트랜잭션 시작에서 `SET LOCAL` 로 설정하고 COMMIT/ROLLBACK 에서 사라진다.
-- 편집기 연결의 Neon 풀링은 **세션 모드**여야 한다. 트랜잭션 모드면 연결 상태가 요청 사이로 샐 수 있다. 배포 불변식이며 시작 시 점검이 잘못된 풀러 설정을 바로 실패시킨다.
+- 편집기 연결의 Neon 풀링은 **세션 모드**여야 한다. 트랜잭션 모드면 연결 상태가 요청 사이로 샐 수 있다. 배포 불변식이며 시작 시 점검이 잘못된 풀러 설정을 바로 실패시킨다. 이 점검과 연결 재사용 회귀 테스트(§12.1)는 Phase 1 에서 만든다.
 
 **앞으로의 호환(Publisher Collaboration).** 프로젝트 공유가 들어오면 `owner_id = current_user_id()` 정책은 `EXISTS (SELECT 1 FROM project_acl …)` 로 바뀌고, 비정규화 열은 같은 트리거 패턴의 `project_acl_signature` 로 옮겨 간다. 호출자가 v1 단일 소유자 모양에 기대지 않게 한다.
 
@@ -380,7 +380,10 @@ imports/_staging/{import_id}/fonts/{n}.{ext}
 1. POST asset.create_upload({ project_id, kind, content_type, byte_size, client_sha256 })
      assertOwnership(user, project_id)
      kind ∈ {cover, image, font}
-     content_type 허용 목록: image/png|jpeg|webp|gif|svg+xml, font/woff2(eot/ttf/otf 불가)
+     content_type 허용 목록:
+       image: image/png|jpeg|webp|gif|svg+xml
+       cover: image/png|jpeg|webp 만
+       font:  font/woff2(eot/ttf/otf 불가)
      byte_size 상한: image ≤ 10 MB, cover ≤ 10 MB, font ≤ 2 MB
      토큰 범위: projects/{project_id}/{kind}/{id}, allowOverwrite=false, 만료 10분
 2. 토큰으로 Blob 에 PUT
@@ -700,4 +703,5 @@ MVP 가 안고 가는 부채다. 어느 것도 MVP 를 막지 않지만 출시 �
 - §8.2 내보내기 4단계의 모듈은 원문에서 `epub-build` 였지만 §2.3 이 ZIP 배치 불변식을 `epub-zip` 에 두므로 `epub-zip` 으로 적었다(`epub-build` 가 조율한다).
 - §3.1 의 `validation_runs` 는 프로젝트 키 테이블인데 §10 은 작가별 실행 수도 여기에 남긴다고 했다. 작가별 하루 상한을 어디서 셀지는 Phase 3 에서 정한다(프로젝트별 행을 합산하거나 작가 키 테이블을 더한다).
 - §11.C 계정 삭제 행의 "소프트 삭제 중 복원은 같은 2인 절차"는 계정 삭제 뒤 운영자가 되살리는 경우로 읽었다. 작가는 휴지통에서 직접 되살린다(ADR-0014).
+- §5.7 은 표지에도 본문 이미지와 같은 허용 목록(GIF, SVG 포함)을 적용했지만 2026-12-21 오너 결정으로 표지는 PNG, JPEG, WebP 만 받는다(§8.1).
 - §11.C 성능 예산은 "20% 넘게 회귀하면 CI 실패" 라 했지만 §9.1 과 결정 #39 는 두 조건 게이트다. 두 조건 게이트를 따른다.
