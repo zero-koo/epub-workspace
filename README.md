@@ -17,6 +17,10 @@ Online EPUB editor — Editor Core sub-project.
 - `packages/asset-store` — Vercel Blob adapter
 - `apps/editor` — TanStack Start frontend (Phase 4)
 
-## Spec
+## Docs
 
-See `docs/superpowers/specs/2026-06-05-epub-editor-core-design.md`.
+- `docs/REQUIREMENTS.md` — goals, policies and numbers, phase summary, open questions
+- `docs/ARCHITECTURE.md` — modules, data model, flows, security, testing, known debts
+- `docs/adr/` — architecture decision records
+- `CONTEXT.md` — domain glossary
+- `AGENTS.md` — agent conventions (issue tracker, triage labels, domain docs)
