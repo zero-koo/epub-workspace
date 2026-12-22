@@ -16,11 +16,4 @@ Edit the right-hand column to match whatever vocabulary you actually use.
 
 ## Repo state
 
-Of these, only `wontfix` exists on the repo today (it ships with GitHub's default label set). Create the other four on first use:
-
-```sh
-gh label create needs-triage    --description "Maintainer needs to evaluate this issue"
-gh label create needs-info      --description "Waiting on reporter for more information"
-gh label create ready-for-agent --description "Fully specified, ready for an AFK agent"
-gh label create ready-for-human --description "Requires human implementation"
-```
+All five labels exist on the repo (checked 2026-12-22 with `gh label list`). No setup is needed before applying them.

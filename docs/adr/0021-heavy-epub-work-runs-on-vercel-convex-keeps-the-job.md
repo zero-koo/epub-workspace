@@ -1,0 +1,56 @@
+# ADR-0021 — EPUB 파싱·빌드·검증은 Vercel 함수가 하고, 작업의 상태와 결과는 Convex 가 가진다
+
+- **상태**: 수용됨 (ADR-0006 을 대체한다. ADR-0012 의 호출 방식을 바꾼다)
+- **날짜**: 2026-12-22
+- **관련**: ADR-0001 · ADR-0011 · ADR-0012 · ADR-0018 · ADR-0020 · `docs/ARCHITECTURE.md` §7 · §10
+
+## 맥락
+
+가져오기는 압축 80 MB, 해제 200 MB 까지 받고 epubcheck 는 JVM 이 필요하다. 2026-12-22 에 확인한 한도는 다음과 같다.
+
+| | Convex 기본 런타임 | Convex Node 런타임 | Vercel 함수 |
+|---|---|---|---|
+| 메모리 | 64 MiB | 512 MiB, 설정하면 2048 MiB | Hobby 2 GB, Pro 4 GB |
+| 실행 시간 | 30분 | 25분 | Hobby 300초, Pro 800초(1800초는 베타) |
+| JVM | 문서에 없음 | 문서에 없음 | 기본 없음. 함께 묶거나 컨테이너(베타)를 써야 한다 |
+| 요청 본문 | HTTP action 은 제한 없음 | 인자 5 MiB | 4.5 MB(20 MiB 는 베타) |
+
+출처는 [Convex Limits](https://docs.convex.dev/production/state/limits), [Convex Actions](https://docs.convex.dev/functions/actions), [Vercel Functions Limits](https://vercel.com/docs/functions/limitations) 다.
+
+Convex Node 런타임을 2 GB 로 올리면 파싱과 빌드는 들어갈 수도 있다. epubcheck 는 JVM 을 쓸 방법이 문서에 없다.
+
+## 결정
+
+1. **가져오기와 내보내기는 크기와 상관없이 항상 비동기다.** ADR-0006 의 결정을 그대로 잇는다. 동기 모드는 없다.
+2. **Convex 가 작업을 소유한다.** 시작 mutation 이 `imports` / `exports` 행을 만들고 작업자를 부르는 action 을 예약한다. 브라우저는 그 행을 구독한다. 폴링과 SSE 는 없다.
+3. **Vercel 함수가 일한다.** 바로 202 로 답하고 뒤에서 이어서 처리한다. 파일은 요청 본문으로 주고받지 않고 Convex File Storage 에서 직접 읽고 쓴다.
+4. **작업자에게는 그 작업의 토큰만 준다.** 토큰은 작업마다 새로 만들고 Convex 에는 해시만 둔다. `jobQuery` / `jobMutation` 이 토큰으로 작업을 찾고, 그 작업의 프로젝트만 읽고 쓰게 한다. 작업이 끝나면 토큰은 듣지 않는다. 배포 키를 작업자에게 주지 않는다. 작업자 주소는 Convex 와 나눈 비밀 값으로 막는다.
+5. **마감 시간은 Convex 가 지킨다.** 작업을 시작할 때 마감 함수를 함께 예약한다. 그때까지 끝나지 않은 작업은 `failed` 가 된다.
+6. **가져오기는 나눠 쓰고 마지막에 한 번에 드러낸다.** 프로젝트를 `importing` 상태로 만들고 챕터를 여러 mutation 으로 쓴다. 마지막 mutation 이 프로젝트를 `active` 로, 가져오기를 `done` 으로 함께 바꾼다. 실패하면 그 프로젝트를 영구 삭제한다.
+7. **내보내기는 시작할 때 버전 목록을 적는다.** 시작 mutation 이 챕터 순서와 현재 버전 id 를 한 번에 적고, 작업자는 그 버전을 나눠 읽는다. 도중에 저장해도 결과는 시작한 시점의 책이다.
+8. **epubcheck 는 따로 격리한다.** 자격 증명 없는 러너라는 ADR-0012 는 그대로다. 버퍼를 요청 본문으로 넘기는 방식은 4.5 MB 제한 때문에 쓸 수 없다. 러너를 어디서 돌릴지는 미정이다.
+
+## 근거
+
+- 상태가 한 곳에 있으면 작업자가 죽어도 화면과 데이터가 어긋나지 않는다.
+- Convex 의 action 은 많아야 한 번 실행되고 자동으로 다시 돌지 않는다([Scheduled functions](https://docs.convex.dev/scheduling/scheduled-functions)). 마감 함수는 mutation 이라 정확히 한 번 실행된다.
+- 악성 EPUB 을 여는 코드가 뚫려도 손에 쥔 것은 작업 하나의 토큰이다.
+- 1 000화 책은 본문이 약 25 MB 라 한 트랜잭션(16 MiB)에 들어가지 않는다. 6번과 7번이 필요한 이유다.
+
+## 고려한 대안
+
+| 대안 | 버린 이유 |
+|---|---|
+| 파싱·빌드도 Convex Node action | 메모리 여유가 없고 epubcheck 때문에 Vercel 은 어차피 필요하다. 실행하는 곳이 둘로 갈린다 |
+| Vercel Queues | 베타다. 상태와 마감을 이미 Convex 가 가지므로 큐가 더해 주는 것이 적다 |
+| 작업자에게 Convex 배포 키를 줌 | 모든 작가의 원고를 읽을 수 있는 키를 신뢰할 수 없는 입력 옆에 두게 된다 |
+
+## 받아들이는 대가
+
+- 배포 대상이 둘이다. Convex 와 Vercel 의 버전이 잠시 어긋날 수 있으므로 `jobMutation` 의 인자는 넓히고 나서 좁힌다.
+- 처리 시간은 300초(Hobby) 또는 800초(Pro)를 넘을 수 없다. 넘으면 실패로 끝난다.
+- 작은 파일도 상태 확인을 한 번 더 거친다.
+
+## 이 결정을 뒤집어야 할 신호
+
+- 실제 가져오기나 내보내기가 800초나 메모리 상한에 걸리는 경우. Vercel Workflow 나 Sandbox 로 옮긴다.

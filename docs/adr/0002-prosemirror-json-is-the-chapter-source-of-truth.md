@@ -1,6 +1,6 @@
 # ADR-0002 — 챕터의 원본은 XHTML 이 아니라 ProseMirror JSON 이다
 
-- **상태**: 수용됨
+- **상태**: 수용됨. 저장 형식은 `jsonb` 가 아니라 JSON 문자열이다(ADR-0018)
 - **날짜**: 2026-06-05
 - **관련**: `docs/ARCHITECTURE.md` §5.1(`chapters.doc`) · §5.4 · §15 #2
 

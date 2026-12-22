@@ -1,6 +1,6 @@
 # ADR-0009 — Editor Core 는 인증 공급자를 고르지 않는다
 
-- **상태**: 수용됨
+- **상태**: 대체됨(ADR-0022)
 - **날짜**: 2026-06-05
 - **관련**: `docs/ARCHITECTURE.md` §3 · §15 #15 · `docs/REQUIREMENTS.md` §9
 
