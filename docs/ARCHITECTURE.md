@@ -89,7 +89,7 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 | `chapter-ops` | Convex | 간격을 둔 위치로 순서 바꾸기, 초안 표시, 현재로 복원과 새 챕터로 복원, 분할 시 각주 무결성, `assets` 를 조회하는 `validateReferences(doc, projectId)`. |
 | `crons` | Convex | 정리 작업(§5.7). |
 
-워크스페이스는 pnpm 모노레포다. Convex 함수는 `packages/backend`, EPUB 모듈은 Phase 2 에서 만드는 `packages/*`, 편집기와 작업자 함수는 `apps/editor` 에 둔다. 도메인 타입은 Convex 가 `schema.ts` 에서 만든 `Doc<…>` 과 `Id<…>` 를 쓴다. 따로 관리하는 타입 패키지는 두지 않는다.
+워크스페이스는 pnpm 모노레포다. Convex 함수는 `packages/backend`, EPUB 모듈은 Phase 2 에서 만드는 `packages/*`, 편집기는 `apps/editor`, 작업자 함수는 `apps/worker` 에 둔다. 작업자는 배포 키가 없는 별도 Vercel 프로젝트다(ADR-0021). 도메인 타입은 Convex 가 `schema.ts` 에서 만든 `Doc<…>` 과 `Id<…>` 를 쓴다. 따로 관리하는 타입 패키지는 두지 않는다.
 
 지금 커밋된 `packages/shared-types`, `packages/project-store`, `packages/asset-store` 는 Postgres 설계의 뼈대다. 무엇을 버리고 바꿀지는 §16 에 있다.
 
@@ -99,7 +99,7 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 
 ### 5.1 Convex 스키마
 
-모든 문서에는 Convex 가 붙이는 `_id` 와 `_creationTime` 이 있다. `?` 는 선택 필드다. 소유자 키는 모두 `ownerId` 다. 시각은 밀리초 숫자다.
+모든 문서에는 Convex 가 붙이는 `_id` 와 `_creationTime` 이 있다. `?` 는 선택 필드다. 시각은 밀리초 숫자다. `ownerId` 는 프로젝트와 작가 단위 행에만 있다. 나머지는 `projectId` 로 소유자를 찾는다.
 
 ```text
 users                                          -- Convex Auth 의 createUser 가 만든다
@@ -111,44 +111,51 @@ projects                                       -- 책 한 권
   metadata        { author?, publisher?, isbn?, description?, subjects[], contributors[] }
   coverAssetId?   → assets
   sourceAssetId?  → assets                     -- 가져온 원본 EPUB
-  projectVersion  number                       -- 챕터·메타데이터 저장마다 +1. 내보내기 멱등용(ADR-0011)
   lifecycle       { state: 'importing' }
                   | { state: 'active' }
                   | { state: 'trashed', deletedAt }
-  updatedAt
+                  | { state: 'purging' }       -- 영구 삭제 중. 되돌릴 수 없다
   인덱스: 소유자+상태, 상태+삭제 시각
 
+projectRevisions                               -- 프로젝트마다 한 줄. 저장마다 바뀌는 값만 떼어 둔다
+  projectId, projectVersion, updatedAt         -- 챕터·메타데이터 저장마다 +1. 내보내기 멱등용(ADR-0011)
+  인덱스: 프로젝트
+
 chapters                                       -- 프로젝트 안의 순서 있는 목록. 본문은 없다
-  ownerId, projectId
+  projectId
   position        number                       -- 간격을 둔 값(1024, 2048…)
   title, isDraft
   인덱스: 프로젝트+위치
 
 chapterVersions                                -- 저장 한 번에 한 줄. 현재 본문과 버전 기록이 모두 여기 있다
-  ownerId, projectId, chapterId
+  projectId, chapterId
   version         number                       -- 챕터 안에서 1, 2, 3… 낙관적 동시성 토큰(ADR-0010)
   bodyId          → chapterBodies
   docSchemaVersion, wordCount, savedAt
-  source          'autosave' | 'manual' | 'pre-import-overwrite'
+  source          'autosave' | 'manual' | 'import' | 'pre-import-overwrite'
+                                               --   autosave 만 정리 대상이다. import 는 가져오기가 만든 첫 버전
   memo?                                        -- 수동 저장의 메모
   supersededAt?                                -- 없으면 현재 본문. 다음 저장이 찍는다
-  인덱스: 챕터+버전, 프로젝트+supersededAt, 저장 시각
+  인덱스: 챕터+버전, 프로젝트+supersededAt, 출처+supersededAt
 
 chapterBodies                                  -- 불변. 고치지 않고 새로 만든다
-  ownerId, projectId
+  projectId
   doc             string                       -- ProseMirror JSON 문자열, UTF-8 1 000 000바이트 이하
   인덱스: 프로젝트
 
 assets
-  ownerId, projectId
+  projectId
   kind            'cover' | 'image' | 'font' | 'source-epub' | 'export-epub'
   storageId       → _storage                   -- 파일 하나를 가리키는 행은 하나뿐
   contentType, byteSize, sha256                -- byteSize 와 sha256 은 _storage 가 기록한 값
-  orphanedAt?                                  -- cover·image 만. 참조가 없어진 시각
+  check           { state: 'ready' }
+                  | { state: 'sanitizing' }    -- SVG 만(§8.1)
+                  | { state: 'rejected', reason }
+  orphanedAt?                                  -- cover·image 만. 보이는 곳이 없는 동안. 등록할 때 찍힌다
   인덱스: 프로젝트+종류, storageId, orphanedAt
 
 assetRefs                                      -- 이미지를 보이는 곳마다 한 줄(ADR-0020)
-  ownerId, projectId, assetId
+  projectId, assetId
   holderId        → chapters | chapterVersions | projects
                                                --   챕터는 현재 본문, 버전은 지우지 않는 기록, 프로젝트는 표지
   인덱스: holderId, assetId, 프로젝트
@@ -157,43 +164,53 @@ imports
   ownerId
   projectId?      → projects                   -- 작업자가 첫 내용을 쓸 때 생긴다
   storageId, sha256, byteSize                  -- 올린 원본 EPUB
-  status          'pending' | 'parsing' | 'persisting' | 'done' | 'failed'
+  progress        { status: 'pending' | 'parsing' | 'persisting', tokenHash?, deadlineAt }
+                  | { status: 'done', finishedAt }
+                  | { status: 'failed', finishedAt, error }
   warnings[]                                   -- 가져오기 경고
-  tokenHash, deadlineAt                        -- 작업 토큰의 해시와 마감(ADR-0021)
-  finishedAt?, error?
-  인덱스: 소유자+상태, 소유자+sha256, storageId
+  인덱스: 소유자+상태, 소유자+sha256, storageId, 프로젝트
 
 exports
-  ownerId, projectId
-  status          'pending' | 'packaging' | 'validating' | 'done' | 'failed' | 'superseded'
+  projectId
   options         { includeDrafts, validate }
   baseProjectVersion
   chapters[]      { chapterId, versionId, title, isDraft }   -- 시작한 시점의 순서와 버전
   book            { title, language, metadata, coverAssetId? } -- 시작한 시점의 메타데이터
-  assetId?        → assets                     -- done 이고 밀려나지 않았을 때만
-  validation?     { status: 'pass' | 'fail' | 'failed-to-run' | 'skipped-by-user' | 'skipped-rate-limited', issues[] }
-  supplantedBy?   → exports
-  tokenHash, deadlineAt, finishedAt?, error?
+  progress        { status: 'pending' | 'packaging' | 'validating', tokenHash?, deadlineAt }
+                  | { status: 'done', finishedAt, assetId, validation }
+                  | { status: 'failed', finishedAt, error }
+                  | { status: 'superseded', supplantedBy → exports }
+                                               -- validation: { status: 'pass' | 'fail' | 'failed-to-run'
+                                               --   | 'skipped-by-user' | 'skipped-rate-limited', issues[] }
   인덱스: 프로젝트+상태
 
 validationResults                              -- 파일 해시로 찾는 검증 캐시. 내부 함수만 읽는다(ADR-0012)
   sha256, issues[], ranAt
+  인덱스: sha256, ranAt
 
-usageDays                                      -- 하루 한도를 세는 카운터
-  ownerId, date                                -- 'YYYY-MM-DD', UTC
-  projectId?                                   -- 있으면 프로젝트별 검증 횟수, 없으면 작가 전체
-  exports, validations, uploadUrls
+usageDays                                      -- 작가별 하루 한도 카운터
+  ownerId, date, exports, validations, uploadUrls  -- date 는 'YYYY-MM-DD', UTC
+  인덱스: 소유자+날짜
+
+validationRuns                                 -- 프로젝트별 하루 검증 카운터
+  projectId, date, count
+  인덱스: 프로젝트+날짜
+
+ownerUsage                                     -- 작가마다 한 줄. 에셋과 원본을 더하고 지울 때 함께 고친다
+  ownerId, fileBytes
+  인덱스: 소유자
 
 auditLog                                       -- 추가만 하는 운영 감사 로그
   actor           'user' | 'operator' | 'system'
   actorId?, targetUserId?, targetResource, targetId?
   action          'soft-delete' | 'restore' | 'hard-delete' | 'restore-from-backup' | …
   notes                                        -- 원고 내용은 넣지 않는다
+  인덱스: 대상 작가
 ```
 
 - **배열과 크기.** Convex 배열은 8 192개, 문서는 1 MiB 까지다. `exports.chapters` 는 챕터 1 000개에 약 150 KB 다(추정). `issues` 와 `warnings` 는 500개까지만 저장하고 넘친 수를 적는다.
 - **유일해야 하는 것**(챕터 위치, `storageId`, 하루 카운터, 가져오기 해시)은 mutation 이 인덱스로 확인한다. mutation 은 직렬화 가능한 트랜잭션이라 두 요청이 경합하면 한쪽이 다시 돈다.
-- **`projectVersion`** 은 챕터와 메타데이터를 고치는 모든 mutation 이 도우미 하나를 거쳐 올린다. 트리거는 없다.
+- **`projectVersion`** 은 챕터와 메타데이터를 고치는 모든 mutation 이 도우미 하나를 거쳐 올린다. 트리거는 없다. `projects` 가 아니라 `projectRevisions` 에 두는 이유는 `getOwned` 가 프로젝트 행을 읽기 때문이다. 같은 행에 있으면 저장할 때마다 그 프로젝트의 모든 구독이 다시 돈다.
 
 ### 5.2 소유자 확인
 
@@ -202,7 +219,8 @@ auditLog                                       -- 추가만 하는 운영 감사
 | 부르는 쪽 | 선언 | 확인 |
 |---|---|---|
 | 로그인한 작가 | `ownerQuery`, `ownerMutation` | `ctx.owner` 해석, 문서마다 `getOwned` |
-| Vercel 작업자 | `jobQuery`, `jobMutation` | 작업 토큰 해시, 마감, 작업 상태. 그 작업의 프로젝트만 |
+| Vercel 작업자 | `jobQuery`, `jobMutation` | 작업 id, 토큰 해시, 마감, 작업 상태. 그 작업의 프로젝트만 |
+| 서명된 파일 주소를 가진 사람 | 파일 HTTP action | 서명과 만료. 로그인은 보지 않는다(§5.3) |
 | 예약 작업 | 내부 함수 | 호출자가 없다. 밖에서 부를 수 없다 |
 | 로그인 전 | 인증 함수, 현재 사용자 조회 | 이름을 감사 테스트에 적어 둔다 |
 
@@ -216,7 +234,7 @@ auditLog                                       -- 추가만 하는 운영 감사
 
 파일은 Convex File Storage 에 두고 `assets.storageId` 로 가리킨다(ADR-0020). 경로도 스테이징 구역도 없다. 파일은 덮어쓸 수 없다.
 
-- **내주기.** 브라우저에는 `getUrl` 주소를 주지 않는다. `ownerQuery` 나 `ownerMutation` 이 소유를 확인하고 HTTP action 주소에 만료 시각(15분)과 서명을 붙여 준다. HTTP action 은 서명과 만료를 확인하고 파일을 스트리밍한다.
+- **내주기.** 브라우저에는 `getUrl` 주소를 주지 않는다. `ownerMutation` 하나가 여러 에셋의 소유를 한 번에 확인하고 HTTP action 주소에 만료 시각(15분)과 서명을 붙여 준다. HTTP action 은 서명과 만료를 확인하고 파일을 스트리밍한다. 쿼리로 주소를 주지 않는다. 구독 중인 쿼리는 시간이 지나도 다시 돌지 않는다. 화면은 주소를 받은 지 10분이 지나면 새로 받는다.
 - **지우기.** 파일과 행은 같은 mutation 에서 지운다. 어느 행도 가리키지 않는 파일이 남는 경우는 등록되지 않은 업로드뿐이다. §5.7 의 정리 작업이 지운다.
 
 ### 5.4 챕터 스키마(MVP)
@@ -242,19 +260,20 @@ auditLog                                       -- 추가만 하는 운영 감사
 
 ### 5.7 정리 작업
 
-Convex 예약 작업이 하루에 한 번씩 돈다. 모두 내부 mutation 이고, 정해진 양만 지우고 남으면 스스로 다시 예약한다(ADR-0023).
+Convex 예약 작업이 하루에 한 번씩 돈다. 자동 저장만 한 시간에 한 번이다. 모두 내부 mutation 이고, 정해진 양만 처리하고 남으면 스스로 다시 예약한다(ADR-0023). 「훑는 법」이 커서인 작업은 지우지 않을 행도 만나므로 커서를 다음 실행에 넘긴다.
 
-| 작업 | 지우는 것 |
-|---|---|
-| 휴지통 | `deletedAt` 이 30일 지난 프로젝트와 딸린 모든 것. 프로젝트 행을 마지막에 지운다 |
-| 고아 이미지 | `orphanedAt` 이 30일 지난 표지·본문 이미지 |
-| 등록되지 않은 업로드 | `assets` 도 `imports` 도 가리키지 않고 24시간이 지난 파일 |
-| 자동 저장 | 단계별 보존(§9.4)을 벗어난 `autosave` 버전과 본문 |
-| 검증 캐시 | 30일 지난 `validationResults` |
+| 작업 | 지우는 것 | 훑는 법 |
+|---|---|---|
+| 휴지통 | `deletedAt` 이 30일 지난 프로젝트를 `purging` 으로 바꾼다 | 상태+삭제 시각 |
+| 영구 삭제 | `purging` 프로젝트에 딸린 모든 것. 프로젝트 행을 마지막에 지운다. `purging` 이 되면 바로 돌고, 하루 한 번 남은 것을 이어서 지운다 | 상태 |
+| 고아 이미지 | `orphanedAt` 이 30일 지난 표지·본문 이미지 | orphanedAt |
+| 등록되지 않은 업로드 | `assets` 도 `imports` 도 가리키지 않고 24시간이 지난 파일 | `_storage` 전체를 커서로 |
+| 자동 저장 | 단계별 보존(§9.4)을 벗어난 `autosave` 버전과 본문 | 출처+supersededAt 을 커서로 |
+| 검증 캐시 | 30일 지난 `validationResults` | ranAt |
 
-작가가 챕터를 지우면 챕터 행은 바로 없어지고, 버전과 본문은 1시간 뒤로 예약한 내부 mutation 이 지운다. 진행 중인 내보내기가 읽고 있을 수 있기 때문이다.
+작가가 챕터를 지우면 챕터 행과 현재 본문의 이미지 참조는 바로 없어지고, 버전과 본문, 버전이 가진 참조는 1시간 뒤로 예약한 내부 mutation 이 지운다. 진행 중인 내보내기가 읽고 있을 수 있기 때문이다.
 
-실패한 가져오기가 만든 프로젝트(`importing`)는 실패 처리에서 바로 같은 영구 삭제 함수로 지운다.
+실패한 가져오기가 만든 프로젝트(`importing`)는 실패 처리에서 바로 `purging` 으로 바꾼다.
 
 ---
 
@@ -279,18 +298,18 @@ Convex 예약 작업이 하루에 한 번씩 돈다. 모두 내부 mutation 이�
 1. 업로드 주소 요청     →    작가별 발급 횟수 확인, 주소 발급
 2. 주소로 .epub POST    →    File Storage 가 sha256·크기 기록
 3. import.begin(파일 id) →   크기 ≤ 80 MB, 동시 가져오기·용량 한도 확인
-                             같은 sha256 의 가져오기가 있으면 그 id 반환(§7.4)
+                             이미 아는 파일이거나 같은 내용이 진행 중이면 그 id 반환(§7.4)
                              imports 행 생성, 마감 함수 예약
                              작업자 호출 action 예약          →       202 로 답하고 이어서 처리
 4. imports 행 구독       ←   status 갱신                      ←       단계마다 jobMutation
 5. done → 가져오기 보고서
 ```
 
-작업자 호출이 실패하면 action 이 한 번 더 부르고, 그래도 안 되면 `failed` 로 바꾼다. 작업자는 이미 `pending` 이 아닌 작업을 받으면 아무것도 하지 않는다. 그래서 두 번 불려도 안전하다.
+호출 action 이 작업 토큰을 만들어 해시를 적고 원문을 작업자에게 보낸다. 호출이 실패하면 action 이 한 번 더 부르고, 그래도 안 되면 `failed` 로 바꾼다. 작업자는 이미 `pending` 이 아닌 작업을 받으면 아무것도 하지 않는다. 그래서 두 번 불려도 안전하다.
 
 ### 7.2 서버 단계
 
-작업자가 단계마다 `imports.status` 를 갱신해 화면이 진행을 그린다.
+작업자가 단계마다 `imports.progress.status` 를 갱신해 화면이 진행을 그린다.
 
 | # | 단계 | 동작 | 실패 모드 |
 |---|---|---|---|
@@ -298,10 +317,10 @@ Convex 예약 작업이 하루에 한 번씩 돈다. 모두 내부 mutation 이�
 | 2 | **패키지 읽기** | OPF 를 `fast-xml-parser`(`ignoreDeclaration: true`, `processEntities: false`, DTD 없음)로 파싱. `META-INF/encryption.xml` 에 난독화가 아닌 알고리즘이 있으면 "DRM-protected, cannot import" 하드 실패(ADR-0016). `remote-resources` 속성을 가진 매니페스트 항목 거절. EPUB 2 → 3 변환(§7.3). | 하드 실패. |
 | 3 | **챕터 변환** | 스파인의 XHTML 마다 `chapter-codec`(`node-xml-adapter`)으로 ProseMirror JSON 변환. 손실 노드는 `paragraph` 로 낮추고 경고. 미디어 오버레이, 고정 레이아웃 메타데이터, 스크립트 내용은 경고와 함께 제거. 변환 뒤 챕터마다 `validateShape(doc)`. | 챕터별 소프트 실패. |
 | 4 | **에셋 저장** | 프로젝트를 `importing` 으로 만든다. `encryption.xml` 이 선언하면 IDPF·Adobe 폰트 난독화 해제. SVG 는 DOMPurify `USE_PROFILES: { svg: true, svgFilters: true }` 로 정화. 파일을 올리고 `assets` 행을 등록한다. 지원하지 않는 MIME 은 건너뛰고 경고. | 에셋별 소프트 실패. |
-| 5 | **챕터 저장** | 챕터를 여러 `jobMutation` 으로 나눠 쓴다. 한 번에 약 4 MB 까지. mutation 마다 `validateShape` 와 `validateReferences` 를 다시 돈다. | 하드 실패. |
+| 5 | **챕터 저장** | 챕터를 여러 `jobMutation` 으로 나눠 쓴다. 한 번에 약 2 MB 까지. 버전의 출처는 `import` 다. mutation 마다 `validateShape` 와 `validateReferences` 를 다시 돈다. | 하드 실패. |
 | 6 | **드러내기** | mutation 하나가 원본 EPUB 을 `source-epub` 에셋으로 붙이고, 프로젝트를 `active` 로, 가져오기를 `done` 으로 바꾼다. | 하드 실패. |
 
-하드 실패와 마감 초과는 같은 길을 간다. `imports.status='failed'` 로 바꾸고, `importing` 프로젝트가 있으면 영구 삭제 함수를 예약하고, 원본 파일을 지운다. 작가는 만들다 만 프로젝트를 보지 못한다.
+하드 실패와 마감 초과는 같은 길을 간다. `imports.progress.status='failed'` 로 바꾸고, `importing` 프로젝트가 있으면 `purging` 으로 바꾸고, 원본 파일을 지운다. 작가는 만들다 만 프로젝트를 보지 못한다.
 
 ### 7.3 EPUB 2 → 3 내부 승격
 
@@ -312,8 +331,9 @@ Convex 예약 작업이 하루에 한 번씩 돈다. 모두 내부 mutation 이�
 작가가 같은 파일을 두 번 올리면 업로드는 둘이지만 `import.begin` 이 하나로 정리한다.
 
 - 해시는 Convex 가 기록한 `sha256` 이다. 클라이언트가 보낸 값을 쓰지 않는다.
-- 같은 작가의 진행 중이거나 끝난 가져오기에 같은 해시가 있으면 새로 올린 파일을 지우고 기존 가져오기의 id 를 돌려준다. 작가에게는 가져오기가 하나로 보인다.
-- 끝난 가져오기의 프로젝트가 휴지통에 있거나 영구 삭제되었으면 새로 가져온다. 실패한 가져오기도 막지 않는다.
+- **먼저 파일 id 를 본다.** 같은 파일 id 로 만든 자기 가져오기가 있으면 그 id 를 돌려주고 아무것도 지우지 않는다. 화면이 같은 요청을 다시 보낸 경우다. 남의 가져오기나 에셋이 가리키는 파일이면 거절한다.
+- 그 다음 해시를 본다. 같은 작가의 **진행 중인** 가져오기에 같은 해시가 있으면 새로 올린 파일을 지우고 기존 가져오기의 id 를 돌려준다. 작가에게는 가져오기가 하나로 보인다.
+- 끝났거나 실패한 가져오기는 막지 않는다. 직렬화기 버그를 고친 뒤 같은 파일을 다시 가져올 수 있어야 한다(`docs/REQUIREMENTS.md` §5.3).
 - 확인과 행 생성이 한 mutation 이라 동시에 눌러도 하나만 생긴다.
 
 ### 7.5 원본 EPUB 보관
@@ -344,7 +364,7 @@ Convex 예약 작업이 하루에 한 번씩 돈다. 모두 내부 mutation 이�
 ```
 
 - 래스터와 폰트는 등록 mutation 안에서 파일을 읽어 확인한다. mutation 은 파일을 합계 16 MiB 까지 읽을 수 있어 10 MB 가 들어간다.
-- **SVG** 는 DOM 이 필요하다. Convex Node action 이 DOMPurify(`USE_PROFILES: { svg: true, svgFilters: true }`)로 정화해 새 파일로 저장하고, 원래 파일은 지운다. 정화한 파일만 `assets` 에 등록한다.
+- **SVG** 는 DOM 이 필요하다. Convex Node action 이 DOMPurify(`USE_PROFILES: { svg: true, svgFilters: true }`)로 정화해 새 파일로 저장하고, 원래 파일은 지운다. 등록 mutation 은 `check.state='sanitizing'` 인 행을 만들고 action 을 예약한다. 끝나면 정화한 파일로 바꿔 `ready` 가 되고, 실패하면 파일을 지우고 `rejected` 와 이유를 남긴다. 화면은 그 행을 구독한다. `ready` 가 아닌 에셋은 주소를 받거나 본문에서 가리킬 수 없다. 10분이 지나도 끝나지 않으면 예약해 둔 내부 mutation 이 `rejected` 로 바꾼다.
 - 등록이 실패를 이유와 함께 **돌려줘야** 한다. 예외를 던지면 트랜잭션이 되돌려져 파일 삭제도 취소된다.
 
 ### 8.2 에셋 서빙
@@ -426,7 +446,7 @@ Convex 에 저장된 모든 본문은 두 단계를 통과했다.
 
 정리 작업이 매일 집행한다(§5.7). 정책 수치는 `docs/REQUIREMENTS.md` §5.5 에 있다(최근 1시간 전부, 24시간은 시간당 하나, 7일은 하루 하나, `manual`·`pre-import-overwrite` 는 지우지 않음).
 
-현재 버전과, 밀려난 지 1시간이 안 된 버전은 나이와 상관없이 지우지 않는다. 진행 중인 내보내기가 읽고 있을 수 있다(ADR-0023).
+나이는 `savedAt` 이 아니라 `supersededAt` 부터 세고, 구간마다 가장 먼저 밀려난 버전을 남긴다(ADR-0023). 현재 버전은 언제나 남는다. 밀려난 지 1시간이 안 된 버전도 모두 남아 진행 중인 내보내기가 읽을 수 있다.
 
 ---
 
@@ -465,7 +485,7 @@ ADR-0011 의 요약.
 - **프로젝트당 진행 중 하나.** 진행 중일 때 두 번째 `export.begin` 이 오면
   - 같은 버전과 같은 옵션 → 기존 id 반환(새 작업 없음).
   - 다른 버전 또는 다른 옵션 → 같은 mutation 에서 앞의 것을 `'superseded'` 로 바꾸고 `supplantedBy` 에 새 id 를 적고 새 내보내기를 시작한다.
-- **밀려났을 때 작업자 동작.** 밀려난 작업의 `jobQuery`·`jobMutation` 은 밀려났다고 답하고 작업자는 멈춘다. 6단계 mutation 이 밀려난 것을 보면 올린 파일을 지우고 `assets` 행을 만들지 않는다. 그래서 밀려난 내보내기에는 `assetId` 가 없다.
+- **밀려났을 때 작업자 동작.** 밀려난 작업의 `jobQuery`·`jobMutation` 은 예외 대신 밀려났다고 답하고 작업자는 멈춘다. `assets` 행은 만들어지지 않는다. 이미 올린 파일은 등록되지 않은 업로드로 남아 정리 작업이 지운다(§5.7). 그래서 밀려난 내보내기에는 `assetId` 가 없다.
 - **클라이언트 계약.** 밀려난 내보내기를 구독하던 화면은 `supplantedBy` 로 **자동으로 옮겨** 간다. 작가에게는 두 번째 클릭이 첫 번째를 흡수한 하나의 진행으로 보인다.
 - **다운로드 주소.** 끝난 내보내기의 주소는 누를 때마다 새로 서명한다(15분).
 
@@ -485,7 +505,7 @@ ADR-0011 의 요약.
 | 다중 테넌트 격리 | 모든 공개 함수가 소유자 래퍼와 `getOwned` 를 거침(§5.2, ADR-0019). 데이터베이스가 대신 막아 주지 않으므로 감사 테스트와 함수별 거부 테스트가 필수(§12.1). |
 | 파일 권한 | 만료되지 않는 `getUrl` 주소를 브라우저에 주지 않음. 소유를 확인한 뒤 15분 서명 주소를 돌려줌. 15분 주소는 MVP 에서 bearer 토큰으로 받아들임(`docs/REQUIREMENTS.md` §6). |
 | 파일 직접 업로드 | 파일은 덮어쓸 수 없고 해시는 Convex 가 계산함. 크기·형식·한도는 등록할 때 확인하고 실패하면 지움. 업로드 주소는 크기를 제한하지 못하므로 발급 횟수를 작가별로 제한하고 등록되지 않은 파일은 24시간 뒤 정리(ADR-0020). |
-| 작업자 권한 | 작업마다 토큰 하나. 해시만 저장하고, 그 작업의 프로젝트에만 듣고, 마감이나 종료 뒤에는 듣지 않음. 작업자 주소는 공유 비밀로 막음. 배포 키는 작업자에게 없음(ADR-0021). |
+| 작업자 권한 | 작업마다 토큰 하나. 해시만 저장하고, 그 작업의 프로젝트에만 듣고, 마감이나 종료 뒤에는 아무것도 읽거나 쓰지 못함. 작업자 주소는 공유 비밀로 막음. 작업자는 배포 키가 없는 별도 Vercel 프로젝트(ADR-0021). |
 | 서버 측 ProseMirror 문서 검사 | 매 저장과 가져오기의 챕터 저장에 `validateShape`, 그 뒤 `validateReferences`(§9.3). 노드·마크 허용 목록, `link.href` 스킴 허용 목록, `image.src` 는 같은 프로젝트 에셋의 id, 1 MB / 깊이 32 / 25만 자 상한, 프로토타입 오염 안전 파싱. |
 | 편집기 에셋 업로드 검사 | 매직 바이트 판별, 형식 허용 목록, 종류별 크기 상한, 래스터 50 MP 상한, SVG DOMPurify(§8.1). 편집기와 다른 출처에서 `nosniff` 와 `sandbox` CSP 로 서빙(§8.2). |
 | epubcheck JVM 격리 | 러너는 데이터 자격 증명이 없고 외부 네트워크를 끔. 파일을 받아 이슈만 돌려줌(ADR-0012). 실행할 곳은 미정(§14 D12). |
@@ -565,7 +585,7 @@ ADR-0011 의 요약.
   - 저장소: `files.bytes_per_project`(한도에 걸리기 전 증가 감지), Convex 데이터베이스 I/O 와 저장량, `assets.kind` 히스토그램
   - 품질: `import.warnings_by_code` 히스토그램(직렬화기 낮춤 지점 찾기), `epubcheck.errors_by_code` 히스토그램(픽스처 추가 근거)
   - 동시성: `export.superseded_rate`, `jobs.deadline_exceeded`
-- **오늘의 epubcheck 실행 수**는 프로젝트별·작가별로 `usageDays` 에 남는다(상한 집행용).
+- **오늘의 epubcheck 실행 수**는 프로젝트별·작가별로 `validationRuns` 와 `usageDays` 에 남는다(상한 집행용).
 - **오류 추적**은 모든 소프트 실패 경로에 붙는다(예: `legacy-2.epub` 식 가져오기 경고가 퍼지는지). 오류에는 로그 대조용 작업 id 를 넣고 챕터 내용은 넣지 않는다.
 
 ---
@@ -590,10 +610,11 @@ MVP 가 안고 가는 부채다. 어느 것도 MVP 를 막지 않지만 출시 �
 | D12 | epubcheck 를 돌릴 곳. | Vercel 의 Node 함수에는 JVM 이 없다. JRE 를 함께 묶는 방법, 컨테이너 런타임(베타), 외부 네트워크를 끌 수 있는 Vercel Sandbox 가 후보다. | Phase 2 에서 실험으로 정한다. 멈춘 검증의 처리는 해결됨(§10.2 5단계, ADR-0021 5번). |
 | D13 | 순서 바꾸기와 저장의 경합. | 해결됨. 순서 바꾸기는 mutation 하나이고 트랜잭션이 경합을 다시 돌린다. 위치 간격이 다 차면 같은 mutation 이 번호를 다시 매긴다. | 챕터가 수천 개일 때 번호를 다시 매기는 비용. |
 | D14 | 대규모 스키마 이전 순서. | v1→v5 상승 뒤 1000 챕터 프로젝트는 첫 읽기에 모두 이전하거나(게으름) 배포 때 백그라운드로 이전해야 한다(미리). 내보내기 p95 목표는 미리 이전을 암시하지만 명시하지 않았다. | 상승 뒤 첫 성능 회귀. v2 설계 때 둘 중 하나를 고른다. |
-| D15 | 버전 기록의 데이터베이스 증가. | 단계별 보존은 개수를 묶지 바이트를 묶지 않는다. 25 KB × 보존 약 25개 × 1 000 챕터 = 작가 한 명에 약 625 MB 다(계산값). Starter 요금은 GB 당 월 $0.22 다. 작가당 5 GB 한도는 파일만 센다. | 첫 저장 비용 급증. 작가별 본문 바이트 한도를 그때 더한다. |
+| D15 | 버전 기록의 데이터베이스 증가. | 단계별 보존은 개수를 묶지 바이트를 묶지 않는다. 25 KB × 보존 약 25개 × 1 000 챕터 = 프로젝트 하나에 약 625 MB 다(계산값). 정리 전에 쌓이는 자동 저장도 있다. 25 KB 챕터를 쉬지 않고 쓰면 한 시간에 약 11 MB, 1 MB 챕터면 약 450 MB 다. Starter 요금은 GB 당 월 $0.22 다. 작가당 5 GB 한도는 파일만 센다. | 첫 저장 비용 급증. 작가별 본문 바이트 한도를 그때 더한다. |
 | D16 | 소프트 삭제된 원본 `.epub` 의 보관. | 해결됨. 휴지통에 있는 동안 남고 영구 삭제 때 함께 지운다(§7.5). | 개인정보 감사. 삭제 런북(D4)에 명시. |
 | D17 | 정리 작업의 자격 증명. | 해결됨. 정리는 Convex 내부 함수라 별도 자격 증명이 없다. | 없음. |
 | D18 | OPF `dc:identifier` 의 출처. | 원 설계는 프로젝트 id 가 UUID 라고 가정했다. Convex id 는 UUID 가 아니다. | Phase 2 에서 `opf-writer` 를 만들 때 프로젝트마다 `urn:uuid` 를 둘지 정한다. |
+| D19 | 가져오기 전 덮어쓰기 기록을 만드는 곳. | 가져오기는 언제나 새 프로젝트를 만들므로 MVP 에는 기존 챕터를 덮는 경로가 없다. 원 스펙의 용어와 값만 남아 있다. | 기존 프로젝트로 가져오는 기능을 넣을 때. 넣지 않기로 하면 용어와 값을 뺀다. |
 
 ---
 
@@ -618,7 +639,7 @@ MVP 가 안고 가는 부채다. 어느 것도 MVP 를 막지 않지만 출시 �
 | 13 | 낙관적 동시성 + IndexedDB, CRDT 아님 | ADR-0010 |
 | 14 | DRM 거절, 폰트 난독화 지원 | ADR-0016 |
 | 15 | 인증 공급자를 고르지 않음 | ADR-0009 → ADR-0022, §3 |
-| 16 | `validation_runs` 카운터 테이블 | ADR-0012 → `usageDays`, §5.1 |
+| 16 | `validation_runs` 카운터 테이블 | ADR-0012, §5.1 |
 | 17 | `updated_at` 이 아닌 단조 `version` | ADR-0010 |
 | 18 | 두 단계 Blob 업로드 + 서버 재해시 | ADR-0007 → ADR-0020 |
 | 19 | 매 저장 서버 측 문서 검사 | §9.3 |
@@ -655,7 +676,7 @@ MVP 가 안고 가는 부채다. 어느 것도 MVP 를 막지 않지만 출시 �
 - §7 보안 표는 폰트에 `Content-Disposition: attachment` 를 붙인다고 했지만 §5.7 과 결정 #44 는 붙이지 않는다. 뒤의 것을 따른다(§8.2).
 - §7 보안 표는 `chapter-codec.validate(doc)` 가 `image.src` 의 같은 프로젝트 소속까지 본다고 했지만 결정 #31 이 이를 `validateShape` 와 `validateReferences` 로 나눴다. 나눈 쪽을 따른다(§9.3).
 - §8.2 내보내기 4단계의 모듈은 원문에서 `epub-build` 였지만 §2.3 이 ZIP 배치 불변식을 `epub-zip` 에 두므로 `epub-zip` 으로 적었다(`epub-build` 가 조율한다).
-- §3.1 의 `validation_runs` 는 프로젝트 키 테이블인데 §10 은 작가별 실행 수도 여기에 남긴다고 했다. `usageDays` 가 작가별 행과 프로젝트별 행을 함께 가진다(§5.1).
+- §3.1 의 `validation_runs` 는 프로젝트 키 테이블인데 §10 은 작가별 실행 수도 여기에 남긴다고 했다. 작가별은 `usageDays`, 프로젝트별은 `validationRuns` 가 센다(§5.1).
 - §11.C 계정 삭제 행의 "소프트 삭제 중 복원은 같은 2인 절차"는 계정 삭제 뒤 운영자가 되살리는 경우로 읽었다. 작가는 휴지통에서 직접 되살린다(ADR-0023).
 - §5.7 은 표지에도 본문 이미지와 같은 허용 목록(GIF, SVG 포함)을 적용했지만 2026-12-21 오너 결정으로 표지는 PNG, JPEG, WebP 만 받는다(§8.1).
 - §11.C 성능 예산은 "20% 넘게 회귀하면 CI 실패" 라 했지만 §9.1 과 결정 #39 는 두 조건 게이트다. 두 조건 게이트를 따른다.
