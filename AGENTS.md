@@ -13,11 +13,11 @@ epub-workspace 레포에서 에이전트가 참고하는 규약 파일. 이 레�
 
 ### Issue tracker
 
-이슈는 GitHub Issues(`zero-koo/epub-workspace`)에서 `gh` CLI 로 관리한다. 외부 PR 은 triage 대상이 아니다(이슈만 처리). 자세한 내용은 `docs/agents/issue-tracker.md`.
+티켓은 zk-note 앱의 `epub-workspace` 프로젝트에서 MCP 로 관리하고 `epub-workspace#번호` 로 부른다. GitHub 이슈는 만들지 않는다. PR 은 GitHub(`zero-koo/epub-workspace`)에서 하며 triage 대상이 아니다. 자세한 내용은 `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
-canonical 5개 역할(`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`)을 이름 그대로 라벨 문자열로 쓴다. 자세한 내용은 `docs/agents/triage-labels.md`.
+canonical 5개 역할(`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`)을 앱의 태그로 쓴다. `wontfix` 만 태그 대신 `canceled` 상태로 나타낸다. 자세한 내용은 `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
