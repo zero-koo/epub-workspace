@@ -9,6 +9,16 @@ epub-workspace 레포에서 에이전트가 참고하는 규약 파일. 이 레�
 - `docs/REQUIREMENTS.md` — 목표, 비목표, 사용자, 기능·비기능 요구사항, 정책 수치, 단계 요약, 열린 질문.
 - `docs/ARCHITECTURE.md` — 모듈 구조, 데이터 모델, 흐름, 보안 경계, 테스트 전략, 관측, 알려진 부채.
 
+## 포맷과 린트
+
+Biome 이 본다. 안정된 규칙은 모두 켜져 있고, 끈 규칙과 이유는 ADR-0024 의 표에 있다. 규칙을 끄거나 옵션을 바꾸면 그 표에도 적는다. 「걸리는 곳이 많다」는 이유가 되지 않는다.
+
+- `pnpm format` 은 포맷과 import 순서를 고친다. `pnpm format:check` 는 검사만 한다.
+- `pnpm lint` 는 정보 등급까지 실패로 본다. CI 는 `lint`, `format:check`, `typecheck`, `test` 를 돌린다.
+- 커밋 훅이 스테이지한 파일을 포맷하고 린트한다. `pnpm install` 이 깔고, 이미 설치한 곳에서는 `pnpm run prepare` 로 깐다. 막히면 고치고 다시 커밋한다. `--no-verify` 는 비밀 값 검사까지 건너뛰니 쓰지 않는다.
+- 규칙을 어겨야 하면 바로 윗줄에 `// biome-ignore <규칙>: <이유>` 를 적는다. 파일 전체에서 이유가 같으면 맨 위에 `// biome-ignore-all <규칙>: <이유>` 하나로 적는다. Convex 의 `"use node"` 파일은 `lint/correctness/noNodejsModules` 를 이렇게 연다.
+- 상대 경로의 import 에는 `.js` 를 적는다(`./ids.js`).
+
 ## Agent skills
 
 ### Issue tracker
