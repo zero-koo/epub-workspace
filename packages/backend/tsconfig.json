@@ -6,5 +6,5 @@
     "allowImportingTsExtensions": true,
     "outDir": "dist"
   },
-  "include": ["convex/**/*", "tests/**/*", "vitest.config.ts"]
+  "include": ["convex/**/*", "scripts/**/*", "tests/**/*", "vitest.config.ts"]
 }
