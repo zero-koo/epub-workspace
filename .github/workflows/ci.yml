@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+# PR 은 새로 올리면 돌던 것을 끊는다. main 은 커밋마다 끝까지 돌린다.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: 린트, 타입 검사, 테스트
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # 버전은 package.json 의 packageManager 를 읽는다.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: 의존성 설치
+        run: pnpm install --frozen-lockfile
+
+      - name: 린트
+        run: pnpm lint
+
+      # 앞의 검사가 실패해도 나머지를 돌려 실패를 한 번에 다 본다.
+      - name: 포맷과 import 순서 검사
+        if: ${{ !cancelled() }}
+        run: pnpm format:check
+
+      - name: 타입 검사
+        if: ${{ !cancelled() }}
+        run: pnpm typecheck
+
+      - name: 테스트
+        if: ${{ !cancelled() }}
+        run: pnpm test

@@ -8,39 +8,17 @@ import type {
   UserId,
 } from "./ids.js";
 
-export type AssetKind =
-  | "cover"
-  | "image"
-  | "font"
-  | "source-epub"
-  | "export-epub";
+export type AssetKind = "cover" | "image" | "font" | "source-epub" | "export-epub";
 
-export type AutosaveSource =
-  | "autosave"
-  | "manual"
-  | "pre-import-overwrite";
+export type AutosaveSource = "autosave" | "manual" | "pre-import-overwrite";
 
 export type ImportStatus =
-  | "awaiting-upload"
-  | "pending"
-  | "parsing"
-  | "persisting"
-  | "done"
-  | "failed";
+  "awaiting-upload" | "pending" | "parsing" | "persisting" | "done" | "failed";
 
 export type ExportStatus =
-  | "pending"
-  | "packaging"
-  | "validating"
-  | "done"
-  | "failed"
-  | "superseded";
+  "pending" | "packaging" | "validating" | "done" | "failed" | "superseded";
 
-export type ValidationStatus =
-  | "pass"
-  | "fail"
-  | "skipped-by-user"
-  | "skipped-rate-limited";
+export type ValidationStatus = "pass" | "fail" | "skipped-by-user" | "skipped-rate-limited";
 
 export interface ProjectMetadata {
   author?: string;

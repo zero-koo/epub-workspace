@@ -1,0 +1,260 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
+  "files": {
+    "includes": ["**", "!**/*.md", "!**/_generated", "!**/*.gen.ts", "!pnpm-lock.yaml", "!!.claude"]
+  },
+  "formatter": {
+    "indentStyle": "space",
+    "lineWidth": 100
+  },
+  "linter": {
+    "domains": {
+      "vue": "none",
+      "astro": "none",
+      "svelte": "none",
+      "reactNative": "none",
+      "drizzle": "none",
+      "turborepo": "none",
+      "tanstackQuery": "none",
+      "test": "none",
+      "playwright": "none"
+    },
+    "rules": {
+      "preset": "all",
+      "complexity": {
+        "noExcessiveLinesPerFunction": "off",
+        "noVoid": "off"
+      },
+      "correctness": {
+        "noNodejsModules": "error",
+        "noQwikUseVisibleTask": "off",
+        "noSolidDestructuredProps": "off",
+        "noUnresolvedImports": "off",
+        "useImportExtensions": {
+          "level": "error",
+          "options": {
+            "extensionMappings": {
+              "ts": "js",
+              "tsx": "js"
+            }
+          }
+        },
+        "useQwikClasslist": "off",
+        "useQwikLoaderLocation": "off",
+        "useQwikMethodUsage": "off",
+        "useQwikValidLexicalScope": "off"
+      },
+      "nursery": {
+        "noArrayDelete": "error",
+        "noArraySortForMinMax": "error",
+        "noAsyncPromiseFinally": "error",
+        "noAwaitInPromiseMethods": "error",
+        "noBooleanSortComparator": "error",
+        "noChainedComparison": "error",
+        "noConstantComparisons": "error",
+        "noConvexCollectInQuery": "error",
+        "noConvexDuplicateIndexes": "error",
+        "noConvexOldRegisteredFunctionSyntax": "error",
+        "noConvexProcessEnv": "error",
+        "noConvexQueryFilter": "error",
+        "noConvexTimeOrRandomInQueries": "error",
+        "noConvexTopOfHourCrons": "error",
+        "noConvexWrongRuntimeImports": "error",
+        "noDoubleComparison": "error",
+        "noDuplicateExports": "error",
+        "noDuplicateIfBranches": "error",
+        "noErasingOperation": "error",
+        "noFloatingPromises": "error",
+        "noImpliedEval": "error",
+        "noInvalidFetchOptions": "error",
+        "noInvalidRemoveEventListener": "error",
+        "noLateCurrentTargetAccess": "error",
+        "noLateEventControl": "error",
+        "noMismatchedMapKey": "error",
+        "noMissingThrow": "error",
+        "noMisusedPromises": "error",
+        "noMisusedSpread": "error",
+        "noMutableExports": "error",
+        "noNegationInEqualityCheck": "error",
+        "noNumberArgumentOutOfRange": "error",
+        "noObjectLiteralComparison": "error",
+        "noReturnInFinally": "error",
+        "noSelfImport": "error",
+        "noTailwindConflictingClasses": "error",
+        "noUnmodifiedLoopCondition": "error",
+        "noUnsafeIframeSandbox": "error",
+        "noUnsafePlusOperands": "error",
+        "noUselessAssignment": "error",
+        "noUselessAwait": "error",
+        "noUselessTypeAssertion": "error",
+        "noUselessTypeConversion": "error",
+        "useAwaitThenable": "error",
+        "useConsistentExistenceIndexCheck": "error",
+        "useConvexAccessControl": "error",
+        "useConvexArgsValidator": "error",
+        "useConvexExplicitTableIds": "error",
+        "useExhaustiveSwitchCases": "error",
+        "useGlobalRegexInMatchAll": "error",
+        "useGlobalRegexInReplaceAll": "error",
+        "usePromiseRejectErrors": "error",
+        "useValidCharacterComparison": "error",
+        "useValidNamespaceImports": "error"
+      },
+      "performance": {
+        "noImgElement": "off",
+        "noJsxPropsBind": "off",
+        "useSolidForComponent": "off"
+      },
+      "security": {
+        "noSecrets": "off"
+      },
+      "style": {
+        "noContinue": "off",
+        "noExcessiveLinesPerFile": "off",
+        "noHeadElement": "off",
+        "noIncrementDecrement": {
+          "level": "error",
+          "options": {
+            "allowForLoopAfterthoughts": true
+          }
+        },
+        "noJsxLiterals": "off",
+        "noMagicNumbers": "off",
+        "noTernary": "off",
+        "useComponentExportOnlyModules": "off",
+        "useConsistentTestIt": {
+          "level": "error",
+          "options": {
+            "function": "it",
+            "withinDescribe": "it"
+          }
+        },
+        "useDefaultSwitchClause": "off",
+        "useExportsLast": "off",
+        "useNamingConvention": {
+          "level": "error",
+          "options": {
+            "conventions": [
+              {
+                "selector": {
+                  "kind": "objectLiteralMember"
+                },
+                "match": ".*"
+              },
+              {
+                "selector": {
+                  "kind": "typeMember"
+                },
+                "match": ".*"
+              }
+            ]
+          }
+        }
+      },
+      "suspicious": {
+        "noImportCycles": "error",
+        "noReactSpecificProps": "off",
+        "noUnnecessaryConditions": "off",
+        "useAwait": "off",
+        "useIterableCallbackReturn": {
+          "level": "error",
+          "options": {
+            "checkForEach": true
+          }
+        }
+      }
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["**/*.test.ts", "**/*.test.tsx"],
+      "linter": {
+        "domains": {
+          "test": "all"
+        },
+        "rules": {
+          "correctness": {
+            "noNodejsModules": "off"
+          },
+          "performance": {
+            "useTopLevelRegex": "off"
+          },
+          "style": {
+            "noNonNullAssertion": "off"
+          },
+          "suspicious": {
+            "noEmptyBlockStatements": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": [".githooks/**", "biome/**"],
+      "linter": {
+        "rules": {
+          "correctness": {
+            "noNodejsModules": "off"
+          },
+          "style": {
+            "noProcessEnv": "off"
+          },
+          "suspicious": {
+            "noConsole": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["**/*.config.ts"],
+      "linter": {
+        "rules": {
+          "correctness": {
+            "noNodejsModules": "off"
+          },
+          "style": {
+            "noProcessEnv": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": [
+        "**/*.config.ts",
+        "**/convex/crons.ts",
+        "**/convex/http.ts",
+        "**/convex/schema.ts"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noDefaultExport": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["packages/*/src/index.ts"],
+      "linter": {
+        "rules": {
+          "performance": {
+            "noBarrelFile": "off",
+            "noReExportAll": "off"
+          }
+        }
+      }
+    }
+  ],
+  "assist": {
+    "actions": {
+      "preset": "none",
+      "source": {
+        "organizeImports": "on"
+      }
+    }
+  }
+}
