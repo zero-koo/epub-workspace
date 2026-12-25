@@ -465,11 +465,11 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 
 - 편집기와 미리보기는 서명된 Blob 주소(15분)로 에셋을 읽는다(§5.3).
 - 에셋 출처는 `<store-id>.private.blob.vercel-storage.com` 이다. 편집기와 다른 사이트라 폴리글롯 파일이 편집기 출처에서 스크립트로 해석되지 않는다(ADR-0013). 응답 헤더는 Blob 이 정한다.
-- 서명된 비공개 주소는 `X-Content-Type-Options: nosniff`, 스크립트를 막는 `Content-Security-Policy`, `Access-Control-Allow-Origin: *` 를 준다. 다른 출처의 `sandbox` iframe 에서 폰트와 이미지가 열리는 것까지 확인했다(ADR-0020 「실제 저장소에서 확인한 것」). 셋 가운데 하나라도 없어지면 파일을 내주는 Vercel 프로젝트를 따로 두고 헤더를 직접 붙인다. `packages/backend/scripts/verify-live.ts` 가 다시 확인한다.
+- 서명된 비공개 주소는 `X-Content-Type-Options: nosniff`, 스크립트를 막는 `Content-Security-Policy`, `Access-Control-Allow-Origin: *` 를 준다. 다른 출처의 `sandbox` iframe 에서 폰트와 이미지가 열리는 것까지 확인했다(ADR-0020 「실제 저장소에서 확인한 것」). 셋 가운데 하나라도 없어지면 파일을 내주는 Vercel 프로젝트를 따로 두고 헤더를 직접 붙인다. 헤더는 `packages/backend/scripts/verify-live.ts` 가 다시 확인한다.
 - 주소를 바로 열면 `Content-Disposition: attachment` 때문에 화면에 뜨지 않고 내려받는다. `<img>` 와 `@font-face` 에는 영향이 없다.
 - `Cross-Origin-Resource-Policy` 는 오지 않는다. 편집기나 미리보기에 `Cross-Origin-Embedder-Policy: require-corp` 를 붙이면 `<img>` 에 `crossorigin` 이 있어야 한다.
 - 파일의 형식은 Blob 이 경로의 확장자로 정한다. 올리는 쪽이 `Content-Type` 을 다르게 말해도 바뀌지 않는다. 바이트가 그 형식인지는 등록할 때 우리가 본다(§8.1).
-- 이미지 50개의 주소를 받는 데 1초쯤 걸린다. 주소마다 Blob 에 서명 재료를 묻기 때문이다.
+- 이미지 50개의 주소를 받는 데 1초쯤 걸린다. 그 대부분은 주소마다 Blob 에 서명 재료를 묻는 시간이다.
 - 미리보기 CSP 의 `img-src` 와 `font-src` 에는 `assets.<eTLD+1>` 대신 이 저장소의 출처 하나만 적는다. `*.blob.vercel-storage.com` 으로 넓히지 않는다.
 - 내려받는 파일 이름은 경로에서 나와 책 제목이 아니다. 제목을 경로에 넣지 않는다. 주소와 로그에 원고 정보가 남기 때문이다. 화면이 이름을 붙이는 방법은 Phase 4 에서 정한다.
 
@@ -628,7 +628,7 @@ ADR-0011 의 요약.
 | 보안 회귀 | Vitest | ZIP 폭탄, 경로 탈출, XXE OPF, billion laughs OPF, 악성 SVG, DRM EPUB 이 각각 기대한 하드 실패나 정화 출력을 냄. |
 | Convex 함수 | Vitest + `convex-test` | 함수마다 행위자 `{owner, stranger, 로그인 안 함}` 을 돌린다. `stranger` 는 "없음"과 같은 오류, 로그인 안 함은 예외. 래퍼를 쓰지 않은 함수, 신원을 읽는 두 번째 파일, 매트릭스에 빠진 공개 함수가 있으면 실패. 맨 `query` 는 린트도 잡지만(ADR-0024) 래퍼 안에서 `getOwned` 를 빠뜨린 것은 이 매트릭스만 잡는다. `@vercel/blob` 을 부르는 두 번째 파일이 있어도 실패. 정리 작업은 가짜 시각으로 확인. |
 | 파일 수명주기 | Vitest + `convex-test` + 가짜 `blob-store` | §5.3 의 「도중에 멈춘 경우」 다섯 줄을 하나씩 재현하고 정리 뒤 행과 파일이 모두 없음을 확인. 등록과 정리의 경합(어느 쪽이 먼저든 하나만 이김), 만료 전 지우기 금지, Blob 이 실패를 돌려줄 때의 재시도 간격, 한도가 예약부터 세어지고 지운 뒤 돌아옴. |
-| 플랫폼 한도 | 실제 dev 배포 | `convex-test` 는 크기와 시간 한도를 집행하지 않는다([문서](https://docs.convex.dev/testing/convex-test)). 1 MB 본문 저장과 1 000 챕터 읽기는 실제 배포에서 확인한다. Blob 의 서명, 만료, 크기 상한, 덮어쓰기 금지, 응답 헤더도 개발용 저장소에서 확인한다(ADR-0020 「확인하지 못한 것」). |
+| 플랫폼 한도 | 실제 dev 배포 | `convex-test` 는 크기와 시간 한도를 집행하지 않는다([문서](https://docs.convex.dev/testing/convex-test)). 1 MB 본문 저장과 1 000 챕터 읽기는 실제 배포에서 확인한다. Blob 의 서명, 만료, 크기 상한, 덮어쓰기 금지, 응답 헤더도 개발용 저장소에서 확인한다. `packages/backend/scripts/verify-live.ts` 가 하고, 결과는 ADR-0020 「실제 저장소에서 확인한 것」에 있다. |
 | 가져오기·내보내기 작업 | Vitest + `convex-test` + 작업자 함수 직접 호출 | 부분 실패 복구를 포함한 전체 파이프라인. 단계 전환은 모두 작업 행의 갱신이므로 그 행을 테스트 이음새로 쓴다. 두 탭 경합(두 번째 저장은 오래된 저장), 내보내기 밀어내기 경합(`supplantedBy` 사슬, 밀려난 쪽에 `assets` 행 없음), 저장 중 내보내기의 스냅샷, 마감을 넘긴 작업의 실패 처리, 끝난 작업 토큰 거부, 다섯 한도 각각의 바로 아래·바로 위, 실패한 가져오기가 프로젝트와 파일을 남기지 않음. |
 | 종단 간 | Playwright(chromium + webkit) | (1) 빈 프로젝트 → 타이핑 → 내보내기가 Calibre 에서 열림. (2) 가져오기 → 편집 → 다시 내보내기 왕복. (3) 편집 중 탭 닫기(`context.close({force:true})`) → 다시 열기 → 복구 제안. Playwright 는 제안 배선만 보고 판단 로직은 `shouldOfferRestore` Vitest 단위 테스트가 본다(§9.2 결정표). |
 | 시각 회귀(미리보기 iframe) | Playwright + Chromatic/Percy | 픽스처 챕터마다 미리보기 렌더 스냅샷. HTML diff 로 못 잡는 직렬화기·스타일 표류를 잡음. |

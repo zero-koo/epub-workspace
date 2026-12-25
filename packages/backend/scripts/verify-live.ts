@@ -3,10 +3,12 @@
 /**
  * 개발용 배포와 개발용 저장소가 설계대로 움직이는지 확인한다(ADR-0020, docs/ARCHITECTURE.md §12.1).
  *
- *   CONVEX_DEPLOY_KEY 를 환경 변수로 주고: node scripts/verify-live.ts
- *   도중에 죽은 실행이 남긴 것을 지울 때: node scripts/verify-live.ts <처음에 출력한 작가 id>
+ *   node scripts/verify-live.ts                 모두
+ *   node scripts/verify-live.ts links saving    고른 것만. 이름은 `groups` 에 있다
+ *   node scripts/verify-live.ts --clean <id>    도중에 죽은 실행이 남긴 것 지우기. id 는 처음에 출력한 작가의 것이다
  *
- * 한 번에 고급 작업을 80번쯤 쓴다. Hobby 의 한도는 계정 전체에서 한 달 2 000번이다. 만든 것은 끝날 때 지운다.
+ * 개발용 배포 키를 환경 변수 `CONVEX_DEPLOY_KEY` 로 준다. 모두 돌리면 고급 작업을 80번쯤 쓴다. Hobby 의 한도는 계정
+ * 전체에서 한 달 2 000번이다. 만든 것은 끝날 때 지운다. 서로의 파일을 지우므로 둘을 동시에 돌리지 않는다.
  * 주소, 경로, 토큰은 출력하지 않는다. `_system/` 함수는 Convex CLI 와 대시보드가 쓰는 것이라 문서에 없다.
  */
 
@@ -16,6 +18,7 @@ import { createReadStream, openAsBlob } from "node:fs";
 import { mkdtemp, open, rm } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import { request } from "node:https";
+import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -51,7 +54,8 @@ const UPLOAD_ATTEMPTS = 10;
 /** 행 없이 올리는 파일의 앞 글자. 정리할 때 이것으로 찾는다. */
 const PREFIX = "files/verifylive";
 const SLOW_STEPS = 20;
-const CONVEX_ID = /^[0-9a-z]{32}$/u;
+const MIN_LEFT_SECONDS = 5;
+const NO_SPACES = /^\S+$/u;
 
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAcAAAADCAIAAADQoYKSAAAAG0lEQVR4nGM8IafBgAGYGBgYLB5dRxNlxKoWAKXiBBKVoRLgAAAAAElFTkSuQmCC",
@@ -70,7 +74,8 @@ type AdminClient = ConvexHttpClient & {
 const deployKey = () => {
   // biome-ignore lint/style/noProcessEnv: 배포 키는 명령줄에 적지 않고 환경에서만 받는다
   const key = process.env.CONVEX_DEPLOY_KEY ?? "";
-  if (!key.startsWith(`dev:${DEPLOYMENT}|`)) {
+  // 줄바꿈이 섞인 키를 헤더에 넣으면 오류 메시지에 키가 통째로 나온다.
+  if (!(key.startsWith(`dev:${DEPLOYMENT}|`) && NO_SPACES.test(key))) {
     throw new Error(`CONVEX_DEPLOY_KEY 가 개발용 배포 ${DEPLOYMENT} 의 것이 아니다`);
   }
   return key;
@@ -138,7 +143,7 @@ interface Answer {
 }
 
 const isStored = ({ status }: Answer) => status === 200;
-const isRejected = ({ status }: Answer) => status >= 400 && status < 500;
+const isForbidden = ({ status }: Answer) => status === 403;
 const shown = ({ status, code }: Answer) => `${status} ${code}`.trim();
 
 function errorCode(body: string): string {
@@ -158,11 +163,25 @@ async function put(url: string, body: BodyInit, headers: HeadersInit = {}): Prom
   return { status: response.status, code: errorCode(await response.text()) };
 }
 
-/** 크기를 먼저 알리고 `duration` 동안 고르게 나눠 보낸다. */
-async function putSlowly(url: string, bytes: Buffer, duration: number): Promise<Answer> {
+/** 크기를 먼저 알리고 `duration` 동안 고르게 나눠 보낸다. `connectedAt` 은 요청을 보내기 시작한 때다. */
+async function putSlowly(
+  url: string,
+  bytes: Buffer,
+  duration: number,
+): Promise<Answer & { connectedAt: number }> {
   advancedOperations += 1;
-  const upload = request(url, { method: "PUT", headers: { "content-length": bytes.length } });
+  const upload = request(url, {
+    method: "PUT",
+    headers: { "content-length": bytes.length },
+    agent: false,
+  });
+  // 답을 먼저 주고 연결을 끊어도 정리까지 가야 한다. 답이 오기 전의 오류는 아래 `once` 가 던진다.
+  upload.on("error", () => upload.destroy());
+  const answered = once(upload, "response") as Promise<[IncomingMessage]>;
   const send = async () => {
+    const [socket] = (await once(upload, "socket")) as [Socket];
+    await once(socket, "secureConnect");
+    const connectedAt = Date.now();
     const size = Math.ceil(bytes.length / SLOW_STEPS);
     for (let step = 0; step < SLOW_STEPS && !upload.destroyed; step++) {
       upload.write(bytes.subarray(step * size, (step + 1) * size));
@@ -170,12 +189,11 @@ async function putSlowly(url: string, bytes: Buffer, duration: number): Promise<
       await sleep(duration / SLOW_STEPS);
     }
     upload.end();
+    return connectedAt;
   };
-  const [[response]] = (await Promise.all([once(upload, "response"), send()])) as [
-    [IncomingMessage],
-    unknown,
-  ];
-  return { status: response.statusCode ?? 0, code: errorCode(await text(response)) };
+  const [[response], connectedAt] = await Promise.all([answered, send()]);
+  const status = response.statusCode ?? 0;
+  return { status, code: errorCode(await text(response)), connectedAt };
 }
 
 async function get(url: string, headers: HeadersInit = {}): Promise<Answer> {
@@ -292,17 +310,29 @@ async function retried<Result>(call: () => Promise<Result>): Promise<Result> {
 
 /** 편집기가 쓰는 공개 함수로 올리고 등록한 뒤, 주소를 받는 시간을 잰다. 다른 확인과 겹치지 않게 먼저 돈다. */
 async function checkImages(projectId: Id<"projects">): Promise<void> {
-  const assetIds = await Promise.all(
+  // 하나가 실패해도 나머지가 끝나기를 기다린다. 정리한 뒤에 올라온 파일은 아무도 지우지 않는다.
+  const uploads = await Promise.allSettled(
     Array.from({ length: IMAGES }, async () => await uploadAsset(projectId, PNG)),
   );
-  note(`이미지 ${IMAGES}개를 한꺼번에 올리기`, `충돌로 다시 부른 횟수 ${retries}`);
+  const assetIds = uploads.flatMap((upload) =>
+    upload.status === "fulfilled" ? [upload.value] : [],
+  );
+  check(
+    `이미지 ${IMAGES}개를 한꺼번에 올리고 등록하기`,
+    assetIds.length === IMAGES,
+    `${assetIds.length}개, 실패해 다시 부른 횟수 ${retries}`,
+  );
   const notImage = Buffer.from("<!doctype html><script>alert(1)</script>");
   const mismatch = await codeThrownBy(uploadAsset(projectId, notImage));
   check("PNG 라고 신고한 HTML 등록", mismatch === "file-type-mismatch", mismatch);
 
   const urls = await owner.action(api.assets.getUrls, { assetIds });
   const answers = await Promise.all(urls.map(async (url) => await get(url)));
-  check(`이미지 ${IMAGES}개 읽기`, answers.every(isStored), `${answers.filter(isStored).length}개`);
+  check(
+    `이미지 ${IMAGES}개 읽기`,
+    answers.filter(isStored).length === IMAGES,
+    `${answers.filter(isStored).length}개`,
+  );
 
   await reportTime("로그인 확인 쿼리", async () => await owner.query(api.users.me, {}));
   await reportTime(
@@ -373,14 +403,14 @@ async function checkRejectedPut(
   const isAbsent = (await headOf(pathname)) === null;
   check(
     name,
-    isRejected(answer) && isAbsent,
+    isForbidden(answer) && isAbsent,
     `${shown(answer)}, 파일 ${isAbsent ? "없음" : "있음"}`,
   );
 }
 
-async function checkRejectedPuts(): Promise<void> {
+function rejectedPuts(): Promise<void>[] {
   const oneMore = Buffer.concat([PNG, Buffer.from([0])]);
-  await Promise.all([
+  return [
     checkRejectedPut("만료된 올리기 주소", async (pathname) => {
       const url = await signPut(pathname, { ttl: 5 * SECOND });
       await sleep(6 * SECOND);
@@ -413,7 +443,7 @@ async function checkRejectedPuts(): Promise<void> {
       async (pathname) =>
         await put(await signPut(pathname), PNG, { "x-content-type": "text/html" }),
     ),
-  ]);
+  ];
 }
 
 /** Blob 은 형식을 경로의 확장자로 정하고 `content-type` 헤더를 보지 않는다. */
@@ -441,7 +471,9 @@ async function checkOverwrite(): Promise<void> {
   const after = await headOf(pathname);
   check(
     "이미 있는 경로에 다시 올리기",
-    isStored(created) && [again, forced, fresh].every(isRejected) && before?.etag === after?.etag,
+    isStored(created) &&
+      [again, forced, fresh].every(({ status }) => status === 400) &&
+      before?.etag === after?.etag,
     `같은 주소 ${shown(again)}, 덮어쓰기 헤더 ${shown(forced)}, 새 주소 ${shown(fresh)}`,
   );
 }
@@ -460,9 +492,8 @@ const HEADERS = [
 
 async function checkReading(): Promise<void> {
   const pathname = newPathname("png");
-  await put(await signPut(pathname), PNG);
   const other = newPathname("png");
-  await put(await signPut(other), PNG);
+  const uploads = [await put(await signPut(pathname), PNG), await put(await signPut(other), PNG)];
 
   const ttl = 8 * SECOND;
   const shortUrl = await signGet(pathname, ttl);
@@ -471,7 +502,7 @@ async function checkReading(): Promise<void> {
   const expired = await get(shortUrl);
   check(
     "만료된 읽기 주소",
-    isStored(inTime) && isRejected(expired),
+    isStored(inTime) && isForbidden(expired),
     `만료 전 ${shown(inTime)}, 만료 뒤 ${shown(expired)}`,
   );
 
@@ -488,7 +519,7 @@ async function checkReading(): Promise<void> {
   const [path, signature, none] = answers.map(shown);
   check(
     "경로나 서명을 바꾼 읽기 주소",
-    answers.every(isRejected),
+    uploads.every(isStored) && answers.every(isForbidden),
     `경로 ${path}, 서명 ${signature}, 서명 없음 ${none}`,
   );
 }
@@ -498,18 +529,21 @@ async function reportHeaders(
   contentType: PutLimits["contentType"],
 ): Promise<void> {
   const pathname = newPathname(extension);
-  await put(await signPut(pathname, { contentType }), PNG);
+  const uploaded = await put(await signPut(pathname, { contentType }), PNG);
   // `sandbox` iframe 의 출처는 `null` 이다.
-  const { headers } = await fetch(await signGet(pathname), { headers: { origin: "null" } });
+  const { headers, status } = await fetch(await signGet(pathname), { headers: { origin: "null" } });
   for (const name of HEADERS) {
     note(`${extension} ${name}`, headers.get(name)?.replace(FILENAME, "") ?? "없음");
   }
   check(
     `${extension} 응답 헤더`,
-    headers.get("x-content-type-options") === "nosniff" &&
+    isStored(uploaded) &&
+      status === 200 &&
+      headers.get("content-type") === contentType &&
+      headers.get("x-content-type-options") === "nosniff" &&
       headers.get("content-security-policy")?.includes("default-src 'none'") === true &&
       headers.get("access-control-allow-origin") === "*",
-    "nosniff, CSP, ACAO",
+    "형식, nosniff, CSP, ACAO",
   );
 }
 
@@ -519,21 +553,22 @@ interface SlowUpload {
   ttl: number;
 }
 
-/** 만료 전에 시작했어도 끝나는 때가 만료 뒤면 거절되는지 본다. */
+/** 만료 전에 시작했어도 끝나는 때가 만료 뒤면 거절되는지 본다. 회선이 막히면 시작이 늦어져 큰 파일과 함께 돌리지 않는다. */
 async function checkSlowUpload({ megabytes, duration, ttl }: SlowUpload): Promise<void> {
   const pathname = newPathname("epub");
   const limits = { contentType: "application/epub+zip" as const, maxBytes: megabytes * MB, ttl };
-  const answer = await putSlowly(
-    await signPut(pathname, limits),
-    randomBytes(megabytes * MB),
-    duration,
-  );
+  const expiresAt = Date.now() + ttl;
+  const url = await signPut(pathname, limits);
+  const answer = await putSlowly(url, randomBytes(megabytes * MB), duration);
+  const answeredAt = Date.now();
   const isAbsent = (await headOf(pathname)) === null;
-  const isLate = duration > ttl;
+  const isOnTime = duration < ttl;
+  const left = (expiresAt - answer.connectedAt) / SECOND;
   check(
     `${megabytes} MB 를 ${duration / SECOND}초 동안 올리기, 만료 ${ttl / SECOND}초`,
-    isLate ? isRejected(answer) && isAbsent : isStored(answer) && !isAbsent,
-    `${shown(answer)}, 파일 ${isAbsent ? "없음" : "있음"}`,
+    left > MIN_LEFT_SECONDS &&
+      (isOnTime ? isStored(answer) && !isAbsent : isForbidden(answer) && isAbsent),
+    `${shown(answer)}, 파일 ${isAbsent ? "없음" : "있음"}, 만료 ${left.toFixed(1)}초 전에 시작해 ${((answeredAt - expiresAt) / SECOND).toFixed(1)}초 뒤에 답을 받음`,
   );
 }
 
@@ -568,9 +603,12 @@ const system = {
   >("_system/frontend/deleteDocuments"),
 };
 
-async function signIn(): Promise<Id<"users">> {
+async function createAuthor(): Promise<Id<"users">> {
   const method = { name: "google" as const, profile: { id: "verify-live", emailVerified: false } };
-  const userId = await runInternal(internal.users.create, { method });
+  return await runInternal(internal.users.create, { method });
+}
+
+async function signIn(userId: Id<"users">): Promise<void> {
   const signInRef = makeFunctionReference<
     "mutation",
     Record<string, unknown>,
@@ -590,7 +628,6 @@ async function signIn(): Promise<Id<"users">> {
     "auth",
   );
   owner.setAuth(accessToken);
-  return userId;
 }
 
 /** 확인용 작가와 이어진 행. 다른 사람이 만든 행은 남긴다. */
@@ -677,6 +714,13 @@ async function deletePathnames(pathnames: string[]): Promise<number> {
 
 async function cleanUp(userId: string): Promise<void> {
   const rows = await rowsOf(userId);
+  // Google 로 로그인한 적이 있으면 진짜 작가다. 확인용 작가는 그 길을 거치지 않는다.
+  if (
+    !rows.some(({ row, tableName }) => tableName === "users" && row._id === userId) ||
+    rows.some(({ tableName }) => tableName === "accounts")
+  ) {
+    throw new Error("확인용 작가의 id 가 아니다");
+  }
   const ownPathnames = new Set(rows.map(({ row }) => row.pathname));
   const isOwn = (pathname: string) => pathname.startsWith(PREFIX) || ownPathnames.has(pathname);
 
@@ -719,20 +763,29 @@ async function main(): Promise<void> {
     throw new Error("배포의 BLOB_READ_WRITE_TOKEN 이 개발용 저장소의 것이 아니다");
   }
 
-  const [, , abandonedUserId] = process.argv;
-  if (abandonedUserId !== undefined) {
-    // 빈 글자를 넘기면 빈 값이 있는 남의 행까지 이어진 것으로 본다.
-    if (!CONVEX_ID.test(abandonedUserId)) {
-      throw new Error("작가 id 가 아니다");
-    }
-    await cleanUp(abandonedUserId);
+  const [, , ...names] = process.argv;
+  if (names[0] === "--clean") {
+    await cleanUp(names[1] ?? "");
     return;
   }
+  const unknown = names.filter((name) => !Object.hasOwn(groups, name));
+  if (unknown.length > 0) {
+    throw new Error(
+      `없는 이름: ${unknown.join(", ")}. ${Object.keys(groups).join(", ")} 가운데 고른다`,
+    );
+  }
 
-  const userId = await signIn();
+  const userId = await createAuthor();
   note("확인용 작가", userId);
   try {
-    await verify();
+    await signIn(userId);
+    const projectId = await owner.mutation(api.projects.create, { title: "확인", language: "ko" });
+    for (const [name, run] of Object.entries(groups)) {
+      if (names.length === 0 || names.includes(name)) {
+        // biome-ignore lint/performance/noAwaitInLoops: 묶음끼리 회선과 시간을 나눠 쓰지 않는다
+        await together(run(projectId));
+      }
+    }
   } catch (error) {
     checkFailed(error);
   } finally {
@@ -741,20 +794,25 @@ async function main(): Promise<void> {
   }
 }
 
+/** 하나가 멈춰도 나머지가 끝나기를 기다린다. */
+async function together(checks: Promise<void>[]): Promise<void> {
+  for (const result of await Promise.allSettled(checks)) {
+    if (result.status === "rejected") {
+      checkFailed(result.reason);
+    }
+  }
+}
+
 function checkFailed(error: unknown): void {
   check("확인 도중 멈춤", false, error instanceof Error ? error.message : "알 수 없는 오류");
 }
 
-async function verify(): Promise<void> {
-  const projectId = await owner.mutation(api.projects.create, { title: "확인", language: "ko" });
-  await checkImages(projectId);
-
-  const directory = await mkdtemp(join(tmpdir(), "verify-live-"));
-  const results = await Promise.allSettled([
-    checkSavingLimits(projectId),
-    checkLargeFile(directory, 80),
-    checkLargeFile(directory, 300),
-    checkRejectedPuts(),
+/** 적은 순서대로 하나씩 돈다. 한 묶음 안의 확인은 함께 돈다. */
+const groups: Record<string, (projectId: Id<"projects">) => Promise<void>[]> = {
+  images: (projectId) => [checkImages(projectId)],
+  saving: (projectId) => [checkSavingLimits(projectId)],
+  links: () => [
+    ...rejectedPuts(),
     checkContentType(),
     checkOverwrite(),
     checkReading(),
@@ -762,15 +820,20 @@ async function verify(): Promise<void> {
     reportHeaders("woff2", "font/woff2"),
     reportHeaders("svg", "image/svg+xml"),
     reportHeaders("epub", "application/epub+zip"),
-    checkSlowUpload({ megabytes: 1, duration: 20 * SECOND, ttl: 60 * SECOND }),
-    checkSlowUpload({ megabytes: 1, duration: 20 * SECOND, ttl: 5 * SECOND }),
-    checkSlowUpload({ megabytes: 10, duration: 45 * SECOND, ttl: 5 * SECOND }),
-  ]);
-  await rm(directory, { recursive: true, force: true });
-  for (const result of results) {
-    if (result.status === "rejected") {
-      checkFailed(result.reason);
-    }
+    checkSlowUpload({ megabytes: 1, duration: 20 * SECOND, ttl: 10 * SECOND }),
+    checkSlowUpload({ megabytes: 10, duration: 30 * SECOND, ttl: 10 * SECOND }),
+    checkSlowUpload({ megabytes: 10, duration: 30 * SECOND, ttl: 60 * SECOND }),
+  ],
+  large: () => [checkLargeFiles()],
+};
+
+async function checkLargeFiles(): Promise<void> {
+  const directory = await mkdtemp(join(tmpdir(), "verify-live-"));
+  try {
+    await checkLargeFile(directory, 80);
+    await checkLargeFile(directory, 300);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
 }
 
