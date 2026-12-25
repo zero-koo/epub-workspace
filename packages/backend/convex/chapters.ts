@@ -1,6 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel.js";
 import { dropRefs, findImages, refsOf, setBodyRefs } from "./lib/assetRefs.js";
+import { checkChapterTitle } from "./lib/bookFields.js";
 import { checkBody, DOC_SCHEMA_VERSION, EMPTY_BODY } from "./lib/chapterBody.js";
 import { bumpProjectVersion } from "./lib/projectRevision.js";
 import {
@@ -34,6 +35,7 @@ export const create = ownerMutation({
   args: { projectId: v.id("projects"), title: v.string() },
   handler: async (ctx, { projectId, title }): Promise<Id<"chapters">> => {
     await getOwned(ctx, "projects", projectId);
+    checkChapterTitle(title);
     const last = await ctx.db
       .query("chapters")
       .withIndex("by_project_and_position", (q) => q.eq("projectId", projectId))
@@ -116,6 +118,7 @@ export const rename = ownerMutation({
   args: { chapterId: v.id("chapters"), title: v.string() },
   handler: async (ctx, { chapterId, title }): Promise<null> => {
     const chapter = await getOwned(ctx, "chapters", chapterId);
+    checkChapterTitle(title);
     if (chapter.title !== title) {
       await ctx.db.patch("chapters", chapterId, { title });
       await bumpProjectVersion(ctx, chapter.projectId);

@@ -270,4 +270,22 @@ describe("검증 캐시 정리", () => {
     const left = await t.run(({ db }) => db.query("validationResults").take(100));
     expect(left.map(({ sha256 }) => sha256)).toEqual(["month", "today"]);
   });
+
+  it("1 MiB 에 가까운 결과가 모여 있어도 읽기 한도 안에서 끝까지 지운다", async () => {
+    const { t } = await twoAuthors();
+    const long = { message: "가".repeat(500), path: "나".repeat(150), line: 1, column: 1 };
+    const issues = issuesOf("error", 500).map((issue) => ({ ...issue, ...long }));
+    await Promise.all(
+      Array.from({ length: 12 }, async (_, index) => await store(t, `old-${index}`, issues)),
+    );
+    vi.setSystemTime(Date.now() + 31 * DAY_MS);
+
+    const limits = { transactionLimits: { bytesRead: 16 * 1024 * 1024 } };
+    await t.run(async (ctx) => {
+      await ctx.runMutation(internal.cleanup.validation.run, {}, limits);
+    });
+    await t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(1));
+
+    expect(await t.run(({ db }) => db.query("validationResults").first())).toBeNull();
+  });
 });
