@@ -285,11 +285,16 @@ async function uploadAssets(projectId: Id<"projects">, images: Buffer<ArrayBuffe
   const answers = await Promise.allSettled(
     images.map(async (bytes, index) => await put(reserved[index]?.uploadUrl ?? "", bytes)),
   );
-  const failed = answers.filter(
-    (answer) => answer.status === "rejected" || !isStored(answer.value),
-  );
+  const failed = answers.flatMap((answer) => {
+    if (answer.status === "rejected") {
+      return ["답 없음"];
+    }
+    return isStored(answer.value) ? [] : [shown(answer.value)];
+  });
   if (failed.length > 0) {
-    throw new Error(`이미지 ${failed.length}개를 올리지 못했다`);
+    throw new Error(
+      `이미지 ${failed.length}개를 올리지 못했다: ${[...new Set(failed)].join(", ")}`,
+    );
   }
   const fileIds = reserved.map(({ fileId }) => fileId);
   return await owner.action(api.assets.register, { projectId, fileIds });

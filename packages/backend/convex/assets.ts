@@ -76,6 +76,14 @@ function assertUploadCount(files: readonly unknown[]): void {
   }
 }
 
+/** `blobStore` 는 받은 순서대로 답한다. 수가 다르면 남의 답을 붙이지 않고 멈춘다. */
+function paired<Item, Answer>(items: readonly Item[], answers: readonly Answer[]) {
+  if (items.length !== answers.length) {
+    throw new Error("Blob 의 답이 물은 수와 다르다");
+  }
+  return items.map((item, index) => ({ item, answer: answers[index] as Answer }));
+}
+
 /** 파일마다 한 번 올릴 수 있는 10분 주소를 받은 순서대로 준다. 하나라도 규칙에 어긋나면 아무것도 예약하지 않는다. */
 export const requestUploads = ownerAction({
   args: uploadsFields,
@@ -86,13 +94,10 @@ export const requestUploads = ownerAction({
     const uploadUrls = await ctx.runAction(internal.blobStore.signPuts, {
       puts: reserved.map(({ put }) => put),
     });
-    return reserved.map(({ fileId }, index) => {
-      const uploadUrl = uploadUrls[index];
-      if (uploadUrl === undefined) {
-        throw new Error("올리기 주소를 받지 못했다");
-      }
-      return { fileId, uploadUrl };
-    });
+    return paired(reserved, uploadUrls).map(({ item: { fileId }, answer: uploadUrl }) => ({
+      fileId,
+      uploadUrl,
+    }));
   },
 });
 
@@ -163,33 +168,33 @@ const uploadedFields = { projectId: v.id("projects"), fileIds: v.array(v.id("fil
  * 둔 에셋의 id 를 준다.
  *
  * 하나가 실패해도 나머지는 등록한다. 확인에 걸린 파일은 지운다. 아직 올라오지 않은 파일은 예약을 남겨 다시 부를 수 있다.
- * 하나라도 자기 것이 아니거나 Blob 이 답하지 않으면 아무것도 바꾸지 않고 예외를 던진다.
+ * 하나라도 없거나 자기 것이 아닌 파일, 두 번 적은 파일이 있거나 Blob 이 답하지 않으면 아무것도 바꾸지 않고 예외를
+ * 던진다.
  */
 export const register = ownerAction({
   args: uploadedFields,
   returns: v.array(registrationValidator),
   handler: async (ctx, { projectId, fileIds }): Promise<Registration[]> => {
     assertUploadCount(fileIds);
+    if (new Set(fileIds).size < fileIds.length) {
+      throw new ConvexError({ code: "file-repeated" });
+    }
     const uploads = await ctx.runQuery(internal.assets.uploadsToRegister, { projectId, fileIds });
     const files = uploads.flatMap((upload) => (upload.state === "reserved" ? [upload.file] : []));
     const heads = await ctx.runAction(internal.blobStore.heads, {
       pathnames: files.map(({ pathname }) => pathname),
     });
-    const headOf = new Map(files.map(({ _id }, index) => [_id, heads[index] ?? null]));
+    const headOf = new Map(paired(files, heads).map(({ item, answer }) => [item._id, answer]));
     const checked = await Promise.all(
-      uploads.map(async (upload) =>
-        upload.state === "reserved"
-          ? await checkFile(ctx, upload.file, headOf.get(upload.file._id) ?? null)
-          : upload,
-      ),
+      uploads.map(async (upload) => ({
+        fileId: upload.fileId,
+        checked:
+          upload.state === "reserved"
+            ? await checkFile(ctx, upload.file, headOf.get(upload.fileId) ?? null)
+            : upload.checked,
+      })),
     );
-    return await ctx.runMutation(internal.assets.finishRegister, {
-      projectId,
-      files: fileIds.flatMap((fileId, index) => {
-        const result = checked[index];
-        return result === undefined ? [] : [{ fileId, checked: result }];
-      }),
-    });
+    return await ctx.runMutation(internal.assets.finishRegister, { projectId, files: checked });
   },
 });
 
@@ -229,22 +234,27 @@ function checkContent(prefix: ArrayBuffer, contentType: string): Rejection | nul
   return sniffed.pixels > MAX_PIXELS ? "image-too-many-pixels" : null;
 }
 
-type Upload =
-  | Extract<Checked, { state: "registered" | "unavailable" }>
-  | { state: "reserved"; file: Doc<"files"> };
+type Upload = { fileId: Id<"files"> } & (
+  | { state: "reserved"; file: Doc<"files"> }
+  | { state: "settled"; checked: Extract<Checked, { state: "registered" | "unavailable" }> }
+);
 
+/** 프로젝트가 자기 것인지는 부르는 쪽이 먼저 확인한다. */
 async function getUpload(
   ctx: OwnerQueryCtx,
   { projectId, fileId }: { projectId: Id<"projects">; fileId: Id<"files"> },
 ): Promise<Upload> {
-  await getOwned(ctx, "projects", projectId);
   // 파일보다 에셋을 먼저 본다. 정화본을 따로 둔 SVG 는 올린 파일의 행이 없어진다.
   const asset = await ctx.db
     .query("assets")
     .withIndex("by_upload_file", (q) => q.eq("uploadFileId", fileId))
     .unique();
   if (asset?.projectId === projectId) {
-    return { state: "registered", assetId: asset._id };
+    return {
+      fileId,
+      state: "settled",
+      checked: { state: "registered", assetId: asset._id },
+    };
   }
   const file = await getOwned(ctx, "files", fileId);
   // 작업자가 올리는 EPUB 도 `files` 에 있다. 편집기가 에셋으로 만들 수 있는 것은 편집기가 예약한 것뿐이다.
@@ -252,15 +262,23 @@ async function getUpload(
     throw new ConvexError({ code: "not-found" });
   }
   if (file.state.kind !== "reserved") {
-    return { state: "unavailable", error: "file-not-reserved" };
+    return {
+      fileId,
+      state: "settled",
+      checked: { state: "unavailable", error: "file-not-reserved" },
+    };
   }
-  return { state: "reserved", file };
+  return { fileId, state: "reserved", file };
 }
 
 export const uploadsToRegister = internalOwnerQuery({
   args: uploadedFields,
-  handler: async (ctx, { projectId, fileIds }): Promise<Upload[]> =>
-    await Promise.all(fileIds.map(async (fileId) => await getUpload(ctx, { projectId, fileId }))),
+  handler: async (ctx, { projectId, fileIds }): Promise<Upload[]> => {
+    await getOwned(ctx, "projects", projectId);
+    return await Promise.all(
+      fileIds.map(async (fileId) => await getUpload(ctx, { projectId, fileId })),
+    );
+  },
 });
 
 /** 확인을 마친 파일을 한 번에 등록하고 걸린 파일을 지운다. `ownerUsage` 를 파일 수와 상관없이 한 번만 고친다. */
@@ -270,38 +288,28 @@ export const finishRegister = internalOwnerMutation({
     files: v.array(v.object({ fileId: v.id("files"), checked: checkedValidator })),
   },
   handler: async (ctx, { projectId, files }): Promise<Registration[]> => {
-    // 확인하는 사이에 같은 파일의 다른 등록이나 정리가 먼저 끝났을 수 있다.
-    const current = await Promise.all(
-      files.map(async ({ fileId, checked }) => ({
-        fileId,
-        checked,
-        upload: await getUpload(ctx, { projectId, fileId }),
-      })),
+    await getOwned(ctx, "projects", projectId);
+    const decisions = await Promise.all(
+      files.map(async ({ fileId, checked }) =>
+        decide(await getUpload(ctx, { projectId, fileId }), checked),
+      ),
     );
-    const reserved = current.filter(({ upload }) => upload.state === "reserved");
     await registerFiles(
       ctx,
-      reserved.flatMap(({ fileId, checked }) =>
-        checked.state === "passed" ? [{ fileId, head: checked.head }] : [],
+      decisions.flatMap((decision) =>
+        decision.next === "register" ? [{ fileId: decision.file._id, head: decision.head }] : [],
       ),
     );
     await deleteFiles(
       ctx,
-      reserved.flatMap(({ fileId, checked }) => (checked.state === "rejected" ? [fileId] : [])),
+      decisions.flatMap((decision) => (decision.next === "discard" ? [decision.fileId] : [])),
     );
     return await Promise.all(
-      current.map(async ({ fileId, checked, upload }): Promise<Registration> => {
-        if (upload.state === "registered") {
-          return { assetId: upload.assetId };
+      decisions.map(async (decision): Promise<Registration> => {
+        if (decision.next !== "register") {
+          return decision.answer;
         }
-        // 겹친 등록이 먼저 지웠어도 둘 다 같은 이유를 받는다.
-        if (checked.state === "rejected" || checked.state === "unavailable") {
-          return { error: checked.error };
-        }
-        if (checked.state === "registered" || upload.state === "unavailable") {
-          return { error: "file-not-reserved" };
-        }
-        const { kind, contentType } = upload.file;
+        const { _id: fileId, kind, contentType } = decision.file;
         const assetId = await ctx.db.insert("assets", {
           projectId,
           kind,
@@ -316,6 +324,33 @@ export const finishRegister = internalOwnerMutation({
     );
   },
 });
+
+type Decision =
+  | { next: "register"; file: Doc<"files">; head: Infer<typeof fileHeadValidator> }
+  | { next: "discard"; fileId: Id<"files">; answer: Registration }
+  | { next: "nothing"; answer: Registration };
+
+/** 확인하는 사이에 같은 파일의 다른 등록이나 정리가 먼저 끝났을 수 있어 지금 상태를 함께 본다. */
+function decide(upload: Upload, checked: Checked): Decision {
+  if (upload.state === "settled") {
+    if (upload.checked.state === "registered") {
+      return { next: "nothing", answer: { assetId: upload.checked.assetId } };
+    }
+    // 겹친 등록이 먼저 지웠으면 둘 다 같은 이유를 받는다.
+    const { error } = checked.state === "rejected" ? checked : upload.checked;
+    return { next: "nothing", answer: { error } };
+  }
+  switch (checked.state) {
+    case "passed":
+      return { next: "register", file: upload.file, head: checked.head };
+    case "rejected":
+      return { next: "discard", fileId: upload.fileId, answer: { error: checked.error } };
+    case "unavailable":
+      return { next: "nothing", answer: { error: checked.error } };
+    default:
+      throw new Error("등록한 파일이 예약으로 돌아갔다");
+  }
+}
 
 /** 에셋마다 15분 동안 읽을 수 있는 주소를 받은 순서대로 준다. 하나라도 자기 것이 아니면 모두 거절한다. */
 export const getUrls = ownerAction({

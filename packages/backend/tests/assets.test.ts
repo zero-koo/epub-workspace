@@ -282,6 +282,24 @@ describe("assets.register", () => {
     expect((await file(other))?.state.kind).toBe("reserved");
   });
 
+  it("확인에 걸릴 파일도 두 번 있으면 거절하고 지우지 않는다", async () => {
+    const { upload, registerAll, file } = await setUp();
+    const bad = await upload("image", "image/png", gif);
+
+    await expect(registerAll([bad, bad])).rejects.toMatchObject(code("file-repeated"));
+
+    expect((await file(bad))?.state.kind).toBe("reserved");
+  });
+
+  it("빈 목록에도 남의 프로젝트는 거절한다", async () => {
+    const { registerAll, stranger, projectId } = await setUp();
+
+    expect(await registerAll([])).toEqual([]);
+    await expect(
+      stranger.as.action(api.assets.register, { projectId, fileIds: [] }),
+    ).rejects.toMatchObject(notFound);
+  });
+
   it("50개까지 받고 51개는 거절한다", async () => {
     const { requestAll, registerAll, blob } = await setUp();
     const uploads = Array.from({ length: 50 }, () => ({
