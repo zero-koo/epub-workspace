@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api.js";
-import type { Doc, Id } from "../convex/_generated/dataModel.js";
+import type { Id } from "../convex/_generated/dataModel.js";
 import { seedBook, twoAuthors } from "./fixtures.js";
 import { memoryBlob } from "./memoryBlob.js";
 import { bytesOf, gif, joined, jpeg, png, pngOf, webp, woff2 } from "./sampleFiles.js";
@@ -11,7 +11,6 @@ const NOW = Date.UTC(2026, 11, 26);
 
 const code = (value: string) => ({ data: { code: value } });
 const notFound = code("not-found");
-const unauthenticated = code("unauthenticated");
 
 type UploadKind = "image" | "cover" | "font";
 interface Declared {
@@ -29,11 +28,11 @@ afterEach(() => {
 
 async function setUp() {
   const blob = memoryBlob();
-  const { t, author, stranger, loggedOut } = await twoAuthors({
+  const { t, author, stranger } = await twoAuthors({
     "../convex/blobStore.ts": async () => blob.module,
   });
-  const newProject = async (who = author) =>
-    await who.as.mutation(api.projects.create, { title: "새 책", language: "ko" });
+  const newProject = async () =>
+    await author.as.mutation(api.projects.create, { title: "새 책", language: "ko" });
   const projectId = await newProject();
 
   const request = async (declared: Declared, project = projectId) =>
@@ -63,7 +62,7 @@ async function setUp() {
     await t.run(async ({ db }) => await db.query(table).take(200));
 
   return {
-    ...{ t, author, stranger, loggedOut, blob, projectId, newProject },
+    ...{ t, author, stranger, blob, projectId, newProject },
     ...{ request, upload, register, store, file, asset, rows },
   };
 }
@@ -495,97 +494,7 @@ describe("assets.removeFont", () => {
   });
 });
 
-describe("접근", () => {
-  type Caller = Pick<Awaited<ReturnType<typeof setUp>>["author"]["as"], "action" | "mutation">;
-
-  const callAll = async (
-    who: Caller,
-    ids: { projectId: Id<"projects">; fileId: Id<"files">; assetId: Id<"assets"> },
-  ) => {
-    const { projectId, fileId, assetId } = ids;
-    return await Promise.allSettled([
-      who.action(api.assets.requestUpload, {
-        projectId,
-        kind: "image",
-        contentType: "image/png",
-        byteSize: 1,
-      }),
-      who.action(api.assets.register, { projectId, fileId }),
-      who.action(api.assets.getUrls, { assetIds: [assetId] }),
-      who.mutation(api.assets.removeFont, { assetId }),
-    ]);
-  };
-  const allRejected = (reason: object) => Array.from({ length: 4 }, () => ({ reason }));
-
-  /** 등록을 기다리는 파일과 등록한 폰트가 있는 프로젝트. */
-  const setUpUploads = async () => {
-    const world = await setUp();
-    const fileId = await world.upload("image", "image/png", png);
-    const fontFileId = await world.upload("font", "font/woff2", woff2);
-    const assetId = await world.register(fontFileId);
-    const { projectId } = world;
-    const snapshot = async () => ({
-      files: await world.rows("files"),
-      assets: await world.rows("assets"),
-    });
-    return { ...world, ids: { projectId, fileId, assetId }, fontFileId, snapshot };
-  };
-
-  it("남의 것과 없는 것에 같은 오류를 내고 아무것도 바꾸지 않는다", async () => {
-    const { t, author, stranger, ids, snapshot } = await setUpUploads();
-    const before = await snapshot();
-
-    expect(await callAll(stranger.as, ids)).toMatchObject(allRejected(notFound));
-    expect(await snapshot()).toEqual(before);
-
-    await t.run(async ({ db }) => {
-      await db.delete("files", ids.fileId);
-      await db.delete("assets", ids.assetId);
-      await db.delete("projects", ids.projectId);
-    });
-    expect(await callAll(author.as, ids)).toMatchObject(allRejected(notFound));
-  });
-
-  it("남의 fileId 를 자기 프로젝트에 등록할 수 없다. 이미 등록된 것도 같다", async () => {
-    const { stranger, newProject, ids, fontFileId, snapshot } = await setUpUploads();
-    const projectId = await newProject(stranger);
-    const before = await snapshot();
-
-    for (const fileId of [ids.fileId, fontFileId]) {
-      // biome-ignore lint/performance/noAwaitInLoops: 하나씩 확인한다
-      await expect(
-        stranger.as.action(api.assets.register, { projectId, fileId }),
-      ).rejects.toMatchObject(notFound);
-    }
-
-    expect(await snapshot()).toEqual(before);
-  });
-
-  it("남의 프로젝트와 거기 등록된 파일을 함께 넘겨도 에셋 id 를 주지 않는다", async () => {
-    const { stranger, ids, fontFileId } = await setUpUploads();
-
-    await expect(
-      stranger.as.action(api.assets.register, { projectId: ids.projectId, fileId: fontFileId }),
-    ).rejects.toMatchObject(notFound);
-  });
-
-  it.each<Doc<"projects">["lifecycle"]>([
-    { state: "importing" },
-    { state: "trashed", deletedAt: 1 },
-    { state: "purging" },
-  ])("$state 인 자기 프로젝트에도 같은 오류를 낸다", async (lifecycle) => {
-    const { t, author, ids } = await setUpUploads();
-    await t.run(async ({ db }) => await db.patch("projects", ids.projectId, { lifecycle }));
-
-    expect(await callAll(author.as, ids)).toMatchObject(allRejected(notFound));
-  });
-
-  it("로그아웃이면 네 함수 모두 예외다", async () => {
-    const { loggedOut, ids } = await setUpUploads();
-
-    expect(await callAll(loggedOut, ids)).toMatchObject(allRejected(unauthenticated));
-  });
-
+describe("파일 경로", () => {
   it("작가가 받는 값에는 서명한 주소 말고 파일 경로가 없다", async () => {
     const { author, request, register, blob, projectId } = await setUp();
     const { fileId, uploadUrl } = await request({

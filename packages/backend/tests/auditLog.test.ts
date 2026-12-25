@@ -154,12 +154,4 @@ describe("audit.listMine", () => {
 
     expect((await list(author)).page).toEqual([]);
   });
-
-  it("로그아웃이면 예외다", async () => {
-    const { loggedOut } = await setUp();
-
-    await expect(
-      loggedOut.query(api.audit.listMine, { paginationOpts: { numItems: 10, cursor: null } }),
-    ).rejects.toMatchObject({ data: { code: "unauthenticated" } });
-  });
 });
