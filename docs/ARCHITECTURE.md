@@ -88,7 +88,8 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 | `xml-adapter` | 브라우저, Vercel | 두 구현. `node-xml-adapter`(`fast-xml-parser`, `ignoreDeclaration: true`, `processEntities: false`, DTD 없음)와 `browser-xml-adapter`(`DOMParser`/`XMLSerializer`). 둘 다 `{ parseXML, serializeXML, canonicalizeXHTML }` 를 내보낸다. |
 | `owner` | Convex | 소유자 module. `ownerQuery`, `ownerMutation`, `ownerAction`, `getOwned`, `getOwnedTrashedProject`, 그리고 `ownerAction` 이 부르는 단계를 선언하는 `internalOwnerQuery`, `internalOwnerMutation`(ADR-0019). 신원을 읽는 유일한 곳. |
 | `blob-store` | Convex(Node 런타임) | `@vercel/blob` 을 부르는 유일한 곳(ADR-0020). `"use node"` 파일은 다른 런타임에서 import 할 수 없으므로 모두 내부 action 이다. `signPuts`, `signGets`, `heads`, `del` 은 여러 개를 한 번에 받고, `readPrefix` 는 앞 1 MB 까지만 돌려주고, `list` 는 한 쪽씩 준다. 비즈니스 로직이 없고, 테스트는 메모리에서 도는 가짜로 바꿔 끼운다. |
-| `files` | Convex | `files` 행의 상태 전이(예약, 등록, 지우기)와 작가별 사용량. 다른 모듈은 `files` 를 직접 고치지 않는다. |
+| `files` | Convex | `files` 행의 상태 전이와 작가별 사용량. 다른 모듈은 `files` 를 직접 고치지 않는다. `reserveFiles`, `registerFiles`, `deleteFiles` 는 부르는 쪽의 mutation 안에서 도는 도우미다(§5.3). `claimDeletions`, `settleDeletions` 는 파일 지우기 작업만 쓴다. |
+| `log` | Convex | 로그를 남기는 유일한 곳. 정해진 이름과 숫자만 받는다(§13). |
 | `jobs` | Convex | 작업 토큰, `jobQuery`, `jobMutation`, `jobAction`, 작업 시작과 마감(ADR-0021). |
 | `chapter-ops` | Convex | 간격을 둔 위치로 순서 바꾸기, 초안 표시, 현재로 복원과 새 챕터로 복원, 분할 시 각주 무결성, `assets` 를 조회하는 `validateReferences(doc, projectId)`. |
 | `audit` | Convex | 감사 로그(`auditLog`)에 쓰는 유일한 곳(epub-workspace#9). |
@@ -283,10 +284,14 @@ auditLog                                       -- 추가만 하는 운영 감사
 | 지우기 | mutation, 예약 작업 | 행을 `deleting` 으로 바꾸고 Node action 이 지운다(§5.7) |
 
 - **경합.** 상태 전이는 모두 `files` 행 하나를 읽고 고치는 mutation 이다. 등록과 정리가 겹치면 하나만 `reserved` 를 본다. 정리가 이기면 등록은 "올린 시간이 지났습니다. 다시 올려 주세요" 로 끝난다.
-- **지우는 시각.** `nextAttemptAt` 은 `uploadExpiresAt` 1시간 뒤와 지금 가운데 늦은 쪽이다. 만료 전에 지우면 같은 주소로 다시 올라올 수 있다.
+- **도우미의 약속.** 셋 다 여러 파일을 한 번에 받는다. 한 mutation 에서 하나씩 `Promise.all` 로 부르면 사용량을 서로 덮어쓴다.
+  - `reserveFiles(ctx, { ownerId, projectId?, uploadExpiresAt }, uploads)` 는 파일마다 `{ fileId, put }` 을 준다. `put` 은 `signPuts` 에 그대로 넘긴다. 한도를 넘으면 `file-quota-exceeded` 다. 종류별 형식과 크기 상한은 부르는 쪽이 먼저 확인한다.
+  - `registerFiles(ctx, [{ fileId, head }])` 의 `head` 는 action 이 `heads` 에서 받은 값이다. 브라우저나 작업자가 말한 값을 넘기지 않는다. `reserved` 가 아니면 `file-not-reserved`, 신고보다 크면 `file-too-large` 다. 예외가 mutation 을 되돌리므로 실패한 파일은 다른 mutation 에서 `deleteFiles` 로 지운다.
+  - `deleteFiles(ctx, fileIds, { notBefore? })` 는 이미 지우고 있거나 없는 파일을 지나간다. 파일을 가리키던 에셋은 부르는 쪽이 같은 mutation 에서 지운다.
+- **지우는 시각.** `nextAttemptAt` 은 `uploadExpiresAt` 1시간 뒤, 지금, 부르는 쪽이 준 시각 가운데 가장 늦은 때다. 만료 전에 지우면 같은 주소로 다시 올라올 수 있다.
 - **사용량.** `reserved` 부터 행이 없어질 때까지 신고했거나 확인한 크기를 `ownerUsage` 에 센다. 올리기만 하고 등록하지 않는 식으로 한도를 넘을 수 없다.
 - **작업자가 올린 파일.** 크기는 `jobAction` 이 Blob 에 물어 적는다. 작업자가 말한 값을 쓰지 않으므로 뚫린 작업자도 한도를 속이지 못한다. 다른 프로젝트의 경로에는 쓸 수 없다.
-- **`deleting` 으로 가는 길은 하나다.** `files` 모듈의 도우미만 이 전이를 한다. 그 파일을 기다리던 `awaiting-upload` 가져오기가 있으면 같은 mutation 이 `failed` 로 바꾼다.
+- **`deleting` 으로 가는 길은 하나다.** `files` 모듈의 도우미만 이 전이를 한다. 그 파일을 기다리던 `awaiting-upload` 가져오기가 있으면 같은 mutation 이 `failed` 로 바꾼다. 어느 상태든 가져오기의 `fileId` 는 비운다.
 - **도중에 멈춘 경우.**
 
 | 멈춘 곳 | 남는 것 | 정리 |
@@ -341,7 +346,7 @@ Convex 예약 작업이 하루에 한 번씩 돈다. 파일, 자동 저장, 멈�
 
 작가가 챕터를 지우면 챕터 행과 현재 본문의 이미지 참조는 바로 없어진다. 버전과 본문, 버전이 가진 참조는 `chapterPurges` 에 1시간 뒤로 적고 정리 작업이 지운다. 진행 중인 내보내기가 읽고 있을 수 있기 때문이다.
 
-Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다. 백업을 복원하는 동안 쓴다. 환경 변수는 백업에 덮이지 않는다.
+Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다. 값이 무엇이든 있으면 멈추고, 풀려면 변수를 없앤다. 백업을 복원하는 동안 쓴다. 환경 변수는 백업에 덮이지 않는다.
 
 실패한 가져오기가 만든 프로젝트(`importing`)는 실패 처리에서 바로 `purging` 으로 바꾼다. 가져오기 행은 `projectId` 를 비워 남긴다. 함께 지우면 작가가 실패한 이유를 볼 수 없다.
 

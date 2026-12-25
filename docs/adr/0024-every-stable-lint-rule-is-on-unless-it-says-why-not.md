@@ -53,7 +53,7 @@
 
 ### 기본값으로 두어 zk-note 보다 엄격한 것
 
-- `noConsole` 은 `console.error` 도 막는다. 원고는 민감 개인정보라 로그에 넣지 않는다(`docs/REQUIREMENTS.md`). 로그를 남기는 곳을 하나로 정하면 거기서만 연다.
+- `noConsole` 은 `console.error` 도 막는다. 원고는 민감 개인정보라 로그에 넣지 않는다(`docs/REQUIREMENTS.md`). Convex 에서는 `convex/log.ts` 한 줄에서만 연다. 정해진 이름과 숫자만 받는다.
 - `noAwaitInLoops`, `noInlineStyles`, `noNamespaceImport` 는 켜 둔다. 차례가 뜻인 반복이면 그 자리에 이유를 적는다.
 - `useBaseline`, `noExcessiveClassesPerFile`, `useExhaustiveDependencies` 에 예외를 두지 않는다. `useNamingConvention` 은 밖에서 정해져 오는 객체와 타입의 키만 보지 않는다.
 

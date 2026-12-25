@@ -17,7 +17,7 @@ Convex functions read these variables from the deployment, not from a local file
 | Variable | What it is |
 |---|---|
 | `BLOB_READ_WRITE_TOKEN` | Read-write token of the private Vercel Blob store |
-| `FILE_DELETION_PAUSED` | Stops deleting files from Blob while a backup is restored |
+| `FILE_DELETION_PAUSED` | Any value stops deleting files from Blob while a backup is restored. Remove the variable to resume |
 
 ## Project layout
 
