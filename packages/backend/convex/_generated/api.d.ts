@@ -20,7 +20,10 @@ import type * as cleanup_purge from "../cleanup/purge.js";
 import type * as cleanup_trash from "../cleanup/trash.js";
 import type * as cleanup_validation from "../cleanup/validation.js";
 import type * as crons from "../crons.js";
+import type * as lib_projectLimit from "../lib/projectLimit.js";
+import type * as lib_projectRevision from "../lib/projectRevision.js";
 import type * as owner from "../owner.js";
+import type * as projects from "../projects.js";
 
 import type {
   ApiFromModules,
@@ -41,7 +44,10 @@ declare const fullApi: ApiFromModules<{
   "cleanup/trash": typeof cleanup_trash;
   "cleanup/validation": typeof cleanup_validation;
   crons: typeof crons;
+  "lib/projectLimit": typeof lib_projectLimit;
+  "lib/projectRevision": typeof lib_projectRevision;
   owner: typeof owner;
+  projects: typeof projects;
 }>;
 
 /**
