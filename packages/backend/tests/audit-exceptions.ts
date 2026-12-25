@@ -1,4 +1,4 @@
-/** 감사 테스트(audit.test.ts)의 예외. 여기 말고는 두지 않는다(ADR-0019). */
+/** 감사 테스트가 이름으로 봐주는 것(ADR-0019). 규칙마다 정해진 파일은 audit.ts 에 있다. */
 
 /**
  * 공개 함수를 만드는 래퍼를 선언하는 파일. 이 파일만 `_generated/server` 의 `query`, `mutation`, `action`,

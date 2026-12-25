@@ -6,22 +6,23 @@ import { ownerQuery } from "../convex/owner.js";
 import { audit, type BackendFile, backendFiles } from "./audit.js";
 import { unwrappedFunctions, wrapperFiles } from "./audit-exceptions.js";
 
-const exceptions = { wrapperFiles, unwrappedFunctions };
-const files = await backendFiles();
-
 const define = { args: {}, handler: () => null };
 
-/** 실제 백엔드에 파일 하나를 더하고 감사한다. */
+/** 파일 하나만 감사한다. */
 const auditWith = (file: Partial<BackendFile> & { source: string }, allowed: string[] = []) =>
-  audit([...files, { path: "notes.ts", module: {}, ...file }], {
-    ...exceptions,
-    unwrappedFunctions: [...unwrappedFunctions, ...allowed],
+  audit([{ path: "notes.ts", module: {}, ...file }], {
+    wrapperFiles: ["owner.ts"],
+    unwrappedFunctions: allowed,
   });
 
 describe("백엔드 감사", () => {
-  it("지금 백엔드는 규칙을 모두 지킨다", () => {
-    expect(files.map(({ path }) => path)).toContain("owner.ts");
-    expect(audit(files, exceptions)).toEqual([]);
+  it("지금 백엔드는 규칙을 모두 지킨다", async () => {
+    const files = await backendFiles();
+
+    expect(files.map(({ path }) => path)).toEqual(
+      expect.arrayContaining(["owner.ts", "cleanup/trash.ts", "convex.config.ts"]),
+    );
+    expect(audit(files, { wrapperFiles, unwrappedFunctions })).toEqual([]);
   });
 
   it("래퍼로 선언한 공개 함수는 지나간다", () => {
@@ -122,10 +123,9 @@ describe("신원을 읽는 두 번째 파일", () => {
     expect(auditWith({ source })).toEqual(["notes.ts: owner.ts 밖에서 신원을 읽음"]);
   });
 
-  it.each([
-    "export const component = components.auth;",
-    "export const { auth } = setupConvexAuth({ component: components.auth });",
-  ])("인증 라이브러리의 이름은 신원이 아니다: %s", (source) => {
+  it("인증 컴포넌트의 이름은 신원이 아니다", () => {
+    const source = "export const { signOut } = setupConvexAuth({ component: components.auth });";
+
     expect(auditWith({ source })).toEqual([]);
   });
 });
@@ -136,6 +136,8 @@ describe("Blob 을 부르는 두 번째 파일", () => {
     'import { upload } from "@vercel/blob/client";',
     'export { del } from "@vercel/blob";',
     'export const load = () => import("@vercel/blob");',
+    "export const load = () => import(`@vercel/blob`);",
+    'const { del } = require("@vercel/blob");',
   ])("실패한다: %s", (source) => {
     expect(auditWith({ source })).toEqual(["notes.ts: blobStore.ts 밖에서 @vercel/blob 을 가져옴"]);
   });

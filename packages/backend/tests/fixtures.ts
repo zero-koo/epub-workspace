@@ -20,7 +20,7 @@ export async function twoAuthors(extraModules: Record<string, () => Promise<unkn
   return { t, author: await newAuthor(), stranger: await newAuthor(), loggedOut: t };
 }
 
-/** 로그인한 작가의 신원. 모양은 `owner.ts` 의 `signedInUserId` 가 읽는 것과 같다. */
+/** 로그인한 작가의 신원. `owner.ts` 의 `signedInUserId` 가 읽는 모양이라, 그쪽이 바뀌면 함께 바꾼다. */
 const identityOf = (userId: Id<"users">) => ({ subject: userId });
 
 /** `ownerId` 의 프로젝트 하나와 거기 딸린 문서를 테이블마다 하나씩 만든다. */

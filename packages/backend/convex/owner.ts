@@ -24,7 +24,10 @@ export type OwnerActionCtx = ActionCtx & { owner: Owner };
 
 type OwnerReader = Pick<OwnerQueryCtx, "db" | "owner">;
 
-/** 토큰의 `subject` 는 확인된 적이 없는 문자열이라 `users` 의 id 인지 먼저 본다. */
+/**
+ * 로그인을 배선하기 전의 임시 해석으로, `subject` 를 `users` 의 id 로 읽는다. Convex Auth v2 의 `subject` 는 세션 id 라
+ * 배선할 때(epub-workspace#15) `getAuthUserId` 로 바꾼다.
+ */
 async function signedInUserId(ctx: Pick<QueryCtx, "auth" | "db">): Promise<Id<"users"> | null> {
   const identity = await ctx.auth.getUserIdentity();
   return identity === null ? null : ctx.db.normalizeId("users", identity.subject);
@@ -64,17 +67,15 @@ export const ownerAction = customAction(
 export const internalOwnerQuery = customQuery(internalQuery, withOwner);
 export const internalOwnerMutation = customMutation(internalMutation, withOwner);
 
-async function ownsProject(
-  ctx: OwnerReader,
-  projectId: Id<"projects">,
+const isOwnProject = (
+  { owner }: OwnerReader,
+  project: Doc<"projects"> | null,
   state: "active" | "trashed",
-): Promise<boolean> {
-  const project = await ctx.db.get("projects", projectId);
-  return project?.ownerId === ctx.owner._id && project.lifecycle.state === state;
-}
+): project is Doc<"projects"> =>
+  project?.ownerId === owner._id && project.lifecycle.state === state;
 
-const inActiveProject = async (ctx: OwnerReader, doc: { projectId: Id<"projects"> }) =>
-  await ownsProject(ctx, doc.projectId, "active");
+const inActiveProject = async (ctx: OwnerReader, { projectId }: { projectId: Id<"projects"> }) =>
+  isOwnProject(ctx, await ctx.db.get("projects", projectId), "active");
 
 type OwnedTable =
   | "projects"
@@ -90,8 +91,7 @@ type OwnedTable =
 const isOwned: {
   [Table in OwnedTable]: (ctx: OwnerReader, doc: Doc<Table>) => Promise<boolean> | boolean;
 } = {
-  projects: (ctx, project) =>
-    project.ownerId === ctx.owner._id && project.lifecycle.state === "active",
+  projects: (ctx, project) => isOwnProject(ctx, project, "active"),
   chapters: inActiveProject,
   chapterVersions: inActiveProject,
   chapterBodies: inActiveProject,
@@ -100,7 +100,7 @@ const isOwned: {
   // 가져오기의 원본은 프로젝트가 생기기 전까지 `projectId` 가 없다.
   files: async (ctx, { ownerId, projectId }) =>
     ownerId === ctx.owner._id &&
-    (projectId === undefined || (await ownsProject(ctx, projectId, "active"))),
+    (projectId === undefined || (await inActiveProject(ctx, { projectId }))),
   // 프로젝트가 없거나 `importing` 인 동안에도 진행과 실패 이유를 보여야 한다.
   imports: (ctx, { ownerId }) => ownerId === ctx.owner._id,
 };
@@ -127,7 +127,7 @@ export async function getOwnedTrashedProject(
   id: Id<"projects">,
 ): Promise<Doc<"projects">> {
   const project = await ctx.db.get("projects", id);
-  if (project?.ownerId !== ctx.owner._id || project.lifecycle.state !== "trashed") {
+  if (!isOwnProject(ctx, project, "trashed")) {
     throw notFound();
   }
   return project;

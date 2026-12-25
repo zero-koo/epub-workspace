@@ -38,21 +38,26 @@ const JS_EXTENSION = /\.js$/u;
 /** `components.auth` 와 `internal.auth` 는 신원이 아니라 함수의 이름이다. */
 const FUNCTION_REFERENCES = ["components", "internal", "api"];
 
-/** 백엔드 파일을 모두 읽는다. Convex 가 만든 `_generated/` 는 뺀다. */
+/**
+ * 백엔드 파일을 모두 읽는다. Convex 가 만든 `_generated/` 는 뺀다.
+ *
+ * `auth.config.ts` 처럼 점이 둘인 파일은 Convex 가 함수로 올리지 않고 밖에서는 불러지지도 않아 소스만 본다.
+ */
 export async function backendFiles(): Promise<BackendFile[]> {
   const sources = import.meta.glob<string>(
-    ["../convex/**/*.{ts,tsx,js,jsx,mjs}", "!../convex/_generated/**"],
+    ["../convex/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}", "!../convex/_generated/**"],
     { query: "?raw", import: "default", eager: true },
   );
   const modules = import.meta.glob<Record<string, unknown>>([
-    "../convex/**/*.{ts,tsx,js,jsx,mjs}",
+    "../convex/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
     "!../convex/_generated/**",
+    "!../convex/**/*.*.*",
   ]);
   return await Promise.all(
-    Object.entries(modules).map(async ([path, load]) => ({
+    Object.entries(sources).map(async ([path, source]) => ({
       path: path.replace("../convex/", ""),
-      source: sources[path] ?? "",
-      module: await load(),
+      source,
+      module: (await modules[path]?.()) ?? {},
     })),
   );
 }
@@ -134,7 +139,6 @@ function readSource({ path, source }: Pick<BackendFile, "path" | "source">) {
 
   const imports: Import[] = [];
   const exportedCalls: { name: string; callee: string }[] = [];
-  const libraryResults = new Set<ESTree.Node>();
   let readsIdentity = false;
   let namesAuditLog = false;
 
@@ -156,8 +160,11 @@ function readSource({ path, source }: Pick<BackendFile, "path" | "source">) {
       }
     },
     ImportExpression(node) {
-      if (node.source.type === "Literal") {
-        importsWhole(String(node.source.value));
+      importsWhole(nameOf(node.source));
+    },
+    CallExpression({ callee, arguments: [target] }) {
+      if (nameOf(callee) === "require" && target !== undefined) {
+        importsWhole(nameOf(target));
       }
     },
     ExportAllDeclaration(node) {
@@ -182,18 +189,10 @@ function readSource({ path, source }: Pick<BackendFile, "path" | "source">) {
         }
       }
     },
-    VariableDeclarator({ id, init }) {
-      // 인증 라이브러리의 설정 함수가 돌려준 `auth` 는 `ctx.auth` 가 아니다.
-      if (init?.type === "CallExpression") {
-        libraryResults.add(id);
-      }
-    },
     ObjectPattern(node) {
-      readsIdentity ||=
-        !libraryResults.has(node) &&
-        node.properties.some(
-          (property) => property.type === "Property" && nameOf(property.key) === "auth",
-        );
+      readsIdentity ||= node.properties.some(
+        (property) => property.type === "Property" && nameOf(property.key) === "auth",
+      );
     },
     MemberExpression({ object, property }) {
       readsIdentity ||=
@@ -214,9 +213,13 @@ function readSource({ path, source }: Pick<BackendFile, "path" | "source">) {
   return { imports, exportedCalls, readsIdentity, namesAuditLog };
 }
 
+/** 이름이나 고정된 글자. 실행해야 아는 것은 빈 글자다. */
 function nameOf(node: ESTree.Node): string {
   if (node.type === "Identifier") {
     return node.name;
+  }
+  if (node.type === "TemplateLiteral") {
+    return node.expressions.length === 0 ? (node.quasis[0]?.value.cooked ?? "") : "";
   }
   return node.type === "Literal" ? String(node.value) : "";
 }
