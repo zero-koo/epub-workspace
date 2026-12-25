@@ -165,3 +165,16 @@ describe("감사 로그에 쓰는 두 번째 파일", () => {
     expect(auditWith({ path: "audit.ts", source })).toEqual([]);
   });
 });
+
+describe("감사 로그를 고치거나 지우는 코드", () => {
+  it.each([
+    'export const wipe = (ctx, id) => ctx.db.delete("auditLog", id);',
+    'export const edit = (ctx, id) => ctx.db.patch("auditLog", id, { notes: "" });',
+    'export const edit = (ctx, id, row) => ctx.db["replace"]("auditLog", id, row);',
+    "export const wipe = ({ db: { delete: remove } }, id) => remove(id);",
+  ])("audit.ts 에 있어도 실패한다: %s", (source) => {
+    expect(auditWith({ path: "audit.ts", source })).toEqual([
+      "audit.ts: 추가만 하는 auditLog 를 고치거나 지움",
+    ]);
+  });
+});
