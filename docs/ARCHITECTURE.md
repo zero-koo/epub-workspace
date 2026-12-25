@@ -802,6 +802,6 @@ MVP 가 안고 가는 부채다. 어느 것도 MVP 를 막지 않지만 출시 �
 | `pnpm-lock.yaml` | 다시 만듦 | 의존성이 바뀐다 |
 | `.env.example` | 바꿈 | `DATABASE_URL_*`, `BLOB_READ_WRITE_TOKEN`, `TEST_NEON_*` 을 모두 빼고 Convex 변수 이름을 넣는다. Convex 함수가 읽는 변수는 `convex.config.ts` 에 선택으로 적고 `env` 로 읽는다(ADR-0024). Blob 토큰은 로컬 파일이 아니라 Convex 배포의 환경 변수에 둔다 |
 | `.gitignore` | 바꿈 | 로컬 Convex 백엔드가 쓰는 `.convex/` 를 더한다 |
-| `vercel.ts` | 바꿈 | 프로덕션 빌드 명령이 `convex deploy` 를 거치게 한다. Vercel 에 배포 키가 있어야 빌드가 되므로 뼈대 티켓이 아니라 Phase 1 마무리(epub-workspace#12)에서 키와 함께 한다. `outputDirectory` 는 편집기 앱이 생기는 Phase 4 에서 확인한다 |
+| `vercel.ts` | 바꿈 | 프로덕션 빌드 명령이 `convex deploy` 를 거치게 한다. Vercel 에 배포 키가 있어야 빌드가 되므로 뼈대 티켓이 아니라 Phase 1 마무리(epub-workspace#12)에서 키와 함께 한다. 분기는 `packages/backend/scripts/vercel-build.sh` 에 있다. Vercel 은 `buildCommand` 를 256자까지만 받는다. 출력 폴더가 비어 있으면 빌드가 실패하므로 편집기 앱이 생길 때까지 `robots.txt` 하나를 넣는다. `outputDirectory` 는 Phase 4 에서 확인한다 |
 | `README.md` | 바꿈 | 설치 순서와 패키지 설명 |
 | `tsconfig.base.json`, `pnpm-workspace.yaml`, `.nvmrc`, `apps/editor/.gitkeep` | 그대로 | 저장소와 무관하다 |

@@ -24,6 +24,22 @@ Convex functions read these variables from the deployment, not from a local file
 
 Google sign-in needs `SITE_URL` and both `AUTH_GOOGLE_*` variables. In the Google Cloud console, create an OAuth client of type **Web application** and add `<HTTP Actions URL>/oauth/google/callback` as an authorized redirect URI. `pnpm exec convex env get CONVEX_SITE_URL` or the deployment's settings page shows the HTTP Actions URL. After you set the `AUTH_GOOGLE_*` variables for the first time, push the functions again. Until then, sign-in sends the browser to Google with `client_id=not-set`. After that push, you can change the two variables but not remove them. Do not commit `_generated/` from a deployment that has these variables, because their types differ there.
 
+## Production deploy
+
+A push to `main` starts a Vercel Production build. That build runs `packages/backend/scripts/vercel-build.sh`, which builds the app and then pushes the Convex functions to production. Preview builds build the app only. A Production build without a production deploy key fails.
+
+Do these steps once, before the first Production build:
+
+1. In the Convex dashboard, open the production deployment and set `SITE_URL`, `AUTH_GOOGLE_CLIENT_ID`, `AUTH_GOOGLE_CLIENT_SECRET` and `BLOB_READ_WRITE_TOKEN`. The Blob token must be the one of the production store. Do not set `FILE_DELETION_PAUSED`. Add the production deployment's `<HTTP Actions URL>/oauth/google/callback` to the Google OAuth client.
+2. In the settings of the same deployment, generate a production deploy key. It starts with `prod:`.
+3. In the Vercel project, add the key as `CONVEX_DEPLOY_KEY`. Select the **Production** environment only and mark the variable as sensitive.
+4. In the same settings, keep access to system environment variables enabled. The build reads `VERCEL_ENV` and fails without it.
+5. Push to `main`, or redeploy the latest `main` commit. Vercel makes the first deployment of a new project a Production one from any branch, so make the first one from `main`. The build log says `Deployed Convex functions to` and the production URL.
+
+To roll back, revert the commit on `main` and push. The new build restores both the app and the functions. Vercel Instant Rollback does not rebuild, so it restores the app but leaves the Convex functions as they are. It also stops new builds from taking over the production domain. After one, promote the build of the revert, or later pushes update Convex but not the live app. Redeploying an old Production build does rebuild, so it also pushes the functions of that commit. Promoting a Preview build does the same with the functions of its branch. None of these restore data, and Convex rejects a push whose schema does not match the stored documents.
+
+To try the build without deploying, run `VERCEL_ENV=preview sh packages/backend/scripts/vercel-build.sh`.
+
 ## Project layout
 
 - `packages/backend` — Convex functions, schema and scheduled cleanup
