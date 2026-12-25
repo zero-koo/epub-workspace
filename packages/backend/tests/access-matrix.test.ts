@@ -3,7 +3,8 @@
 /**
  * 모든 공개 함수를 소유자, 남, 로그아웃한 사람으로 부른다(ADR-0019). RLS 대신 `getOwned` 를 빠뜨린 함수를 잡는다.
  *
- * 공개 함수를 새로 만들면 `matrix` 에 줄을 더한다. 어느 인자가 id 인지는 함수의 검사기에서 읽는다.
+ * 공개 함수를 새로 만들면 `matrix` 에 줄을 더한다. 어느 인자가 id 인지는 함수의 검사기에서 읽는다. 본문 안의 이미지처럼
+ * `v.string()` 에 든 id 는 보이지 않으므로 그 함수의 테스트가 따로 확인한다.
  */
 
 import {
@@ -38,7 +39,7 @@ const lifecycles: readonly Lifecycle[] = [
 ];
 
 /** 프로젝트의 상태를 보지 않고 `ownerId` 로만 확인하는 테이블(docs/ARCHITECTURE.md §5.2). */
-const ignoresLifecycle: readonly string[] = ["imports"];
+const ignoresLifecycle: readonly string[] = ["imports"] satisfies (keyof typeof schema.tables)[];
 
 interface Row {
   /** 같은 함수가 여러 줄이면 다른 점을 뒤에 적는다. */
@@ -46,7 +47,7 @@ interface Row {
   name: string;
   /** 받아들이는 프로젝트의 상태 하나. */
   accepts: Lifecycle["state"];
-  /** 소유자가 자기 문서로 부르면 성공하는 인자. id 는 선택 인자까지 모두, 서로 다른 것으로 채운다. */
+  /** 소유자가 자기 문서로 부르면 성공하는 인자. id 는 선택 인자까지 모두 채운다. */
   args: (shelf: Shelf) => DefaultFunctionArgs;
 }
 
@@ -172,35 +173,49 @@ const everything = async ({ t }: World) =>
     )),
   ]);
 
-interface GivenId {
+type Path = readonly (string | number)[];
+
+/** 인자에서 id 가 들어가는 자리. */
+interface Slot {
   table: string;
-  id: string;
+  path: Path;
 }
 
-/** 검사기에서 id 자리를 모두 찾아 `value` 가 거기 넣은 것을 준다. 비운 자리가 있으면 확인하지 못하므로 예외다. */
-function idsIn(type: ValidatorJSON, value: unknown): GivenId[] {
+/** 검사기에서 id 자리를 모두 찾는다. `value` 가 비워 둔 자리나 볼 수 없는 자리가 있으면 예외다. */
+function idSlots(type: ValidatorJSON, value: unknown, path: Path = []): Slot[] {
   switch (type.type) {
     case "id":
       if (typeof value !== "string") {
-        throw new Error(`${type.tableName} 의 id 를 넣지 않은 인자가 있다`);
+        throw new Error(`id 를 넣지 않은 인자: ${path.join(".")}`);
       }
-      return [{ table: type.tableName, id: value }];
+      return [{ table: type.tableName, path }];
     case "array": {
       const items: unknown[] = Array.isArray(value) && value.length > 0 ? value : [undefined];
-      return items.flatMap((item) => idsIn(type.value, item));
+      return items.flatMap((item, index) => idSlots(type.value, item, [...path, index]));
     }
     case "union":
-      return type.value.flatMap((member) => idsIn(member, value));
+      return type.value.flatMap((member) => idSlots(member, value, path));
     case "object":
       return Object.entries(type.value).flatMap(([field, { fieldType }]) =>
-        idsIn(fieldType, (value as Record<string, unknown> | undefined)?.[field]),
+        idSlots(fieldType, (value as DefaultFunctionArgs | undefined)?.[field], [...path, field]),
       );
     case "any":
     case "record":
-      throw new Error(`${type.type} 인자에는 id 가 숨을 수 있다`);
+      throw new Error(`id 가 숨을 수 있는 ${type.type} 인자: ${path.join(".")}`);
     default:
       return [];
   }
+}
+
+/** `own` 의 `path` 자리만 `other` 의 것으로 바꾼다. */
+function swapAt<Value>(own: Value, other: Value, [key, ...rest]: Path): Value {
+  if (key === undefined) {
+    return other;
+  }
+  const field = key as keyof Value;
+  const copy = structuredClone(own);
+  copy[field] = swapAt(own[field], other[field], rest);
+  return copy;
 }
 
 const backend = await backendFiles();
@@ -238,23 +253,22 @@ async function call(
   }
 }
 
-const givenIds = (target: Row, shelf: Shelf) =>
-  idsIn(JSON.parse(definitionOf(target).exportArgs()), target.args(shelf));
+/** 자리는 어느 책으로 채워도 같으므로, 문서마다 이름만 든 책으로 찾는다. */
+const anyShelf = new Proxy({}, { get: (_, name) => name }) as Shelf;
+const slotsOf = (target: Row) =>
+  idSlots(JSON.parse(definitionOf(target).exportArgs()), target.args(anyShelf));
 
 /** `own` 으로 채운 인자에서 id 를 하나씩, 마지막에는 모두 `other` 의 것으로 바꾼다. */
 function swapped(target: Row, own: Shelf, other: Shelf) {
-  const given = givenIds(target, own);
-  const others = givenIds(target, other);
-  const oneByOne = given.map(({ table, id }, index) => ({
-    tables: [table],
-    args: JSON.parse(
-      JSON.stringify(target.args(own)).replaceAll(
-        JSON.stringify(id),
-        JSON.stringify(others[index]!.id),
-      ),
-    ) as DefaultFunctionArgs,
-  }));
-  return [...oneByOne, { tables: given.map(({ table }) => table), args: target.args(other) }];
+  const slots = slotsOf(target);
+  const [ownArgs, otherArgs] = [target.args(own), target.args(other)];
+  return [
+    ...slots.map(({ table, path }) => ({
+      tables: [table],
+      args: swapAt(ownArgs, otherArgs, path),
+    })),
+    { tables: slots.map(({ table }) => table), args: otherArgs },
+  ];
 }
 
 /** 하나씩 불러 인자와 답을 나란히 준다. */
@@ -270,7 +284,7 @@ async function callEach(target: Row, caller: Caller, calls: readonly DefaultFunc
 const allNotFound = (calls: readonly DefaultFunctionArgs[]) =>
   calls.map((args) => ({ args, error: { code: "not-found" } }));
 
-const withIds = matrix.filter((target) => /"type":"id"/u.test(definitionOf(target).exportArgs()));
+const withIds = matrix.filter((target) => slotsOf(target).length > 0);
 const withoutIds = matrix.filter((target) => !withIds.includes(target));
 
 describe("공개 함수의 거부 매트릭스", () => {
