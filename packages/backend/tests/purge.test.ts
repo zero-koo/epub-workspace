@@ -457,13 +457,14 @@ describe("영구 삭제", () => {
   it("주소가 살아 있는 업로드는 만료되고 1시간 뒤에 파일까지 지운다", async () => {
     const { t, author, blob, addBook, tracesOf, daily, settle } = await setUp();
     const { projectId, ...book } = await addBook();
-    const { uploadUrl } = await author.as.action(api.assets.requestUpload, {
-      ...{ projectId, kind: "image", contentType: "image/png", byteSize: 5 },
+    const [reserved] = await author.as.action(api.assets.requestUploads, {
+      projectId,
+      uploads: [{ kind: "image", contentType: "image/png", byteSize: 5 }],
     });
     await author.as.mutation(api.trash.move, { projectId });
     await author.as.mutation(api.trash.purgeNow, { projectId });
     await settle();
-    blob.upload(uploadUrl, new Uint8Array(5));
+    blob.upload(reserved!.uploadUrl, new Uint8Array(5));
     await daily();
     expect(blob.files.size).toBe(1);
     expect(await tracesOf({ projectId, ...book })).toEqual({ projects: 1, files: 1 });

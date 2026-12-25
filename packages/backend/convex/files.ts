@@ -19,7 +19,7 @@ const DAY = 24 * HOUR;
 /** 작가 한 명의 총 파일 저장 한도(docs/REQUIREMENTS.md §7.1). */
 export const FILE_QUOTA_BYTES = 5_000_000_000;
 
-/** 만료 전에 시작한 올리기가 만료 뒤에 끝날 수 있어 두는 여유. */
+/** 올리기 주소가 확실히 죽은 뒤에 지우려고 두는 여유. 만료 뒤에 끝나는 올리기는 Blob 이 거절한다(ADR-0020 9번). */
 export const UPLOAD_GRACE_MS = HOUR;
 
 /** 정리 작업이 한 번에 다루는 파일 수. `blobStore` 의 한도와 같다. */

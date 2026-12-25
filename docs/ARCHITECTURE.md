@@ -437,23 +437,28 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 ### 8.1 업로드 흐름
 
 ```text
-1. assets.requestUpload({ projectId, kind, contentType, byteSize })  -- ownerAction
+1. assets.requestUploads({ projectId, uploads: [{ kind, contentType, byteSize }] })  -- ownerAction, 50개까지
      getOwned(project), 종류별 형식 허용 목록과 크기 상한, 총 저장 한도 확인
+     하나라도 어긋나면 아무것도 예약하지 않는다
        image: PNG, JPEG, WebP, GIF, SVG   ≤ 10 MB
        cover: PNG, JPEG, WebP 만          ≤ 10 MB
        font:  WOFF2 만(EOT, TTF, OTF 불가) ≤ 2 MB
-     files(reserved) 행 생성 → { fileId, 올리기 주소(10분) }
+     mutation 하나가 files(reserved) 행 생성 → 받은 순서대로 [{ fileId, 올리기 주소(10분) }]
 2. 주소로 Blob 에 PUT
-3. assets.register({ projectId, fileId })                            -- ownerAction
+3. assets.register({ projectId, fileIds })                                           -- ownerAction, 50개까지
      getOwned(project). 그 프로젝트의 reserved 파일인지 확인. 종류는 예약할 때 적은 값을 쓴다
+     하나라도 자기 것이 아니면 모두 거절한다. 그 밖에는 파일마다 확인한다
      head() 로 크기와 ETag 확인, 앞 1 MB 를 읽어 매직 바이트로 형식 판별:
        PNG 89 50 4E 47 · JPEG FF D8 FF · WebP RIFF…WEBP · GIF GIF87a/GIF89a · WOFF2 77 4F 46 32
      래스터는 헤더의 width*height > 50MP 면 거절(압축 해제 폭탄 방어). 앞 1 MB 에 크기가 없어도 거절
-     통과하면 mutation 하나가 files → stored, assets 행 INSERT
-     확인에 걸리면 files → deleting, 이유를 던진다
-     아직 올라오지 않았거나 Blob 이 답하지 않으면 reserved 로 남는다. 다시 부르면 이어서 끝난다
+     mutation 하나가 통과한 것은 files → stored, assets 행 INSERT. 걸린 것은 files → deleting
+     → 받은 순서대로 [{ assetId } 또는 { error }]. 하나가 걸려도 나머지는 등록한다
+     아직 올라오지 않은 파일은 reserved 로 남는다. Blob 이 답하지 않으면 예외이고 모두 그대로 남는다
+     둘 다 다시 부르면 이어서 끝난다
 ```
 
+- **여러 파일은 한 번에 예약하고 한 번에 등록한다.** 예약은 언제나, 등록은 실제 크기가 신고보다 작을 때 `ownerUsage` 의 한 행을 고친다. 파일마다 따로 동시에 부르면 서로 부딪히고, Convex 가 스스로 다시 해도 이기지 못한 것이 실패한다(ADR-0020 「찾은 문제」). 화면은 파일이 하나 올라올 때마다 등록하지 않고 모아서 등록한다.
+- **한 번에 50개까지다.** 넘으면 `too-many-files` 다. 주소 50개를 서명하는 데 1초쯤 걸리는 것을 실제 배포에서 쟀다. 묶음의 주소는 모두 10분 뒤에 함께 죽는다. 10 MB 이미지 50개를 그 안에 올리려면 회선이 7 Mbps 쯤이어야 하고, 더 늘리면 느린 회선이 만료에 걸린다.
 - 확인은 정해진 위치의 바이트만 읽는 순수 함수다. 이미지를 디코드하지 않는다.
 - 화소 수는 형식의 헤더에 적힌 값이다. GIF 는 화면 크기를 읽으므로 프레임이 그보다 커도 알지 못한다.
 - **SVG** 는 정화할 작업자가 생기는 Phase 3 까지 `svg-not-supported-yet` 로 거절한다. SVG 는 DOM 으로 열어야 한다. 신뢰할 수 없는 파일을 Blob 자격 증명 옆에서 열지 않으려고 작업자에게 맡긴다. 등록 action 이 정화본을 둘 `files` 행을 하나 더 예약하고, 작업자의 정화 주소에 원본의 읽기 주소와 정화본의 올리기 주소를 보내고 답을 기다린다. 작업자는 DOMPurify(`USE_PROFILES: { svg: true, svgFilters: true }`)로 정화해 올린다. 등록 action 이 `head()` 로 확인하고, 등록 mutation 은 정화본을 에셋으로 만들고 원본을 `deleting` 으로 바꾼다. 작업자가 30초 안에 답하지 않으면 두 파일을 모두 `deleting` 으로 바꾸고 실패를 돌려준다.

@@ -34,15 +34,23 @@ async function setUp() {
     await who.as.mutation(api.trash.purgeNow, { projectId });
   const list = async (who = author) => await who.as.query(api.trash.list, {});
 
-  const reserve = async (projectId: Id<"projects">) =>
-    await author.as.action(api.assets.requestUpload, {
-      projectId,
-      kind: "image",
-      contentType: "image/png",
-      byteSize: png.length,
-    });
-  const register = async (projectId: Id<"projects">, fileId: Id<"files">) =>
-    await author.as.action(api.assets.register, { projectId, fileId });
+  const reserve = async (
+    projectId: Id<"projects">,
+    kind: "image" | "cover" | "font" = "image",
+    contentType = "image/png",
+    byteSize = png.length,
+  ) => {
+    const uploads = [{ kind, contentType, byteSize }];
+    return (await author.as.action(api.assets.requestUploads, { projectId, uploads }))[0]!;
+  };
+  const register = async (projectId: Id<"projects">, fileId: Id<"files">) => {
+    const fileIds = [fileId];
+    const [result] = await author.as.action(api.assets.register, { projectId, fileIds });
+    if (result === undefined || "error" in result) {
+      throw new Error(result?.error);
+    }
+    return result.assetId;
+  };
 
   const lifecycleOf = async (projectId: Id<"projects">) =>
     await t.run(async ({ db }) => (await db.get("projects", projectId))?.lifecycle);
@@ -95,8 +103,7 @@ describe("되살리기", () => {
     const projectId = await create();
     const chapterId = await author.as.mutation(api.chapters.create, { projectId, title: "1화" });
     const upload = async (kind: "cover" | "font", contentType: string, bytes: Uint8Array) => {
-      const declared = { projectId, kind, contentType, byteSize: bytes.length };
-      const { fileId, uploadUrl } = await author.as.action(api.assets.requestUpload, declared);
+      const { fileId, uploadUrl } = await reserve(projectId, kind, contentType, bytes.length);
       blob.upload(uploadUrl, bytes);
       return await register(projectId, fileId);
     };
@@ -199,13 +206,14 @@ describe("진행 중이던 업로드와 저장", () => {
     const projectId = await create();
     const { fileId, uploadUrl } = await reserve(projectId);
     blob.upload(uploadUrl, png);
-    await author.as.query(internal.assets.uploadToRegister, { projectId, fileId });
+    await author.as.query(internal.assets.uploadsToRegister, { projectId, fileIds: [fileId] });
 
     await move(projectId);
 
-    const head = { byteSize: png.length, etag: "x" };
+    const checked = { state: "passed" as const, head: { byteSize: png.length, etag: "x" } };
+    const files = [{ fileId, checked }];
     await expect(
-      author.as.mutation(internal.assets.finishRegister, { projectId, fileId, head }),
+      author.as.mutation(internal.assets.finishRegister, { projectId, files }),
     ).rejects.toMatchObject(notFound);
     const { assets, file } = await t.run(async ({ db }) => ({
       assets: await db.query("assets").take(10),
