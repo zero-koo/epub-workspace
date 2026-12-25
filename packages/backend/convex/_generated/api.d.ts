@@ -9,6 +9,7 @@
  */
 
 import type * as audit from "../audit.js";
+import type * as blobStore from "../blobStore.js";
 import type * as cleanup_abandoned from "../cleanup/abandoned.js";
 import type * as cleanup_autosaves from "../cleanup/autosaves.js";
 import type * as cleanup_chapters from "../cleanup/chapters.js";
@@ -20,8 +21,10 @@ import type * as cleanup_purge from "../cleanup/purge.js";
 import type * as cleanup_trash from "../cleanup/trash.js";
 import type * as cleanup_validation from "../cleanup/validation.js";
 import type * as crons from "../crons.js";
+import type * as files from "../files.js";
 import type * as lib_projectLimit from "../lib/projectLimit.js";
 import type * as lib_projectRevision from "../lib/projectRevision.js";
+import type * as log from "../log.js";
 import type * as owner from "../owner.js";
 import type * as projects from "../projects.js";
 import type * as validation from "../validation.js";
@@ -34,6 +37,7 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   audit: typeof audit;
+  blobStore: typeof blobStore;
   "cleanup/abandoned": typeof cleanup_abandoned;
   "cleanup/autosaves": typeof cleanup_autosaves;
   "cleanup/chapters": typeof cleanup_chapters;
@@ -45,8 +49,10 @@ declare const fullApi: ApiFromModules<{
   "cleanup/trash": typeof cleanup_trash;
   "cleanup/validation": typeof cleanup_validation;
   crons: typeof crons;
+  files: typeof files;
   "lib/projectLimit": typeof lib_projectLimit;
   "lib/projectRevision": typeof lib_projectRevision;
+  log: typeof log;
   owner: typeof owner;
   projects: typeof projects;
   validation: typeof validation;
