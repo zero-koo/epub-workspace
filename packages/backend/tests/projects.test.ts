@@ -297,8 +297,8 @@ describe("글자 상한", () => {
       publisher: text(500),
       isbn: text(50),
       description: text(5000),
-      subjects: items(50, text(100)),
-      contributors: items(50, { name: text(100), role: text(50) }),
+      subjects: items(40, text(100)),
+      contributors: items(40, { name: text(120), role: text(50) }),
     },
   };
 
@@ -325,8 +325,8 @@ describe("글자 상한", () => {
     { field: "subjects", max: 100, edit: { metadata: { ...empty, subjects: ["a", text(101)] } } },
     {
       field: "contributors.name",
-      max: 100,
-      edit: { metadata: { ...empty, contributors: [{ name: text(101), role: "ill" }] } },
+      max: 120,
+      edit: { metadata: { ...empty, contributors: [{ name: text(121), role: "ill" }] } },
     },
     {
       field: "contributors.role",
@@ -351,18 +351,18 @@ describe("글자 상한", () => {
   });
 
   it.each([
-    { field: "subjects", metadata: { ...empty, subjects: items(51, "a") } },
+    { field: "subjects", metadata: { ...empty, subjects: items(41, "a") } },
     {
       field: "contributors",
-      metadata: { ...empty, contributors: items(51, { name: "가", role: "ill" }) },
+      metadata: { ...empty, contributors: items(41, { name: "가", role: "ill" }) },
     },
-  ])("save 는 50개를 넘는 $field 를 거절한다", async ({ field, metadata }) => {
+  ])("save 는 40개를 넘는 $field 를 거절한다", async ({ field, metadata }) => {
     const { t, author } = await twoAuthors();
     const { projects: projectId } = await seedBook(t, author.id);
 
     await expect(
       author.as.mutation(api.projects.save, { projectId, metadata }),
-    ).rejects.toMatchObject({ data: { code: "too-many-items", field, max: 50 } });
+    ).rejects.toMatchObject({ data: { code: "too-many-items", field, max: 40 } });
   });
 
   it.each([
