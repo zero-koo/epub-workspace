@@ -15,11 +15,15 @@ import { getOwned, type OwnerMutationCtx } from "../owner.js";
  */
 const MAX_IMAGES = 500;
 
+/** 거절 오류에 담는 `src` 의 길이. 에셋 id 는 다 들어가고, 본문에 붙은 `data:` 이미지는 오류와 로그에 실리지 않는다. */
+const MAX_REPORTED_CHARACTERS = 64;
+
 const IMAGE_KINDS: readonly Doc<"assets">["kind"][] = ["image", "cover"];
 
+type BodyVersion = Pick<Doc<"chapterVersions">, "_id" | "projectId" | "chapterId" | "source">;
 type HolderId = Doc<"assetRefs">["holderId"];
 
-/** 본문의 `image.src` 가 모두 `projectId` 의 이미지인지 확인해 준다. 하나라도 아니면 그 `src` 를 모두 담아 거절한다. */
+/** 본문의 `image.src` 가 모두 `projectId` 의 이미지인지 확인해 준다. 하나라도 아니면 그 `src` 를 모두 알리며 거절한다. */
 export async function findImages(
   ctx: OwnerMutationCtx,
   projectId: Id<"projects">,
@@ -34,7 +38,9 @@ export async function findImages(
       image: await findImage(ctx, projectId, source),
     })),
   );
-  const missing = found.filter(({ image }) => image === null).map(({ source }) => source);
+  const missing = found
+    .filter(({ image }) => image === null)
+    .map(({ source }) => Array.from(source).slice(0, MAX_REPORTED_CHARACTERS).join(""));
   if (missing.length > 0) {
     throw new ConvexError({ code: "image-not-found", ids: missing });
   }
@@ -60,6 +66,16 @@ async function findImage(
     }
     throw error;
   }
+}
+
+/** 새 현재 본문의 이미지를 적는다. 정리 작업이 지우는 `autosave` 가 아니면 버전도 자기 참조를 갖는다. */
+export async function setBodyRefs(
+  ctx: Pick<MutationCtx, "db">,
+  { _id, projectId, chapterId, source }: BodyVersion,
+  images: readonly Doc<"assets">[],
+): Promise<void> {
+  const holderIds = source === "autosave" ? [chapterId] : [chapterId, _id];
+  await setImageRefs(ctx, { projectId, holderIds }, images);
 }
 
 /** `holderIds` 가 저마다 `images` 만 보이게 색인을 맞춘다. `images` 는 같은 mutation 에서 확인한 에셋이다. */

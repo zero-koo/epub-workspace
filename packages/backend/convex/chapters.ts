@@ -1,6 +1,6 @@
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel.js";
-import { dropRefs, findImages, refsOf, setImageRefs } from "./lib/assetRefs.js";
+import { dropRefs, findImages, refsOf, setBodyRefs } from "./lib/assetRefs.js";
 import { checkBody, DOC_SCHEMA_VERSION, EMPTY_BODY } from "./lib/chapterBody.js";
 import { bumpProjectVersion } from "./lib/projectRevision.js";
 import {
@@ -174,7 +174,7 @@ async function insertVersion(
   ctx: OwnerMutationCtx,
   { doc, ...version }: NewVersion,
 ): Promise<void> {
-  const { projectId, chapterId, source } = version;
+  const { projectId } = version;
   const { wordCount, imageSources } = checkBody(doc);
   const images = await findImages(ctx, projectId, imageSources);
   const bodyId = await ctx.db.insert("chapterBodies", { projectId, doc });
@@ -184,9 +184,7 @@ async function insertVersion(
     docSchemaVersion: DOC_SCHEMA_VERSION,
     wordCount,
   });
-  // 정리 작업이 지우는 autosave 만 이미지를 붙잡지 않는다.
-  const holderIds = source === "autosave" ? [chapterId] : [chapterId, versionId];
-  await setImageRefs(ctx, { projectId, holderIds }, images);
+  await setBodyRefs(ctx, { ...version, _id: versionId }, images);
 }
 
 async function saveBody(

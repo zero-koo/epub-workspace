@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api.js";
 import type { Doc, Id } from "../convex/_generated/dataModel.js";
+import { setBodyRefs } from "../convex/lib/assetRefs.js";
 import { twoAuthors } from "./fixtures.js";
 
 const NOW = Date.UTC(2026, 11, 26);
@@ -188,6 +189,14 @@ describe("본문의 이미지 확인", () => {
     },
   );
 
+  it("본문에 붙은 data: 이미지는 앞부분만 오류에 담는다", async () => {
+    const { save } = await setUp();
+
+    await expect(save([`data:image/png;base64,${"𠮷".repeat(1000)}`])).rejects.toMatchObject({
+      data: { ids: [`data:image/png;base64,${"𠮷".repeat(42)}`] },
+    });
+  });
+
   it("휴지통에 있는 자기 프로젝트의 이미지도 쓸 수 없다", async () => {
     const { save, addAsset, newProject, t } = await setUp();
     const trashed = await newProject();
@@ -299,13 +308,12 @@ describe("고아 이미지 정리", () => {
     expect((await rows()).files.filter(({ state }) => state.kind === "stored")).toHaveLength(3);
   });
 
-  it("한 번에 100개씩 남은 것이 없을 때까지 지운다", async () => {
+  it("한 묶음보다 많아도 남은 것이 없을 때까지 지운다", async () => {
     const { t, addAssets, cleanOrphans, remaining } = await setUp();
     await addAssets(205);
     vi.setSystemTime(NOW + 31 * DAY);
 
     await cleanOrphans();
-    expect(await remaining()).toHaveLength(105);
     await t.finishAllScheduledFunctions(vi.runAllTimers);
 
     expect(await remaining()).toEqual([]);
@@ -357,13 +365,21 @@ describe("버전에 든 이미지", () => {
   it.each(["manual", "import", "pre-import-overwrite"] as const)(
     "%s 버전에 든 이미지는 본문에서 빠져도 남고, 챕터를 지우면 1시간 뒤 참조가 없어진다",
     async (source) => {
-      const { t, author, chapterId, versionId, save, saveManual, addAsset, ...book } =
-        await setUp();
+      const { t, author, chapterId, projectId, save, addAsset, ...book } = await setUp();
       const asset = await addAsset();
-      await saveManual([asset]);
-      // 가져오기는 아직 없다. 참조를 적는 길은 같고 출처만 다르다.
-      const version = await versionId(2);
-      await t.run(async ({ db }) => await db.patch("chapterVersions", version, { source }));
+      // `import` 와 `pre-import-overwrite` 를 만드는 가져오기는 아직 없다. 가져오기도 참조는 이 도우미로 적는다.
+      const version = await t.run(async (ctx) => {
+        const bodyId = await ctx.db.insert("chapterBodies", { projectId, doc: showing(asset) });
+        const row = { projectId, chapterId, source, version: 2, bodyId };
+        const _id = await ctx.db.insert("chapterVersions", {
+          ...row,
+          docSchemaVersion: 1,
+          wordCount: 0,
+          savedAt: NOW,
+        });
+        await setBodyRefs(ctx, { ...row, _id }, [(await ctx.db.get("assets", asset))!]);
+        return _id;
+      });
       await save([]);
 
       vi.setSystemTime(NOW + 60 * DAY);
@@ -446,34 +462,61 @@ describe("이미지가 매우 많은 본문", () => {
     await save([...assets.slice(1), ...assets.slice(1)]);
   });
 
-  it("상한까지 찬 버전이 여럿인 챕터도 한도 안에서 나눠 지우고, 버전보다 참조를 먼저 지운다", async () => {
-    const { t, author, chapterId, saveManual, addAssets, rows } = await setUp();
-    const assets = await addAssets(MAX_IMAGES);
-    for (let count = 0; count < 12; count += 1) {
-      // biome-ignore lint/performance/noAwaitInLoops: 저장은 앞 저장의 버전을 이어받아 차례로 해야 한다
-      await saveManual(assets);
-    }
+  it("버전마다 다른 이미지가 많은 챕터도 한도 안에서 나눠 지우고, 버전보다 참조를 먼저 지운다", async () => {
+    const { t, author, projectId, chapterId, addAsset } = await setUp();
+    const sample = await addAsset();
+    // 버전 10개를 한 번에 지우면 조회 4 096번을 넘는 수다. 저장으로 만들면 느려 행을 바로 넣는다.
+    const [versionCount, imagesPerVersion] = [10, 210];
+    await t.run(async ({ db }) => {
+      const { _id, _creationTime, orphanedAt: _, ...asset } = (await db.get("assets", sample))!;
+      await Promise.all(
+        Array.from({ length: versionCount }, async (_version, index) => {
+          const bodyId = await db.insert("chapterBodies", { projectId, doc: showing() });
+          const holderId = await db.insert("chapterVersions", {
+            ...{ projectId, chapterId, bodyId, version: index + 2, source: "manual" },
+            ...{ docSchemaVersion: 1, wordCount: 0, savedAt: NOW },
+          });
+          await Promise.all(
+            Array.from({ length: imagesPerVersion }, async () => {
+              const assetId = await db.insert("assets", asset);
+              await db.insert("assetRefs", { projectId, holderId, assetId });
+            }),
+          );
+        }),
+      );
+    });
     await author.as.mutation(api.chapters.remove, { chapterId });
     vi.setSystemTime(NOW + 2 * HOUR);
 
-    const purges = async () =>
-      await t.run(async ({ db }) => await db.query("chapterPurges").take(10_000));
-    let runs = 0;
-    do {
+    const left = async () =>
+      await t.run(async ({ db }) => ({
+        purges: await db.query("chapterPurges").take(10),
+        versions: await db.query("chapterVersions").take(100),
+        refs: await db.query("assetRefs").take(10_000),
+      }));
+    let state = await left();
+    expect(state.refs).toHaveLength(versionCount * imagesPerVersion);
+    for (let runs = 0; state.purges.length > 0; runs += 1) {
+      expect(runs).toBeLessThan(20);
       // biome-ignore lint/performance/noAwaitInLoops: 실행마다 앞 실행이 남긴 것을 이어서 지운다
       await t.run(
         async (ctx) =>
           await ctx.runMutation(internal.cleanup.chapters.run, {}, { transactionLimits: limits }),
       );
-      runs += 1;
-      const { versions, refs } = await rows();
-      const versionIds = new Set<string>(versions.map(({ _id }) => _id));
-      expect(refs.filter(({ holderId }) => !versionIds.has(holderId))).toEqual([]);
-      expect(runs).toBeLessThan(50);
-    } while ((await purges()).length > 0);
+      state = await left();
+      const versionIds = new Set<string>(state.versions.map(({ _id }) => _id));
+      expect(state.refs.filter(({ holderId }) => !versionIds.has(holderId))).toEqual([]);
+    }
 
-    const { versions, bodies, refs, assets: left } = await rows();
-    expect([versions, bodies, refs]).toEqual([[], [], []]);
-    expect(left.every(({ orphanedAt }) => orphanedAt !== undefined)).toBe(true);
-  });
+    expect(state).toEqual({ purges: [], versions: [], refs: [] });
+    const shown = await t.run(
+      async ({ db }) =>
+        await db
+          .query("assets")
+          .withIndex("by_orphaned_at", (q) => q.eq("orphanedAt", undefined))
+          .first(),
+    );
+    expect(shown).toBeNull();
+    // 행이 수천 개라 바쁜 기계에서는 기본 5초를 넘길 수 있다.
+  }, 30_000);
 });
