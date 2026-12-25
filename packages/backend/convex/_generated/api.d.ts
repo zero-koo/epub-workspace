@@ -33,6 +33,7 @@ import type * as lib_sniffImage from "../lib/sniffImage.js";
 import type * as log from "../log.js";
 import type * as owner from "../owner.js";
 import type * as projects from "../projects.js";
+import type * as trash from "../trash.js";
 import type * as users from "../users.js";
 import type * as validation from "../validation.js";
 
@@ -68,6 +69,7 @@ declare const fullApi: ApiFromModules<{
   log: typeof log;
   owner: typeof owner;
   projects: typeof projects;
+  trash: typeof trash;
   users: typeof users;
   validation: typeof validation;
 }>;
