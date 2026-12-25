@@ -48,7 +48,6 @@
 | 테스트, `*.config.ts`, `.githooks/`, `biome/` | `noNodejsModules` | Node 에서 돈다 |
 | `*.config.ts`, `.githooks/`, `biome/` | `noProcessEnv` | 설정을 환경에서 읽는다 |
 | `.githooks/`, `biome/` | `noConsole` | 출력이 화면이다 |
-| `convex/` | `noProcessEnv`, `noProcessGlobal` | 비밀 값은 배포의 환경변수에만 있고, Convex 의 실행 환경에는 `node:process` 가 없다 |
 | `*.config.ts`, Convex 의 `schema.ts`·`http.ts`·`crons.ts` | `noDefaultExport` | 도구가 기본 내보내기를 읽는다 |
 | `packages/*/src/index.ts` | `noBarrelFile`, `noReExportAll` | 패키지의 입구다. 안쪽 파일을 모아 내보내는 것이 하는 일이다 |
 
@@ -60,20 +59,23 @@
 
 ### 옵션을 준 규칙
 
-- `useImportExtensions`: `.js` 로 적는다. 패키지를 `tsc -b` 로 내보내면 import 의 확장자가 그대로 남는다. Convex 가 만든 파일도 `.js` 다.
+- `useImportExtensions`: `.ts` 와 `.tsx` 는 `.js` 로 적는다. `forceJsExtensions` 는 `./app.css` 까지 `./app.js` 로 고쳐 쓰지 않는다. 패키지를 `tsc -b` 로 내보내면 import 의 확장자가 그대로 남는다. Convex 가 만든 파일도 `.js` 다.
 - `noIncrementDecrement`: `for` 의 끝에 오는 `i++` 은 받는다.
 - `useIterableCallbackReturn`: `forEach` 에 넘긴 함수가 값을 돌려주는 것도 막는다.
 - `useConsistentTestIt`: `it` 으로 적는다.
 
 ### nursery
 
-아직 다듬는 중인 규칙은 실수를 잡는 것만 골랐다. zk-note 의 목록에 넷을 더했다. `noConvexCollectInQuery`, `noConvexQueryFilter`, `noConvexDuplicateIndexes` 는 스키마가 아직 없어 처음부터 지킬 수 있다. `noUnsafeIframeSandbox` 는 미리보기 iframe 의 격리(ADR-0013)를 지킨다.
+아직 다듬는 중인 규칙은 실수를 잡는 것만 골랐다. zk-note 의 목록에 `noUnsafeIframeSandbox` 와 나머지 Convex 규칙을 더했다. 앞의 것은 미리보기 iframe 의 격리(ADR-0013)를 지킨다. Convex 규칙은 아직 코드가 없어 처음부터 모두 지킬 수 있다.
+
+- `useConvexAccessControl`: 공개 함수는 `assertOwnership` 같은 권한 확인을 불러야 한다. 이름이 맞는지만 보고, 확인이 옳은지는 보지 못한다.
+- `noConvexProcessEnv`: 환경변수는 `convex.config.ts` 에 적고 `_generated/server` 의 `env` 로 읽는다. 그래서 zk-note 와 달리 `convex/` 에 `process.env` 를 열지 않는다.
 
 `noConvexWrongRuntimeImports` 는 Convex 의 기본 실행 환경에서 `node:` 모듈을 부르는 것을 잡지 못한다. 그래서 `convex/` 에서도 `noNodejsModules` 를 켜 둔다. `"use node"` 파일은 맨 위에 `biome-ignore-all` 을 적는다.
 
 ## 커밋 훅
 
-zk-note 의 ADR-0051 을 따른다. `pnpm install` 의 `prepare` 가 `.git/hooks/pre-commit` 에 한 줄만 넣고, 하는 일은 브랜치의 `.githooks/` 에 있다. 워크트리들이 훅 파일 하나를 함께 쓰므로 `.githooks/` 가 없는 브랜치에서는 그냥 지나간다. 이미 있던 훅은 그대로 돈다. 그 훅이 `"$0.chained"` 를 이어 부르는 것이면 `pre-commit.chained` 에 깐다. CI 와 `.git` 이 없는 곳에서는 아무것도 하지 않는다.
+zk-note 의 ADR-0051 을 따른다. `pnpm install` 의 `prepare` 가 `.git/hooks/pre-commit` 에 한 줄만 넣고, 하는 일은 브랜치의 `.githooks/` 에 있다. 워크트리들이 훅 파일 하나를 함께 쓰므로 `.githooks/` 가 없는 브랜치에서는 그냥 지나간다. 이미 있던 훅은 그대로 돈다. 그 훅이 `"$0.chained"` 를 이어 부르는 것이면 `pre-commit.chained` 에 깐다. 실행 권한이 없는 훅은 꺼 둔 것이라 건드리지 않고 알린다. CI 와 `.git` 이 없는 곳에서는 아무것도 하지 않는다. Node 가 낮거나 설치하지 않은 곳에서는 알리고 지나간다.
 
 훅은 인덱스를 임시 폴더에 풀어 스테이지한 것만 고친다. 고칠 수 없으면 커밋을 막고 아무것도 바꾸지 않는다. 이 레포는 패키지마다 `node_modules` 가 있어 모두 옮기고, pnpm 의 상대 링크를 그대로 둔다. 작업 폴더를 가리키는 링크로 바꾸면 Biome 이 타입을 읽지 못해 `noFloatingPromises` 가 조용히 덜 잡는다.
 

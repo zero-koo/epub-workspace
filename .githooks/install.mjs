@@ -8,7 +8,9 @@
 
 import { execFileSync } from "node:child_process";
 import {
+  accessSync,
   chmodSync,
+  constants,
   copyFileSync,
   existsSync,
   lstatSync,
@@ -27,6 +29,15 @@ const git = (...args) =>
   execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 
 const read = (path) => (existsSync(path) ? readFileSync(path, "utf8") : null);
+
+function isExecutable(path) {
+  try {
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function hooksPath() {
   try {
@@ -64,6 +75,13 @@ function install() {
     if (old?.includes(LINE)) {
       return;
     }
+  }
+  // git 은 실행 권한이 없는 훅을 돌리지 않는다. 깔면서 권한을 주면 꺼 둔 훅이 다시 돈다.
+  if (old !== null && !isExecutable(hook)) {
+    console.warn(
+      `커밋 훅을 깔지 않았습니다. 이미 있는 ${hook} 에 실행 권한이 없습니다. 쓰지 않는 훅이면 지우고 pnpm run prepare 를 돌리세요.`,
+    );
+    return;
   }
   if (old !== null && (lstatSync(hook).isSymbolicLink() || !SHELL.test(old))) {
     console.warn(

@@ -38,7 +38,10 @@
         "useImportExtensions": {
           "level": "error",
           "options": {
-            "forceJsExtensions": true
+            "extensionMappings": {
+              "ts": "js",
+              "tsx": "js"
+            }
           }
         },
         "useQwikClasslist": "off",
@@ -57,8 +60,10 @@
         "noConvexCollectInQuery": "error",
         "noConvexDuplicateIndexes": "error",
         "noConvexOldRegisteredFunctionSyntax": "error",
+        "noConvexProcessEnv": "error",
         "noConvexQueryFilter": "error",
         "noConvexTimeOrRandomInQueries": "error",
+        "noConvexTopOfHourCrons": "error",
         "noConvexWrongRuntimeImports": "error",
         "noDoubleComparison": "error",
         "noDuplicateExports": "error",
@@ -90,7 +95,9 @@
         "noUselessTypeConversion": "error",
         "useAwaitThenable": "error",
         "useConsistentExistenceIndexCheck": "error",
+        "useConvexAccessControl": "error",
         "useConvexArgsValidator": "error",
+        "useConvexExplicitTableIds": "error",
         "useExhaustiveSwitchCases": "error",
         "useGlobalRegexInMatchAll": "error",
         "useGlobalRegexInReplaceAll": "error",
@@ -198,19 +205,6 @@
           },
           "suspicious": {
             "noConsole": "off"
-          }
-        }
-      }
-    },
-    {
-      "includes": ["**/convex/**"],
-      "linter": {
-        "rules": {
-          "correctness": {
-            "noProcessGlobal": "off"
-          },
-          "style": {
-            "noProcessEnv": "off"
           }
         }
       }

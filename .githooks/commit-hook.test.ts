@@ -3,6 +3,7 @@
 import { spawnSync } from "node:child_process";
 import {
   appendFileSync,
+  chmodSync,
   cpSync,
   mkdirSync,
   mkdtempSync,
@@ -85,6 +86,16 @@ it("커밋에 담긴 파일을 포맷하고 import 를 정렬한다", () => {
     'import { cpus } from "node:os";\nimport { join } from "node:path";\nexport const all = [join("a"), cpus()];\n',
   );
   expect(git("status", "--porcelain").stdout).toBe("");
+});
+
+it("import 의 확장자는 스크립트에만 .js 로 붙인다", () => {
+  put("look.css", "a {\n  color: inherit;\n}\n");
+  put("a.ts", 'import "./look.css";\nimport { one } from "./list";\n\nexport const two = one;\n');
+  git("add", ".");
+  expect(git("commit", "-m", "고침").isDone).toBe(true);
+  expect(committed("a.ts")).toBe(
+    'import "./look.css";\nimport { one } from "./list.js";\n\nexport const two = one;\n',
+  );
 });
 
 it("고칠 수 없는 문제가 있으면 막고, 아무것도 바꾸지 않는다", () => {
@@ -240,6 +251,12 @@ function installOver(text: string): string {
 it("core.hooksPath 를 정해 두었으면 건드리지 않고 알린다", () => {
   git("config", "core.hooksPath", "elsewhere");
   expect(installOver(OWN_CHECK)).toContain("elsewhere");
+  expect(inWorkTree(".git/hooks/pre-commit")).toBe(OWN_CHECK);
+});
+
+it("실행 권한이 없어 꺼 둔 훅은 켜지 않고 알린다", () => {
+  chmodSync(join(repo, ".git/hooks/pre-commit"), 0o644);
+  expect(installOver(OWN_CHECK)).toContain("실행 권한이 없습니다");
   expect(inWorkTree(".git/hooks/pre-commit")).toBe(OWN_CHECK);
 });
 

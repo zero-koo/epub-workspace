@@ -5,4 +5,9 @@ if ! command -v node >/dev/null || [ ! -e node_modules/@biomejs/biome/bin/biome 
   echo "커밋 훅: Biome 이 없어 린트를 건너뜁니다. pnpm install 을 돌리세요." >&2
   exit 0
 fi
+# .ts 를 바로 돌리지 못하는 옛 Node. 터미널이 아닌 git 클라이언트는 .nvmrc 를 따르지 않는다.
+if ! node -e 'process.exit(process.features.typescript ? 0 : 1)'; then
+  echo "커밋 훅: Node $(node -v) 는 너무 낮아 린트를 건너뜁니다. .nvmrc 의 버전을 쓰세요." >&2
+  exit 0
+fi
 exec node .githooks/fix-staged.ts
