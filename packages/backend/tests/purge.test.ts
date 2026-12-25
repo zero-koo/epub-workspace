@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api.js";
 import type { Doc, Id, TableNames } from "../convex/_generated/dataModel.js";
-import { FILE_BATCH } from "../convex/files.js";
 import schema from "../convex/schema.js";
 import { seedBook, twoAuthors } from "./fixtures.js";
 import { memoryBlob } from "./memoryBlob.js";
@@ -79,6 +78,22 @@ async function setUp() {
             const assetId = await db.insert("assets", { ...file, fileId, uploadFileId: fileId });
             await db.insert("assetRefs", { projectId, assetId, holderId: projectId });
             return { fileId, assetId, pathname };
+          }),
+        ),
+    );
+
+  /** 등록하지 않아 에셋이 없는 파일. */
+  const addLooseFiles = async (ownerId: Id<"users">, projectId: Id<"projects">, count: number) =>
+    await t.run(
+      async ({ db }) =>
+        await Promise.all(
+          Array.from({ length: count }, async (_, index) => {
+            const pathname = `files/loose${index}.png`;
+            blob.files.set(pathname, { bytes: new Uint8Array(1), etag: "x" });
+            return await db.insert("files", {
+              ...{ ownerId, projectId, pathname, kind: "image", contentType: "image/png" },
+              ...{ byteSize: 1, uploadExpiresAt: 0, state: { kind: "reserved" } },
+            });
           }),
         ),
     );
@@ -180,7 +195,19 @@ async function setUp() {
   };
 
   return {
-    ...{ t, author, stranger, blob, allRows, addImages, addBook, tracesOf, usage, project },
+    ...{
+      t,
+      author,
+      stranger,
+      blob,
+      allRows,
+      addImages,
+      addLooseFiles,
+      addBook,
+      tracesOf,
+      usage,
+      project,
+    },
     ...{ settle, loseScheduled, step, daily },
   };
 }
@@ -307,6 +334,68 @@ describe("영구 삭제", () => {
     await daily();
 
     expect(await tracesOf(book)).toEqual({});
+    expect(blob.files.size).toBe(0);
+  });
+
+  it("에셋이 없는 파일이 한 쪽보다 많아도 모두 지운다", async () => {
+    const { author, blob, allRows, addBook, addLooseFiles, tracesOf, daily } = await setUp();
+    const book = await addBook(author, purging);
+    await addLooseFiles(author.id, book.projectId, 450);
+    blob.outage.isDown = true;
+    await daily();
+    expect(await tracesOf(book)).toEqual({ projects: 1, files: 454 });
+    const files = (await allRows()).files as Doc<"files">[];
+    expect(files.filter(({ state }) => state.kind !== "deleting")).toEqual([]);
+
+    blob.outage.isDown = false;
+    vi.setSystemTime(NOW + 3 * DAY);
+    await daily();
+
+    expect(await tracesOf(book)).toEqual({});
+    expect(blob.files.size).toBe(0);
+  });
+
+  it("뒤쪽 파일이 먼저 없어져도 앞쪽 파일이 남아 있으면 프로젝트 행을 남긴다", async () => {
+    const { t, author, blob, addBook, addLooseFiles, step, tracesOf, settle } = await setUp();
+    const book = await addBook(author, purging);
+    const loose = await addLooseFiles(author.id, book.projectId, 200);
+    blob.outage.isDown = true;
+    for (let steps = 0; steps < 12; steps += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: 딸린 행이 모두 없어질 때까지 한 묶음씩 지운다
+      await step(book.projectId);
+    }
+    // 첫 쪽(200개)을 지나 다음 쪽이 예약된 뒤에, 그 쪽에 있던 파일이 없어진다.
+    await t.mutation(internal.cleanup.purge.purgeProject, { projectId: book.projectId });
+    await t.run(async ({ db }) => {
+      await Promise.all(loose.slice(-4).map((fileId) => db.delete("files", fileId)));
+    });
+    await settle();
+
+    expect(await tracesOf(book)).toEqual({ projects: 1, files: 200 });
+  });
+
+  it("예약이 사라진 영구 삭제가 여럿이어도 모두 이어서 끝낸다", async () => {
+    const { author, addBook, tracesOf, daily } = await setUp();
+    const books: Awaited<ReturnType<typeof addBook>>[] = [];
+    for (let count = 0; count < 12; count += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: 사용량을 서로 덮어쓰지 않게 차례로 만든다
+      books.push(await addBook(author, purging));
+    }
+
+    await daily();
+
+    expect(await Promise.all(books.map(tracesOf))).toEqual(books.map(() => ({})));
+  });
+
+  it("지금 영구 삭제를 누르면 예약 작업을 기다리지 않고 딸린 행과 파일을 지운다", async () => {
+    const { author, blob, addBook, tracesOf, settle } = await setUp();
+    const book = await addBook(author, { state: "trashed", deletedAt: NOW });
+
+    await author.as.mutation(api.trash.purgeNow, { projectId: book.projectId });
+    await settle();
+
+    const { projects: _, ...rest } = await tracesOf(book);
+    expect(rest).toEqual({});
     expect(blob.files.size).toBe(0);
   });
 
@@ -454,9 +543,9 @@ describe("한 트랜잭션의 한도", () => {
     const { t, author, addBook, addImages, project, tracesOf, daily } = await setUp();
     const book = await addBook(author, purging);
     const { projectId } = book;
-    await addImages(author.id, projectId, 3 * FILE_BATCH);
+    await addImages(author.id, projectId, 1100);
     const megabyte = "x".repeat(1_000_000);
-    for (let count = 0; count < 12; count += 1) {
+    for (let count = 0; count < 24; count += 1) {
       // biome-ignore lint/performance/noAwaitInLoops: 한 번에 넣으면 넣는 쪽이 커진다
       await t.run(async ({ db }) => {
         const pick = <Name extends "exports" | "imports">(row: Doc<Name>) => {
@@ -484,15 +573,8 @@ describe("한 트랜잭션의 한도", () => {
       });
     }
 
-    let runs = 0;
-    const isWaitingForFiles = async () => {
-      const { projects, files, ...rest } = await tracesOf(book);
-      return Object.keys(rest).length === 0;
-    };
-    // biome-ignore-start lint/performance/noAwaitInLoops: 묶음마다 앞 묶음이 남긴 것을 이어서 지운다
-    while (!(await isWaitingForFiles())) {
-      runs += 1;
-      expect(runs).toBeLessThan(40);
+    for (let runs = 0; runs < 40; runs += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: 묶음마다 앞 묶음이 남긴 것을 이어서 지운다
       await t.run(
         async (ctx) =>
           await ctx.runMutation(
@@ -502,9 +584,38 @@ describe("한 트랜잭션의 한도", () => {
           ),
       );
     }
-    // biome-ignore-end lint/performance/noAwaitInLoops: 묶음마다 앞 묶음이 남긴 것을 이어서 지운다
+    expect(await tracesOf(book)).toEqual({ projects: 1, files: 1104 });
     await daily();
 
     expect(await project(projectId)).toBeNull();
   }, 30_000);
+
+  it("큰 프로젝트가 한꺼번에 만료돼도 한도 안에서 purging 으로 바꾼다", async () => {
+    const { t, author } = await setUp();
+    await t.run(async ({ db }) => {
+      await Promise.all(
+        Array.from({ length: 16 }, () =>
+          db.insert("projects", {
+            ...{ ownerId: author.id, title: "x".repeat(1_000_000), language: "ko" },
+            metadata: { subjects: [], contributors: [] },
+            lifecycle: { state: "trashed", deletedAt: 0 },
+          }),
+        ),
+      );
+    });
+
+    await t.run(
+      async (ctx) =>
+        await ctx.runMutation(internal.cleanup.trash.run, {}, { transactionLimits: limits }),
+    );
+
+    const purgingNow = await t.run(
+      async ({ db }) =>
+        await db
+          .query("projects")
+          .withIndex("by_state_and_deleted_at", (q) => q.eq("lifecycle.state", "purging"))
+          .take(100),
+    );
+    expect(purgingNow.length).toBeGreaterThan(0);
+  });
 });
