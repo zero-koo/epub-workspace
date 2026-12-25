@@ -1,0 +1,292 @@
+/**
+ * 구조 데이터의 모양(docs/ARCHITECTURE.md §5.1, ADR-0018). 시각은 모두 밀리초다.
+ *
+ * `ownerId` 는 프로젝트와 작가 단위 행에만 있다. 나머지는 `projectId` 로 소유자를 찾는다(ADR-0019).
+ */
+
+import { defineSchema, defineTable } from "convex/server";
+import { v } from "convex/values";
+
+export const projectMetadataValidator = v.object({
+  author: v.optional(v.string()),
+  publisher: v.optional(v.string()),
+  isbn: v.optional(v.string()),
+  description: v.optional(v.string()),
+  subjects: v.array(v.string()),
+  contributors: v.array(v.object({ name: v.string(), role: v.string() })),
+});
+
+export const fileKindValidator = v.union(
+  v.literal("cover"),
+  v.literal("image"),
+  v.literal("font"),
+  v.literal("source-epub"),
+  v.literal("export-epub"),
+);
+
+/** epubcheck 가 알린 문제 하나. */
+export const validationIssueValidator = v.object({
+  severity: v.union(
+    v.literal("fatal"),
+    v.literal("error"),
+    v.literal("warning"),
+    v.literal("info"),
+    v.literal("usage"),
+  ),
+  code: v.string(),
+  message: v.string(),
+  path: v.optional(v.string()),
+  line: v.optional(v.number()),
+  column: v.optional(v.number()),
+});
+
+/** 가져오기 경고. 에셋을 건너뛴 경고처럼 챕터가 없는 것도 있다. */
+export const importWarningValidator = v.object({
+  code: v.string(),
+  message: v.string(),
+  chapterId: v.optional(v.id("chapters")),
+  location: v.optional(v.string()),
+});
+
+export default defineSchema({
+  // Convex Auth 의 createUser 가 만든다. 이메일 같은 인증 정보는 복사하지 않는다(ADR-0022).
+  users: defineTable({}),
+
+  projects: defineTable({
+    ownerId: v.id("users"),
+    title: v.string(),
+    language: v.string(),
+    metadata: projectMetadataValidator,
+    coverAssetId: v.optional(v.id("assets")),
+    sourceAssetId: v.optional(v.id("assets")),
+    lifecycle: v.union(
+      v.object({ state: v.literal("importing") }),
+      v.object({ state: v.literal("active") }),
+      v.object({ state: v.literal("trashed"), deletedAt: v.number() }),
+      v.object({ state: v.literal("purging") }),
+    ),
+  })
+    .index("by_owner_and_state", ["ownerId", "lifecycle.state"])
+    .index("by_state_and_deleted_at", ["lifecycle.state", "lifecycle.deletedAt"]),
+
+  // `projects` 에 두면 저장할 때마다 그 프로젝트의 모든 구독이 다시 돈다.
+  projectRevisions: defineTable({
+    projectId: v.id("projects"),
+    projectVersion: v.number(),
+    updatedAt: v.number(),
+  }).index("by_project", ["projectId"]),
+
+  chapters: defineTable({
+    projectId: v.id("projects"),
+    position: v.number(),
+    title: v.string(),
+    isDraft: v.boolean(),
+  }).index("by_project_and_position", ["projectId", "position"]),
+
+  chapterVersions: defineTable({
+    projectId: v.id("projects"),
+    chapterId: v.id("chapters"),
+    version: v.number(),
+    bodyId: v.id("chapterBodies"),
+    docSchemaVersion: v.number(),
+    wordCount: v.number(),
+    savedAt: v.number(),
+    source: v.union(
+      v.literal("autosave"),
+      v.literal("manual"),
+      v.literal("import"),
+      v.literal("pre-import-overwrite"),
+    ),
+    memo: v.optional(v.string()),
+    // 없으면 현재 본문이다.
+    supersededAt: v.optional(v.number()),
+  })
+    .index("by_chapter_and_version", ["chapterId", "version"])
+    .index("by_project_and_superseded_at", ["projectId", "supersededAt"])
+    .index("by_source_and_superseded_at", ["source", "supersededAt"]),
+
+  // 고치지 않고 새로 만든다.
+  chapterBodies: defineTable({
+    projectId: v.id("projects"),
+    // ProseMirror JSON 문자열. 객체로 두면 3단 목록이 Convex 의 중첩 한도 16을 넘는다.
+    doc: v.string(),
+  }).index("by_project", ["projectId"]),
+
+  // 올리기 주소보다 행이 먼저 생기고, Blob 에서 지운 뒤에 행이 없어진다(ADR-0020).
+  files: defineTable({
+    ownerId: v.id("users"),
+    // 가져오기의 원본은 프로젝트가 생긴 뒤에 채운다.
+    projectId: v.optional(v.id("projects")),
+    kind: fileKindValidator,
+    pathname: v.string(),
+    contentType: v.string(),
+    // reserved 에서는 신고한 크기, stored 부터는 확인한 크기다.
+    byteSize: v.number(),
+    // 서버가 계산한 값만 적는다.
+    sha256: v.optional(v.string()),
+    uploadExpiresAt: v.number(),
+    state: v.union(
+      v.object({ kind: v.literal("reserved") }),
+      v.object({ kind: v.literal("stored"), etag: v.string() }),
+      v.object({ kind: v.literal("deleting"), nextAttemptAt: v.number(), attempts: v.number() }),
+    ),
+  })
+    .index("by_state_and_upload_expires_at", ["state.kind", "uploadExpiresAt"])
+    .index("by_state_and_next_attempt_at", ["state.kind", "state.nextAttemptAt"])
+    .index("by_project", ["projectId"]),
+
+  assets: defineTable({
+    projectId: v.id("projects"),
+    kind: fileKindValidator,
+    fileId: v.id("files"),
+    // 브라우저가 등록할 때 넘긴 id. 정화본을 따로 두는 SVG 만 `fileId` 와 다르다.
+    uploadFileId: v.id("files"),
+    contentType: v.string(),
+    orphanedAt: v.optional(v.number()),
+  })
+    .index("by_project_and_kind", ["projectId", "kind"])
+    .index("by_upload_file", ["uploadFileId"])
+    .index("by_orphaned_at", ["orphanedAt"]),
+
+  assetRefs: defineTable({
+    projectId: v.id("projects"),
+    assetId: v.id("assets"),
+    // 챕터는 현재 본문, 버전은 autosave 가 아닌 버전, 프로젝트는 표지다.
+    holderId: v.union(v.id("chapters"), v.id("chapterVersions"), v.id("projects")),
+  })
+    .index("by_holder", ["holderId"])
+    .index("by_asset", ["assetId"])
+    .index("by_project", ["projectId"]),
+
+  imports: defineTable({
+    ownerId: v.id("users"),
+    requestKey: v.string(),
+    projectId: v.optional(v.id("projects")),
+    fileId: v.optional(v.id("files")),
+    sha256: v.optional(v.string()),
+    progress: v.union(
+      v.object({ status: v.literal("awaiting-upload") }),
+      v.object({
+        status: v.union(v.literal("pending"), v.literal("parsing"), v.literal("persisting")),
+        tokenHash: v.optional(v.string()),
+        deadlineAt: v.number(),
+      }),
+      v.object({ status: v.literal("done"), finishedAt: v.number() }),
+      v.object({ status: v.literal("failed"), finishedAt: v.number(), error: v.string() }),
+      v.object({ status: v.literal("duplicate"), duplicateOf: v.id("imports") }),
+    ),
+    warnings: v.array(importWarningValidator),
+    omittedWarnings: v.number(),
+  })
+    .index("by_owner_and_status", ["ownerId", "progress.status"])
+    .index("by_owner_and_request_key", ["ownerId", "requestKey"])
+    .index("by_owner_and_sha256", ["ownerId", "sha256"])
+    .index("by_file", ["fileId"])
+    .index("by_project", ["projectId"])
+    .index("by_status_and_deadline_at", ["progress.status", "progress.deadlineAt"])
+    .index("by_status_and_finished_at", ["progress.status", "progress.finishedAt"]),
+
+  exports: defineTable({
+    projectId: v.id("projects"),
+    options: v.object({ includeDrafts: v.boolean(), validate: v.boolean() }),
+    baseProjectVersion: v.number(),
+    // 시작한 시점의 책이다. 도중에 저장해도 바뀌지 않는다(ADR-0011).
+    chapters: v.array(
+      v.object({
+        chapterId: v.id("chapters"),
+        versionId: v.id("chapterVersions"),
+        title: v.string(),
+        isDraft: v.boolean(),
+      }),
+    ),
+    book: v.object({
+      title: v.string(),
+      language: v.string(),
+      metadata: projectMetadataValidator,
+      coverAssetId: v.optional(v.id("assets")),
+    }),
+    progress: v.union(
+      v.object({
+        status: v.union(v.literal("pending"), v.literal("packaging"), v.literal("validating")),
+        tokenHash: v.optional(v.string()),
+        deadlineAt: v.number(),
+      }),
+      v.object({
+        status: v.literal("done"),
+        finishedAt: v.number(),
+        // 오래된 결과물을 지우면 없어진다.
+        assetId: v.optional(v.id("assets")),
+        validation: v.object({
+          status: v.union(
+            v.literal("pass"),
+            v.literal("fail"),
+            v.literal("failed-to-run"),
+            v.literal("skipped-by-user"),
+            v.literal("skipped-rate-limited"),
+          ),
+          issues: v.array(validationIssueValidator),
+          omittedIssues: v.number(),
+        }),
+      }),
+      v.object({ status: v.literal("failed"), finishedAt: v.number(), error: v.string() }),
+      v.object({ status: v.literal("superseded"), supplantedBy: v.id("exports") }),
+    ),
+  })
+    .index("by_project_and_status", ["projectId", "progress.status"])
+    .index("by_status_and_deadline_at", ["progress.status", "progress.deadlineAt"]),
+
+  chapterPurges: defineTable({
+    projectId: v.id("projects"),
+    chapterId: v.id("chapters"),
+    dueAt: v.number(),
+  })
+    .index("by_due_at", ["dueAt"])
+    .index("by_project", ["projectId"]),
+
+  // 내부 함수만 읽는다. 공개하면 남이 같은 파일을 검증했는지 알 수 있다(ADR-0012).
+  validationResults: defineTable({
+    sha256: v.string(),
+    issues: v.array(validationIssueValidator),
+    omittedIssues: v.number(),
+    ranAt: v.number(),
+  })
+    .index("by_sha256", ["sha256"])
+    .index("by_ran_at", ["ranAt"]),
+
+  usageDays: defineTable({
+    ownerId: v.id("users"),
+    // 'YYYY-MM-DD', UTC
+    date: v.string(),
+    exports: v.number(),
+    validations: v.number(),
+  }).index("by_owner_and_date", ["ownerId", "date"]),
+
+  validationRuns: defineTable({
+    projectId: v.id("projects"),
+    // 'YYYY-MM-DD', UTC
+    date: v.string(),
+    count: v.number(),
+  }).index("by_project_and_date", ["projectId", "date"]),
+
+  ownerUsage: defineTable({
+    ownerId: v.id("users"),
+    fileBytes: v.number(),
+  }).index("by_owner", ["ownerId"]),
+
+  // 추가만 한다. 쓰는 곳은 audit.ts 하나다.
+  auditLog: defineTable({
+    actor: v.union(v.literal("user"), v.literal("operator"), v.literal("system")),
+    actorId: v.optional(v.string()),
+    targetUserId: v.optional(v.id("users")),
+    targetResource: v.string(),
+    targetId: v.optional(v.string()),
+    action: v.union(
+      v.literal("soft-delete"),
+      v.literal("restore"),
+      v.literal("hard-delete"),
+      v.literal("restore-from-backup"),
+    ),
+    // 책 제목, 챕터 제목, 본문을 넣지 않는다.
+    notes: v.string(),
+  }).index("by_target_user", ["targetUserId"]),
+});

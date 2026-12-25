@@ -8,3 +8,6 @@ dist/
 *.tsbuildinfo
 coverage/
 .vercel
+
+# 로컬 Convex 백엔드
+.convex/

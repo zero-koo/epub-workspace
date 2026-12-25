@@ -1,0 +1,27 @@
+{
+  "name": "@epub/backend",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "convex dev",
+    "build": "tsc -b",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc -p convex && tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@convex-dev/auth": "2.1.0",
+    "@vercel/blob": "3.0.1",
+    "convex": "1.52.0",
+    "convex-helpers": "0.1.140"
+  },
+  "devDependencies": {
+    "@edge-runtime/vm": "5.0.0",
+    "@types/node": "24.0.0",
+    "convex-test": "0.0.76",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "vitest": "4.1.12"
+  }
+}
