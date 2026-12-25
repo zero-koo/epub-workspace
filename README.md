@@ -30,13 +30,13 @@ A push to `main` starts a Vercel Production build. That build runs `packages/bac
 
 Do these steps once, before the first Production build:
 
-1. In the Convex dashboard, open the production deployment and set the variables from the table above. `BLOB_READ_WRITE_TOKEN` must be the token of the production Blob store.
+1. In the Convex dashboard, open the production deployment and set `SITE_URL`, `AUTH_GOOGLE_CLIENT_ID`, `AUTH_GOOGLE_CLIENT_SECRET` and `BLOB_READ_WRITE_TOKEN`. The Blob token must be the one of the production store. Do not set `FILE_DELETION_PAUSED`. Add the production deployment's `<HTTP Actions URL>/oauth/google/callback` to the Google OAuth client.
 2. In the settings of the same deployment, generate a production deploy key. It starts with `prod:`.
 3. In the Vercel project, add the key as `CONVEX_DEPLOY_KEY`. Select the **Production** environment only and mark the variable as sensitive.
-4. In the same settings, keep **Automatically expose System Environment Variables** on. The build reads `VERCEL_ENV` and fails without it.
-5. Push to `main`, or redeploy the latest `main` commit. The build log says `Deployed Convex functions to` and the production URL.
+4. In the same settings, keep access to system environment variables enabled. The build reads `VERCEL_ENV` and fails without it.
+5. Push to `main`, or redeploy the latest `main` commit. Vercel makes the first deployment of a new project a Production one from any branch, so make the first one from `main`. The build log says `Deployed Convex functions to` and the production URL.
 
-To roll back, revert the commit on `main` and push. The new build restores both the app and the functions. Vercel Instant Rollback does not rebuild, so it restores the app but leaves the Convex functions as they are. Redeploying an old Production build does rebuild, so it also pushes the functions of that commit. None of these restore data, and Convex rejects a push whose schema does not match the stored documents.
+To roll back, revert the commit on `main` and push. The new build restores both the app and the functions. Vercel Instant Rollback does not rebuild, so it restores the app but leaves the Convex functions as they are. It also stops new builds from taking over the production domain. After one, promote the build of the revert, or later pushes update Convex but not the live app. Redeploying an old Production build does rebuild, so it also pushes the functions of that commit. Promoting a Preview build does the same with the functions of its branch. None of these restore data, and Convex rejects a push whose schema does not match the stored documents.
 
 To try the build without deploying, run `VERCEL_ENV=preview sh packages/backend/scripts/vercel-build.sh`.
 
