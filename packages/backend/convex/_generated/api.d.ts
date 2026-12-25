@@ -8,6 +8,7 @@
  * @module
  */
 
+import type * as audit from "../audit.js";
 import type * as cleanup_abandoned from "../cleanup/abandoned.js";
 import type * as cleanup_autosaves from "../cleanup/autosaves.js";
 import type * as cleanup_chapters from "../cleanup/chapters.js";
@@ -28,6 +29,7 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  audit: typeof audit;
   "cleanup/abandoned": typeof cleanup_abandoned;
   "cleanup/autosaves": typeof cleanup_autosaves;
   "cleanup/chapters": typeof cleanup_chapters;
