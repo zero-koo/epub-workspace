@@ -6,6 +6,7 @@ import schema from "../convex/schema.js";
 
 const { blobStore } = internal;
 const TOKEN = "vercel_blob_rw_store1_topsecret";
+const PRIVATE_ORIGIN = "https://store1.private.blob.vercel-storage.com";
 const expiresAt = Date.UTC(2100, 0, 1);
 
 const setUp = () => convexTest(schema, import.meta.glob("../convex/**/*.*s"));
@@ -93,6 +94,7 @@ describe("서명", () => {
     expect(requests.map(({ body }) => body)).toEqual([
       { pathname: "files/a.png", operations: ["get"], validUntil: expiresAt },
     ]);
+    expect(new URL(url!).origin).toBe(PRIVATE_ORIGIN);
     expect(new URL(url!).pathname).toBe("/files/a.png");
     expect(url).not.toContain(TOKEN);
   });
@@ -191,6 +193,7 @@ describe("readPrefix", () => {
 
     const prefix = await setUp().action(blobStore.readPrefix, { pathname: "files/a.png" });
 
+    expect(requests[0]!.url.href).toBe(`${PRIVATE_ORIGIN}/files/a.png?cache=0`);
     expect(requests[0]!.headers.get("range")).toBe("bytes=0-999999");
     expect(Buffer.from(prefix!).equals(whole.subarray(0, 1_000_000))).toBe(true);
   });

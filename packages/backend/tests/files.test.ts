@@ -8,7 +8,7 @@ import {
   registerFiles,
   reserveFiles,
 } from "../convex/files.js";
-import { twoAuthors } from "./fixtures.js";
+import { seedBook, twoAuthors } from "./fixtures.js";
 import { memoryBlob } from "./memoryBlob.js";
 
 const MINUTE = 60_000;
@@ -168,6 +168,34 @@ describe("예약", () => {
     expect(await usage(stranger.id)).toBe(0);
   });
 
+  it("한도 오류를 받아 낸 mutation 에도 사용량이 남지 않는다", async () => {
+    const { t, author, usage } = await setUp();
+
+    await t.run(async (ctx) => {
+      const target = { ownerId: author.id, uploadExpiresAt: START };
+      await reserveFiles(ctx, target, [png(FILE_QUOTA_BYTES + 1)]).catch(() => null);
+    });
+
+    expect(await usage()).toBe(0);
+  });
+
+  it("프로젝트를 주면 그 프로젝트의 파일로 찾을 수 있다", async () => {
+    const { t, author } = await setUp();
+    const { projects: projectId } = await seedBook(t, author.id);
+
+    const found = await t.run(async (ctx) => {
+      const target = { ownerId: author.id, projectId, uploadExpiresAt: START };
+      const [file] = await reserveFiles(ctx, target, [png(1)]);
+      const ofProject = await ctx.db
+        .query("files")
+        .withIndex("by_project", (q) => q.eq("projectId", projectId))
+        .take(10);
+      return ofProject.some(({ _id }) => _id === file!.fileId);
+    });
+
+    expect(found).toBe(true);
+  });
+
   it.each([0, -1, 1.5, Number.NaN])("크기가 %d 이면 거절한다", async (byteSize) => {
     const { reserve, allRows } = await setUp();
 
@@ -210,6 +238,18 @@ describe("등록", () => {
     expect((await row(fine!.fileId))?.state).toEqual({ kind: "reserved" });
     expect((await row(large!.fileId))?.state).toEqual({ kind: "reserved" });
     expect(await usage()).toBe(20);
+  });
+
+  it("같은 파일을 한 번에 두 번 등록해 사용량을 줄일 수 없다", async () => {
+    const { t, reserveOne, row, usage } = await setUp();
+    const { fileId } = await reserveOne(1000);
+    const once = { fileId, head: { byteSize: 1, etag: "a" } };
+
+    await expect(
+      t.run(async (ctx) => await registerFiles(ctx, [once, once])),
+    ).rejects.toMatchObject({ data: { code: "file-repeated" } });
+    expect((await row(fileId))?.state.kind).toBe("reserved");
+    expect(await usage()).toBe(1000);
   });
 
   it("reserved 가 아니면 거절한다", async () => {
@@ -257,8 +297,7 @@ describe("지우기 요청", () => {
     await remove([fileId]);
     const before = await row(fileId);
 
-    jumpTo(START + 5 * MINUTE);
-    await remove([fileId]);
+    await remove([fileId], { notBefore: START + 10 * DAY });
     expect(await row(fileId)).toEqual(before);
 
     await loseScheduled();
@@ -356,6 +395,25 @@ describe("지우기 작업", () => {
     expect(await row(fine.fileId)).toBeNull();
     expect((await row(stuck.fileId))?.state).toMatchObject({ kind: "deleting", attempts: 1 });
     expect(await usage()).toBe(7);
+  });
+
+  it("한 번에 지운 파일의 주인이 여럿이면 저마다 돌려받는다", async () => {
+    const { t, author, stranger, storeOne, usage, remove, jumpTo, loseScheduled, cleanUp } =
+      await setUp();
+    const mine = await storeOne(10);
+    const target = { ownerId: stranger.id, uploadExpiresAt: START + 10 * MINUTE };
+    const later = { ...target, uploadExpiresAt: START + DAY };
+    const [gone] = await t.run(async (ctx) => {
+      await reserveFiles(ctx, later, [png(3)]);
+      return await reserveFiles(ctx, target, [png(5)]);
+    });
+    await remove([mine.fileId, gone!.fileId]);
+    await loseScheduled();
+    jumpTo(START + 70 * MINUTE);
+
+    await cleanUp();
+
+    expect([await usage(author.id), await usage(stranger.id)]).toEqual([0, 3]);
   });
 
   it("Blob 이 죽어 있으면 1분부터 두 배씩 하루까지 늘리고, 되살아나면 지운다", async () => {
@@ -466,6 +524,7 @@ describe("도중에 멈춘 경우", () => {
 
     world.jumpTo(START + 69 * MINUTE);
     await world.cleanUp();
+    expect((await world.allRows()).map(({ state }) => state.kind)).toEqual(["reserved"]);
     expect(await world.leftovers()).toEqual({ rows: 1, files: 1, bytes: 10 });
 
     world.jumpTo(START + 70 * MINUTE);

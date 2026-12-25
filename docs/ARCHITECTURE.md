@@ -286,7 +286,7 @@ auditLog                                       -- 추가만 하는 운영 감사
 - **경합.** 상태 전이는 모두 `files` 행 하나를 읽고 고치는 mutation 이다. 등록과 정리가 겹치면 하나만 `reserved` 를 본다. 정리가 이기면 등록은 "올린 시간이 지났습니다. 다시 올려 주세요" 로 끝난다.
 - **도우미의 약속.** 셋 다 여러 파일을 한 번에 받는다. 한 mutation 에서 하나씩 `Promise.all` 로 부르면 사용량을 서로 덮어쓴다.
   - `reserveFiles(ctx, { ownerId, projectId?, uploadExpiresAt }, uploads)` 는 파일마다 `{ fileId, put }` 을 준다. `put` 은 `signPuts` 에 그대로 넘긴다. 한도를 넘으면 `file-quota-exceeded` 다. 종류별 형식과 크기 상한은 부르는 쪽이 먼저 확인한다.
-  - `registerFiles(ctx, [{ fileId, head }])` 의 `head` 는 action 이 `heads` 에서 받은 값이다. 브라우저나 작업자가 말한 값을 넘기지 않는다. `reserved` 가 아니면 `file-not-reserved`, 신고보다 크면 `file-too-large` 다. 예외가 mutation 을 되돌리므로 실패한 파일은 다른 mutation 에서 `deleteFiles` 로 지운다.
+  - `registerFiles(ctx, [{ fileId, head }])` 의 `head` 는 action 이 `heads` 에서 받은 값이다. 브라우저나 작업자가 말한 값을 넘기지 않는다. `reserved` 가 아니면 `file-not-reserved`, 신고보다 크면 `file-too-large`, 같은 파일이 두 번 있으면 `file-repeated` 다. 예외가 mutation 을 되돌리므로 실패한 파일은 다른 mutation 에서 `deleteFiles` 로 지운다.
   - `deleteFiles(ctx, fileIds, { notBefore? })` 는 이미 지우고 있거나 없는 파일을 지나간다. 파일을 가리키던 에셋은 부르는 쪽이 같은 mutation 에서 지운다.
 - **지우는 시각.** `nextAttemptAt` 은 `uploadExpiresAt` 1시간 뒤, 지금, 부르는 쪽이 준 시각 가운데 가장 늦은 때다. 만료 전에 지우면 같은 주소로 다시 올라올 수 있다.
 - **사용량.** `reserved` 부터 행이 없어질 때까지 신고했거나 확인한 크기를 `ownerUsage` 에 센다. 올리기만 하고 등록하지 않는 식으로 한도를 넘을 수 없다.

@@ -81,10 +81,8 @@ export async function reserveFiles(
   if (!uploads.every(({ byteSize }) => Number.isSafeInteger(byteSize) && byteSize > 0)) {
     throw new ConvexError({ code: "invalid-file-size" });
   }
-  const used = await addUsage(ctx, target.ownerId, sumOf(uploads));
-  if (used > FILE_QUOTA_BYTES) {
-    throw new ConvexError({ code: "file-quota-exceeded" });
-  }
+  const declared = uploads.reduce((total, { byteSize }) => total + byteSize, 0);
+  await addUsage(ctx, target.ownerId, declared);
 
   return await Promise.all(
     uploads.map(async ({ kind, contentType, byteSize }) => {
@@ -113,12 +111,17 @@ export async function reserveFiles(
 /**
  * 올라온 파일을 `stored` 로 바꾼다. 하나라도 등록할 수 없으면 예외를 던져 부른 mutation 을 모두 되돌린다.
  *
- * 정리가 먼저 돌아 `reserved` 가 아니면 `file-not-reserved`, 신고한 크기보다 크면 `file-too-large` 다.
+ * 정리가 먼저 돌아 `reserved` 가 아니면 `file-not-reserved`, 신고한 크기보다 크면 `file-too-large`, 같은 파일이
+ * 두 번 있으면 `file-repeated` 다.
  */
 export async function registerFiles(
   ctx: MutationCtx,
   uploaded: readonly { fileId: Id<"files">; head: Infer<typeof fileHeadValidator> }[],
 ): Promise<void> {
+  // 되풀이된 id 는 아래에서 모두 `reserved` 로 보여 사용량을 여러 번 돌려받는다.
+  if (new Set(uploaded.map(({ fileId }) => fileId)).size < uploaded.length) {
+    throw new ConvexError({ code: "file-repeated" });
+  }
   const shrunk = await Promise.all(
     uploaded.map(async ({ fileId, head: { byteSize, etag } }) => {
       const file = await ctx.db.get("files", fileId);
@@ -247,9 +250,6 @@ async function scheduleDeletion(ctx: MutationCtx, attempts: readonly number[]): 
   }
 }
 
-const sumOf = (sizes: readonly { byteSize: number }[]) =>
-  sizes.reduce((total, { byteSize }) => total + byteSize, 0);
-
 async function releaseUsage(
   ctx: MutationCtx,
   released: readonly { ownerId: Id<"users">; byteSize: number }[],
@@ -263,15 +263,17 @@ async function releaseUsage(
   );
 }
 
-/** 바뀐 사용량을 돌려준다. */
-async function addUsage(ctx: MutationCtx, ownerId: Id<"users">, bytes: number): Promise<number> {
+/** 늘려서 한도를 넘으면 아무것도 쓰지 않고 거절한다. 줄이는 것은 언제나 된다. */
+async function addUsage(ctx: MutationCtx, ownerId: Id<"users">, bytes: number): Promise<void> {
   const usage = await ctx.db
     .query("ownerUsage")
     .withIndex("by_owner", (q) => q.eq("ownerId", ownerId))
     .unique();
   const fileBytes = (usage?.fileBytes ?? 0) + bytes;
+  if (bytes > 0 && fileBytes > FILE_QUOTA_BYTES) {
+    throw new ConvexError({ code: "file-quota-exceeded" });
+  }
   await (usage === null
     ? ctx.db.insert("ownerUsage", { ownerId, fileBytes })
     : ctx.db.patch("ownerUsage", usage._id, { fileBytes }));
-  return fileBytes;
 }
