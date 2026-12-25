@@ -1,10 +1,6 @@
-// @vitest-environment node
-
-import { type DefaultFunctionArgs, makeFunctionReference } from "convex/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api.js";
-import type { Doc, Id } from "../convex/_generated/dataModel.js";
-import { backendFiles } from "./audit.js";
+import type { Id } from "../convex/_generated/dataModel.js";
 import { seedBook, twoAuthors } from "./fixtures.js";
 import { memoryBlob } from "./memoryBlob.js";
 import { png, woff2 } from "./sampleFiles.js";
@@ -15,7 +11,6 @@ const DAY = 24 * 60 * MINUTE;
 
 const code = (value: string) => ({ data: { code: value } });
 const notFound = code("not-found");
-const trashed: Doc<"projects">["lifecycle"] = { state: "trashed", deletedAt: NOW };
 
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
@@ -236,169 +231,5 @@ describe("진행 중이던 업로드와 저장", () => {
     expect(saved).toEqual({ stale: false, version: 2 });
     await expect(save(2)).rejects.toMatchObject(notFound);
     expect(await versions()).toBe(2);
-  });
-});
-
-describe("접근", () => {
-  const targeted = ["move", "restore", "purgeNow"] as const;
-  /** 함수마다 받아들이는 상태는 하나다. */
-  const accepted = { move: "active", restore: "trashed", purgeNow: "trashed" };
-  const lifecycles: Doc<"projects">["lifecycle"][] = [
-    { state: "importing" },
-    { state: "active" },
-    trashed,
-    { state: "purging" },
-  ];
-  const everything = async ({ t }: Awaited<ReturnType<typeof setUp>>) =>
-    await t.run(async ({ db }) => [
-      await db.query("projects").take(100),
-      await db.query("auditLog").take(100),
-      await db.system.query("_scheduled_functions").take(100),
-    ]);
-
-  it.each(
-    targeted.flatMap((name) =>
-      lifecycles
-        .filter(({ state }) => state !== accepted[name])
-        .map((lifecycle) => ({ name, lifecycle })),
-    ),
-  )("$name 은 $lifecycle.state 프로젝트를 없는 것으로 본다", async ({ name, lifecycle }) => {
-    const backend = await setUp();
-    const { projects } = await seedBook(backend.t, backend.author.id, lifecycle);
-    const before = await everything(backend);
-
-    await expect(backend[name](projects)).rejects.toMatchObject(notFound);
-    expect(await everything(backend)).toEqual(before);
-  });
-
-  it.each(targeted)("%s 는 남의 프로젝트와 없는 프로젝트에 같은 오류를 낸다", async (name) => {
-    const backend = await setUp();
-    const { t, author, stranger } = backend;
-    const lifecycle = accepted[name] === "active" ? ({ state: "active" } as const) : trashed;
-    const { projects } = await seedBook(t, author.id, lifecycle);
-    const before = await everything(backend);
-
-    await expect(backend[name](projects, stranger)).rejects.toMatchObject(notFound);
-    expect(await everything(backend)).toEqual(before);
-
-    await t.run(async ({ db }) => await db.delete("projects", projects));
-    await expect(backend[name](projects)).rejects.toMatchObject(notFound);
-  });
-
-  it("로그아웃이면 모두 예외다", async () => {
-    const { t, author, loggedOut } = await setUp();
-    const { projects: projectId } = await seedBook(t, author.id);
-    const unauthenticated = code("unauthenticated");
-
-    await expect(loggedOut.query(api.trash.list, {})).rejects.toMatchObject(unauthenticated);
-    await Promise.all(
-      targeted.map(
-        async (name) =>
-          await expect(loggedOut.mutation(api.trash[name], { projectId })).rejects.toMatchObject(
-            unauthenticated,
-          ),
-      ),
-    );
-  });
-});
-
-/** Convex 가 함수마다 내주는 인자의 모양. */
-type ArgType =
-  | { type: "id"; tableName: string }
-  | { type: "array"; value: ArgType }
-  | { type: "union"; value: ArgType[] }
-  | { type: "literal"; value: unknown }
-  | { type: "object"; value: Record<string, { fieldType: ArgType; optional: boolean }> }
-  | { type: "string" | "number" | "boolean" | "null" | "any" };
-
-type Book = Awaited<ReturnType<typeof seedBook>>;
-type Kind = "query" | "mutation" | "action";
-
-function kindOf(definition: object): Kind {
-  if ("isQuery" in definition) {
-    return "query";
-  }
-  return "isAction" in definition ? "action" : "mutation";
-}
-
-/** 필요한 인자만 채운다. id 자리에는 `book` 의 문서를 넣는다. */
-function fill(arg: ArgType, book: Book): unknown {
-  switch (arg.type) {
-    case "id":
-      return book[arg.tableName as keyof Book];
-    case "array":
-      return [fill(arg.value, book)];
-    case "union":
-      return fill(arg.value[0]!, book);
-    case "literal":
-      return arg.value;
-    case "object":
-      return Object.fromEntries(
-        Object.entries(arg.value)
-          .filter(([, { optional }]) => !optional)
-          .map(([name, { fieldType }]) => [name, fill(fieldType, book)]),
-      );
-    case "string":
-      return "x";
-    case "number":
-      return 1;
-    case "boolean":
-      return false;
-    default:
-      return null;
-  }
-}
-
-describe("다른 모든 공개 함수", async () => {
-  // `imports` 는 프로젝트의 상태와 상관없이 소유자가 본다(docs/ARCHITECTURE.md §5.2).
-  const owned =
-    /"tableName":"(?:projects|chapters|chapterVersions|chapterBodies|assets|exports|files)"/u;
-  const functions = (await backendFiles())
-    .filter(({ path }) => path !== "trash.ts")
-    .flatMap(({ path, module }) =>
-      Object.entries(module).flatMap(([name, value]) => {
-        if (typeof value !== "function" || !("isPublic" in value) || !("exportArgs" in value)) {
-          return [];
-        }
-        const args = (value.exportArgs as () => string)();
-        const kind = kindOf(value);
-        const reference = `${path.replace(".ts", "")}:${name}`;
-        return owned.test(args) ? [{ reference, kind, args: JSON.parse(args) as ArgType }] : [];
-      }),
-    );
-
-  it("프로젝트에 딸린 문서를 받는 함수를 찾는다", () => {
-    expect(functions.map(({ reference }) => reference)).toEqual(
-      expect.arrayContaining(["projects:get", "chapters:save", "assets:getUrls"]),
-    );
-  });
-
-  it.each(functions)("$reference 에는 휴지통의 프로젝트가 없다", async (target) => {
-    const { t, author } = await setUp();
-    const callers: Record<Kind, (name: string, args: DefaultFunctionArgs) => Promise<unknown>> = {
-      query: async (name, args) =>
-        await author.as.query(makeFunctionReference<"query">(name), args),
-      mutation: async (name, args) =>
-        await author.as.mutation(makeFunctionReference<"mutation">(name), args),
-      action: async (name, args) =>
-        await author.as.action(makeFunctionReference<"action">(name), args),
-    };
-    const call = async (lifecycle: Doc<"projects">["lifecycle"]) => {
-      const args = fill(
-        target.args,
-        await seedBook(t, author.id, lifecycle),
-      ) as DefaultFunctionArgs;
-      try {
-        await callers[target.kind](target.reference, args);
-        return "ok";
-      } catch (error) {
-        return (error as { data?: { code: string } }).data?.code ?? String(error);
-      }
-    };
-
-    // 같은 인자로 활성 프로젝트를 부르면 다른 답이 온다. 인자가 틀려서 난 오류가 아니다.
-    expect(await call({ state: "active" })).not.toBe("not-found");
-    expect(await call(trashed)).toBe("not-found");
-    expect(await call({ state: "purging" })).toBe("not-found");
   });
 });

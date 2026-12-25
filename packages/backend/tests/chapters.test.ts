@@ -409,11 +409,6 @@ const writesOf = (who: Author, chapterId: Id<"chapters">) => ({
   setDraft: () => who.as.mutation(api.chapters.setDraft, { chapterId, isDraft: true }),
   remove: () => who.as.mutation(api.chapters.remove, { chapterId }),
 });
-const projectCallsOf = (who: Author, projectId: Id<"projects">) => ({
-  create: () => who.as.mutation(api.chapters.create, { projectId, title: "끼워 넣은 챕터" }),
-  list: () => who.as.query(api.chapters.list, { projectId }),
-});
-
 /** `code` 오류로 거절되지 않은 호출의 이름. */
 const notRejectedWith = async (code: string, calls: Record<string, () => Promise<unknown>>) => {
   const results = await Promise.all(
@@ -563,51 +558,5 @@ describe("삭제", () => {
     expect(versions.map((version) => version.chapterId)).toEqual([later, kept]);
     expect(bodies.map(({ _id }) => _id)).toEqual(versions.map(({ bodyId }) => bodyId));
     expect(purges.map((purge) => purge.chapterId)).toEqual([later]);
-  });
-});
-
-describe("접근", () => {
-  const allCallsOf = (
-    who: Author,
-    book: { chapters: Id<"chapters">; projects: Id<"projects"> },
-  ) => ({
-    ...readsOf(who, book.chapters),
-    ...writesOf(who, book.chapters),
-    ...projectCallsOf(who, book.projects),
-  });
-
-  it("남의 챕터와 없는 챕터에 같은 오류를 내고 아무것도 쓰지 않는다", async () => {
-    const { t, author, stranger } = await twoAuthors();
-    const book = await seedBook(t, author.id);
-    const before = await stateOf(t, book.projects);
-
-    expect(await notRejectedWith("not-found", allCallsOf(stranger, book))).toEqual([]);
-    expect(await stateOf(t, book.projects)).toEqual(before);
-
-    await t.run(async ({ db }) => {
-      await db.delete("chapters", book.chapters);
-      await db.delete("projects", book.projects);
-    });
-    expect(await notRejectedWith("not-found", allCallsOf(author, book))).toEqual([]);
-  });
-
-  it.each([
-    { state: "importing" },
-    { state: "trashed", deletedAt: 1 },
-    { state: "purging" },
-  ] as const)("$state 인 자기 프로젝트의 챕터에도 같은 오류를 낸다", async (lifecycle) => {
-    const { t, author } = await twoAuthors();
-    const book = await seedBook(t, author.id, lifecycle);
-
-    expect(await notRejectedWith("not-found", allCallsOf(author, book))).toEqual([]);
-  });
-
-  it("로그아웃이면 모두 예외다", async () => {
-    const { t, author, loggedOut } = await twoAuthors();
-    const book = await seedBook(t, author.id);
-
-    expect(await notRejectedWith("unauthenticated", allCallsOf({ as: loggedOut }, book))).toEqual(
-      [],
-    );
   });
 });

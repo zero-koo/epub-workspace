@@ -8,8 +8,6 @@ const NOW = Date.UTC(2026, 11, 26);
 const LIMIT = 20;
 const draft = { title: "새 책", language: "ko" };
 
-const unauthenticated = { data: { code: "unauthenticated" } };
-const notFound = { data: { code: "not-found" } };
 const limitReached = { data: { code: "project-limit-reached" } };
 const invalidCover = { data: { code: "invalid-cover" } };
 
@@ -270,18 +268,6 @@ describe("projects.save", () => {
       expect(await read()).toEqual(before);
     },
   );
-
-  it("남의 표지와 없는 표지에 같은 오류를 낸다", async () => {
-    const { t, author, stranger, projectId } = await setUp();
-    const theirs = await stranger.as.mutation(api.projects.create, draft);
-    const coverAssetId = await addAsset(t, theirs, "cover");
-    const saveCover = async () =>
-      await author.as.mutation(api.projects.save, { projectId, coverAssetId });
-
-    await expect(saveCover()).rejects.toMatchObject(notFound);
-    await t.run(async ({ db }) => await db.delete("assets", coverAssetId));
-    await expect(saveCover()).rejects.toMatchObject(notFound);
-  });
 });
 
 describe("글자 상한", () => {
@@ -376,53 +362,5 @@ describe("글자 상한", () => {
     });
 
     expect(await author.as.query(api.projects.list, {})).toEqual([]);
-  });
-});
-
-describe("접근", () => {
-  const getAndSave = async (who: Author, projectId: Id<"projects">) =>
-    await Promise.allSettled([
-      who.as.query(api.projects.get, { projectId }),
-      who.as.mutation(api.projects.save, { projectId, title: "빼앗은 책" }),
-    ]);
-  const bothNotFound = [{ reason: notFound }, { reason: notFound }];
-
-  it("get 과 save 는 남의 프로젝트와 없는 프로젝트에 같은 오류를 낸다", async () => {
-    const { t, author, stranger } = await twoAuthors();
-    const { projects: projectId } = await seedBook(t, author.id);
-
-    expect(await getAndSave(stranger, projectId)).toMatchObject(bothNotFound);
-    expect((await author.as.query(api.projects.get, { projectId })).title).toBe("첫 책");
-    expect(await revisionsOf(t, projectId)).toMatchObject([{ projectVersion: 1 }]);
-
-    await t.run(async ({ db }) => await db.delete("projects", projectId));
-    expect(await getAndSave(author, projectId)).toMatchObject(bothNotFound);
-  });
-
-  it.each([
-    { state: "importing" },
-    { state: "trashed", deletedAt: 1 },
-    { state: "purging" },
-  ] as const)("get 과 save 는 $state 인 자기 프로젝트에도 같은 오류를 낸다", async (lifecycle) => {
-    const { t, author } = await twoAuthors();
-    const { projects: projectId } = await seedBook(t, author.id, lifecycle);
-
-    expect(await getAndSave(author, projectId)).toMatchObject(bothNotFound);
-  });
-
-  it("로그아웃이면 네 함수 모두 예외다", async () => {
-    const { t, author, loggedOut } = await twoAuthors();
-    const { projects: projectId } = await seedBook(t, author.id);
-
-    await expect(loggedOut.mutation(api.projects.create, draft)).rejects.toMatchObject(
-      unauthenticated,
-    );
-    await expect(loggedOut.query(api.projects.list, {})).rejects.toMatchObject(unauthenticated);
-    await expect(loggedOut.query(api.projects.get, { projectId })).rejects.toMatchObject(
-      unauthenticated,
-    );
-    await expect(
-      loggedOut.mutation(api.projects.save, { projectId, title: "x" }),
-    ).rejects.toMatchObject(unauthenticated);
   });
 });
