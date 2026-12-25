@@ -28,7 +28,7 @@ const paragraphs = (...texts: string[]) =>
 /** 텍스트는 적고 UTF-8 로 정확히 `bytes` 바이트인 본문. */
 const docOfBytes = (bytes: number) => {
   const doc = (alt: string) =>
-    JSON.stringify({ type: "doc", content: [{ type: "image", attrs: { src: "x", alt } }] });
+    JSON.stringify({ type: "doc", content: [{ type: "paragraph", attrs: { alt } }] });
   const rest = bytes - new TextEncoder().encode(doc("")).length;
   return doc("가".repeat(Math.floor(rest / 3)) + "a".repeat(rest % 3));
 };

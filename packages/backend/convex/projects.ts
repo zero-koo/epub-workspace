@@ -1,5 +1,6 @@
 import { ConvexError, compareValues, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel.js";
+import { setImageRefs } from "./lib/assetRefs.js";
 import { assertBelowProjectLimit } from "./lib/projectLimit.js";
 import { bumpProjectVersion, startProjectRevision } from "./lib/projectRevision.js";
 import { getOwned, type OwnerMutationCtx, ownerMutation, ownerQuery } from "./owner.js";
@@ -54,9 +55,7 @@ export const save = ownerMutation({
   },
   handler: async (ctx, { projectId, coverAssetId, ...fields }): Promise<null> => {
     const project = await getOwned(ctx, "projects", projectId);
-    if (coverAssetId) {
-      await assertCoverOf(ctx, projectId, coverAssetId);
-    }
+    const cover = coverAssetId ? [await getCover(ctx, projectId, coverAssetId)] : [];
     const edits = {
       ...fields,
       ...(coverAssetId !== undefined && { coverAssetId: coverAssetId ?? undefined }),
@@ -67,19 +66,23 @@ export const save = ownerMutation({
       return null;
     }
     await ctx.db.patch("projects", projectId, edits);
+    if (coverAssetId !== undefined) {
+      await setImageRefs(ctx, { projectId, holderIds: [projectId] }, cover);
+    }
     await bumpProjectVersion(ctx, projectId);
     return null;
   },
 });
 
 /** 자기 에셋이라도 다른 프로젝트의 것이나 표지로 올리지 않은 것은 거절한다. */
-async function assertCoverOf(
+async function getCover(
   ctx: OwnerMutationCtx,
   projectId: Id<"projects">,
   assetId: Id<"assets">,
-): Promise<void> {
+): Promise<Doc<"assets">> {
   const asset = await getOwned(ctx, "assets", assetId);
   if (asset.projectId !== projectId || asset.kind !== "cover") {
     throw new ConvexError({ code: "invalid-cover" });
   }
+  return asset;
 }

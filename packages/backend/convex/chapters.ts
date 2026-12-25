@@ -1,5 +1,6 @@
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel.js";
+import { dropRefs, findImages, refsOf, setBodyRefs } from "./lib/assetRefs.js";
 import { checkBody, DOC_SCHEMA_VERSION, EMPTY_BODY } from "./lib/chapterBody.js";
 import { bumpProjectVersion } from "./lib/projectRevision.js";
 import {
@@ -135,12 +136,13 @@ export const setDraft = ownerMutation({
   },
 });
 
-/** 버전과 본문은 `cleanup/chapters.ts` 가 나중에 지운다. */
+/** 버전과 본문, 버전이 가진 참조는 `cleanup/chapters.ts` 가 나중에 지운다. */
 export const remove = ownerMutation({
   args: { chapterId: v.id("chapters") },
   handler: async (ctx, { chapterId }): Promise<null> => {
     const { projectId } = await getOwned(ctx, "chapters", chapterId);
     await ctx.db.delete("chapters", chapterId);
+    await dropRefs(ctx, await refsOf(ctx, chapterId).collect());
     await ctx.db.insert("chapterPurges", { projectId, chapterId, dueAt: Date.now() + PURGE_DELAY });
     await bumpProjectVersion(ctx, projectId);
     return null;
@@ -169,17 +171,20 @@ type NewVersion = Pick<
 
 /** 저장할 수 없는 본문이면 쓰기 전에 예외를 던진다. */
 async function insertVersion(
-  { db }: Pick<OwnerMutationCtx, "db">,
+  ctx: OwnerMutationCtx,
   { doc, ...version }: NewVersion,
 ): Promise<void> {
-  const { wordCount } = checkBody(doc);
-  const bodyId = await db.insert("chapterBodies", { projectId: version.projectId, doc });
-  await db.insert("chapterVersions", {
+  const { projectId } = version;
+  const { wordCount, imageSources } = checkBody(doc);
+  const images = await findImages(ctx, projectId, imageSources);
+  const bodyId = await ctx.db.insert("chapterBodies", { projectId, doc });
+  const versionId = await ctx.db.insert("chapterVersions", {
     ...version,
     bodyId,
     docSchemaVersion: DOC_SCHEMA_VERSION,
     wordCount,
   });
+  await setBodyRefs(ctx, { ...version, _id: versionId }, images);
 }
 
 async function saveBody(
