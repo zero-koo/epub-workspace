@@ -10,6 +10,7 @@
 
 import type * as assets from "../assets.js";
 import type * as audit from "../audit.js";
+import type * as auth from "../auth.js";
 import type * as blobStore from "../blobStore.js";
 import type * as cleanup_abandoned from "../cleanup/abandoned.js";
 import type * as cleanup_autosaves from "../cleanup/autosaves.js";
@@ -29,6 +30,7 @@ import type * as lib_sniffImage from "../lib/sniffImage.js";
 import type * as log from "../log.js";
 import type * as owner from "../owner.js";
 import type * as projects from "../projects.js";
+import type * as users from "../users.js";
 import type * as validation from "../validation.js";
 
 import type {
@@ -40,6 +42,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   assets: typeof assets;
   audit: typeof audit;
+  auth: typeof auth;
   blobStore: typeof blobStore;
   "cleanup/abandoned": typeof cleanup_abandoned;
   "cleanup/autosaves": typeof cleanup_autosaves;
@@ -59,6 +62,7 @@ declare const fullApi: ApiFromModules<{
   log: typeof log;
   owner: typeof owner;
   projects: typeof projects;
+  users: typeof users;
   validation: typeof validation;
 }>;
 
@@ -88,4 +92,7 @@ export declare const internal: FilterApi<
   FunctionReference<any, "internal">
 >;
 
-export declare const components: {};
+export declare const components: {
+  auth: import("@convex-dev/auth/_generated/component.js").ComponentApi<"auth">;
+  authGoogle: import("@convex-dev/auth/components/google/_generated/component.js").ComponentApi<"authGoogle">;
+};

@@ -1,4 +1,7 @@
+import googleTest from "@convex-dev/auth/components/google/test";
+import authTest, { sessionIdentity } from "@convex-dev/auth/test";
 import { convexTest, type TestConvex } from "convex-test";
+import { components } from "../convex/_generated/api.js";
 import type { Doc, Id } from "../convex/_generated/dataModel.js";
 import schema from "../convex/schema.js";
 
@@ -10,18 +13,36 @@ const backend = import.meta.glob("../convex/**/*.*s");
  * `extraModules` 는 테스트에서만 있는 함수 파일이다. 키는 `../convex/파일.ts` 모양으로 적는다.
  */
 export async function twoAuthors(extraModules: Record<string, () => Promise<unknown>> = {}) {
-  const t = convexTest(schema, { ...backend, ...extraModules });
+  const t = newBackend(extraModules);
 
   const newAuthor = async () => {
     const id = await t.run(async (ctx) => await ctx.db.insert("users", {}));
-    return { id, as: t.withIdentity(identityOf(id)) };
+    return { id, as: t.withIdentity(await identityOf(t, id)) };
   };
 
   return { t, author: await newAuthor(), stranger: await newAuthor(), loggedOut: t };
 }
 
-/** 로그인한 작가의 신원. `owner.ts` 의 `signedInUserId` 가 읽는 모양이라, 그쪽이 바뀌면 함께 바꾼다. */
-const identityOf = (userId: Id<"users">) => ({ subject: userId });
+/** 로그인 컴포넌트까지 있는 빈 백엔드. */
+export function newBackend(extraModules: Record<string, () => Promise<unknown>> = {}) {
+  const t = convexTest(schema, { ...backend, ...extraModules });
+  authTest.registerCore(t);
+  googleTest.registerGoogleOauth(t);
+  return t;
+}
+
+/** `userId` 로 로그인해 세션을 만들고, 그 세션의 신원을 준다. */
+async function identityOf(t: TestConvex<typeof schema>, userId: Id<"users">) {
+  const tokens = await t.mutation(components.auth.public._internal_dangerous_signIn, {
+    claims: { method: "google", profile: {} },
+    componentPath: "authGoogle",
+    userId,
+    accessTokenTtlSeconds: 60,
+    refreshInactivityTimeoutSeconds: 3600,
+    sessionMaxLifetimeSeconds: 3600,
+  });
+  return sessionIdentity(tokens);
+}
 
 /** `ownerId` 의 프로젝트 하나와 거기 딸린 문서를 테이블마다 하나씩 만든다. */
 export async function seedBook(

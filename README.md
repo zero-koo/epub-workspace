@@ -16,8 +16,13 @@ Convex functions read these variables from the deployment, not from a local file
 
 | Variable | What it is |
 |---|---|
+| `AUTH_GOOGLE_CLIENT_ID` | Client ID of the Google OAuth client |
+| `AUTH_GOOGLE_CLIENT_SECRET` | Client secret of the same client |
 | `BLOB_READ_WRITE_TOKEN` | Read-write token of the private Vercel Blob store |
 | `FILE_DELETION_PAUSED` | Any value stops deleting files from Blob while a backup is restored. Remove the variable to resume |
+| `SITE_URL` | Origin of the editor, such as `http://localhost:5173`. Google sign-in returns only there. Include `http://` or `https://` and no path, or every auth function fails |
+
+Google sign-in needs `SITE_URL` and both `AUTH_GOOGLE_*` variables. In the Google Cloud console, create an OAuth client of type **Web application** and add `<HTTP Actions URL>/oauth/google/callback` as an authorized redirect URI. `pnpm exec convex env get CONVEX_SITE_URL` or the deployment's settings page shows the HTTP Actions URL. After you set the `AUTH_GOOGLE_*` variables for the first time, push the functions again. Until then, sign-in sends the browser to Google with `client_id=not-set`. After that push, you can change the two variables but not remove them. Do not commit `_generated/` from a deployment that has these variables, because their types differ there.
 
 ## Project layout
 

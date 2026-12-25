@@ -4,6 +4,7 @@
  * 공개 함수는 `ownerQuery`·`ownerMutation`·`ownerAction` 으로만 선언하고, 문서는 `getOwned` 로만 가져온다.
  */
 
+import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError } from "convex/values";
 import {
   customAction,
@@ -24,18 +25,16 @@ export type OwnerActionCtx = ActionCtx & { owner: Owner };
 
 type OwnerReader = Pick<OwnerQueryCtx, "db" | "owner">;
 
-/**
- * 로그인을 배선하기 전의 임시 해석으로, `subject` 를 `users` 의 id 로 읽는다. Convex Auth v2 의 `subject` 는 세션 id 라
- * 배선할 때(epub-workspace#15) `getAuthUserId` 로 바꾼다.
- */
-async function signedInUserId(ctx: Pick<QueryCtx, "auth" | "db">): Promise<Id<"users"> | null> {
-  const identity = await ctx.auth.getUserIdentity();
-  return identity === null ? null : ctx.db.normalizeId("users", identity.subject);
+type IdentityReader = Pick<QueryCtx, "auth" | "db" | "runQuery">;
+
+/** 로그아웃이면 `null` 이다. `users.me` 만 바로 부르고, 나머지 함수는 아래 래퍼를 쓴다. */
+export async function currentOwner(ctx: IdentityReader): Promise<Owner | null> {
+  const userId = await getAuthUserId(ctx);
+  return userId === null ? null : await ctx.db.get("users", userId);
 }
 
-async function resolveOwner(ctx: Pick<QueryCtx, "auth" | "db">): Promise<Owner> {
-  const userId = await signedInUserId(ctx);
-  const owner = userId === null ? null : await ctx.db.get("users", userId);
+async function resolveOwner(ctx: IdentityReader): Promise<Owner> {
+  const owner = await currentOwner(ctx);
   if (owner === null) {
     throw new ConvexError({ code: "unauthenticated" });
   }
@@ -48,7 +47,7 @@ export const resolve = internalQuery({
   handler: async (ctx): Promise<Owner> => await resolveOwner(ctx),
 });
 
-const withOwner = customCtx(async (ctx: Pick<QueryCtx, "auth" | "db">) => ({
+const withOwner = customCtx(async (ctx: IdentityReader) => ({
   owner: await resolveOwner(ctx),
 }));
 

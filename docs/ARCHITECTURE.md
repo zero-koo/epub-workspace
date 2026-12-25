@@ -63,7 +63,10 @@ Convex Auth v2 가 세션을 가진다(ADR-0022). 신원은 소유자 module 한
 - 첫 로그인 때 Convex Auth 가 부르는 내부 mutation 이 `users` 행을 만든다. 공개 함수로 `users` 를 만들지 않는다.
 - 편집기는 로그인 상태를 클라이언트에서 확인하고, 로그인 전에는 작가의 데이터를 구독하지 않는다.
 - 로그인한 사용자를 묻는 함수만 로그아웃일 때 `null` 을 돌려준다. 나머지 공개 함수는 모두 예외를 던진다.
-- 백엔드 테스트는 `convex-test` 의 가짜 신원을 쓴다.
+- 접근 토큰에는 세션 id 만 있다. 소유자 module 이 `getAuthUserId` 로 세션에서 `users` 의 id 를 얻는다. 세션이 없어지면 토큰이 남아 있어도 로그아웃이다.
+- Google 콜백은 컴포넌트가 `/oauth/google/callback` 에서 직접 받는다. 경로는 `convex.config.ts` 의 `httpPrefix` 가 정하고 앱의 `http.ts` 는 없다.
+- 로그인한 뒤 돌아갈 수 있는 곳은 `SITE_URL` 하나다. 값이 없으면 로그인을 시작할 수 없다.
+- 백엔드 테스트는 `convex-test` 안에서 실제로 세션을 만들어 로그인한다. Google 의 응답만 흉내 낸다.
 
 가입 정책, 계정 설정, 계정 삭제는 Auth 하위 프로젝트에 남는다.
 
@@ -110,7 +113,7 @@ Postgres 설계의 뼈대였던 `packages/shared-types`, `packages/project-store
 
 ```text
 users                                          -- Convex Auth 의 createUser 가 만든다
-                                               --   이메일 같은 인증 정보는 Convex Auth 가 가지며 복사하지 않는다
+                                               --   이메일 같은 인증 정보는 복사하지 않는다(ADR-0022)
 
 projects                                       -- 책 한 권
   ownerId         → users
