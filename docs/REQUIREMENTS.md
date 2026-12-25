@@ -194,7 +194,7 @@
 | 단계 | 범위 | 상태 |
 |---|---|---|
 | Phase 1 — Convex 기반 | Convex 백엔드 패키지와 옛 뼈대 정리, 소유자 확인, 프로젝트·챕터 저장과 버전, 파일 수명주기(예약, 등록, 서명 주소, 지우기), 고아 이미지, 감사 로그, 휴지통과 영구 삭제, 로그인 배선. 화면 없음. | 진행 중. 레포 부트스트랩만 재사용한다. |
-| Phase 2 — EPUB 모듈 | `chapter-codec`, `xml-adapter` 둘, `chapter-migrations`, `epub-parse`/`opf-reader`/`nav-reader`, `epub-build`/`opf-writer`/`nav-writer`/`epub-zip`, `epub-validate`. `validateShape`(문서 크기 상한 포함)를 챕터 저장에 연결한다. 왕복·정규화 법칙·플랫폼 일치·보안 회귀 테스트와 합성 픽스처 생성기. 순수 모듈이라 Phase 1 을 기다리지 않는다. | 시작 전. epubcheck 를 돌릴 곳을 정하는 실험은 먼저 할 수 있다. 나머지는 시작할 때 나눈다. |
+| Phase 2 — EPUB 모듈 | `chapter-codec`, `xml-adapter` 둘, `chapter-migrations`, `epub-parse`/`opf-reader`/`nav-reader`, `epub-build`/`opf-writer`/`nav-writer`/`epub-zip`, `epub-validate`. `validateShape`(문서 크기 상한 포함)를 챕터 저장에 연결한다. 왕복·정규화 법칙·플랫폼 일치·보안 회귀 테스트와 합성 픽스처 생성기. 순수 모듈이라 Phase 1 을 기다리지 않는다. | 시작 전. epubcheck 를 돌릴 곳은 정했다(ADR-0025). 나머지는 시작할 때 나눈다. |
 | Phase 3 — 가져오기·내보내기와 정리 | 작업 토큰과 마감, Vercel 작업자, `import.*`, `export.*`, SVG 정화, epubcheck 러너와 검증 한도·캐시 연결(카운터와 캐시 자체는 Phase 1 과 함께 만들 수 있다, epub-workspace#8), 내보낸 EPUB 최근 5개 보관, `chapter-ops`(순서 바꾸기, 복원), 사용량 한도 집행, 자동 저장 보존과 나머지 정리 작업, 관측(`docs/ARCHITECTURE.md` §13). | 시작 전. |
 | Phase 4 — 프론트엔드 | `apps/editor`. 로그인 화면, 편집기 화면, 챕터 사이드바, 미리보기 출처, 메타데이터·내보내기 대화상자, 가져오기 보고서, 버전 기록, IndexedDB 복구. Playwright·시각 회귀·접근성 게이트. | 시작 전. |
 
@@ -227,19 +227,14 @@ Phase 1 이 끝났다고 말하려면 다음이 참이어야 한다.
 | 8 | 작업자 리전 | **싱가포르**(`sin1`) | Blob 과 같은 곳이다. 큰 바이트가 Blob 과 오간다 | 봇 |
 | 9 | Blob 저장소 | **개발용과 운영용을 나눈다.** `epub-editor-blob` 은 운영용 | 개발 배포의 정리 작업과 토큰이 작가의 파일에 닿지 않는다 | 봇 |
 | 10 | 파일 백업 | **MVP 에는 두지 않는다** | Vercel Blob 에는 자체 백업이 없다. 원고 본문은 Convex 백업에 있다. 저장소를 통째로 잃으면 이미지와 원본 EPUB 은 되살릴 수 없다는 뜻이다. 유료 요금제를 정할 때 다시 본다 | 봇 |
+| 11 | epubcheck 를 돌릴 곳 | **Vercel Sandbox**, 2 vCPU, 외부 네트워크 없음 | 세 후보를 재 보니 네트워크를 플랫폼이 끊어 주고 큰 파일을 받을 수 있는 곳이 여기뿐이다(ADR-0025) | 봇 |
 
 **출시 전 오너가 정함.** 돈이 드는 가입이라 봇이 정하지 않는다.
 
 | 주제 | 알아야 할 것 | 추천 |
 |---|---|---|
 | Convex Pro | 예약된 일일 백업이 Pro 에만 있다. 개발자당 월 $25(2026-12-26 확인). 7번 결정은 이 백업을 전제로 한다 | 실제 작가를 받기 전에 가입 |
-| Vercel Pro | 작업자가 Hobby 에서는 300초·2 GB, Pro 에서는 800초·4 GB 까지다. Hobby 의 Blob 은 월 1 GB, 고급 작업 2 000번에서 멈춘다. 이미지 500장인 책을 네 번 가져오면 닿는다 | 실제 작가를 받기 전에 가입 |
-
-**실험으로 정함.**
-
-| 주제 | 선택지 | 먼저 볼 것 |
-|---|---|---|
-| epubcheck 를 돌릴 곳 | Vercel Sandbox / Vercel 함수에 JRE 를 함께 묶음 / 컨테이너 런타임(베타) | Sandbox. 외부 네트워크를 모두 막는 설정이 있다([Firewall](https://vercel.com/docs/sandbox/concepts/firewall)). 실험 티켓이 시간과 비용을 재고 나서 ADR 로 적는다 |
+| Vercel Pro | 작업자가 Hobby 에서는 300초·2 GB, Pro 에서는 800초·4 GB 까지다. Hobby 의 Blob 은 월 1 GB, 고급 작업 2 000번에서 멈춘다. 이미지 500장인 책을 네 번 가져오면 닿는다. Sandbox 전송은 월 20 GB 라 80 MB 책을 약 235번 검증하면 찬다 | 실제 작가를 받기 전에 가입 |
 
 ### 11.2 출시 전에 다시 볼 것
 
