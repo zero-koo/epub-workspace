@@ -1,6 +1,6 @@
 # ADR-0012 — epubcheck 는 자격 증명 없는 격리 함수에서 돌고, 검증 캐시는 서버 안에만 있다
 
-- **상태**: 수용됨. 결정 1의 RPC 버퍼 전달은 ADR-0021 이 바꿨다. 결정 2와 3의 테이블은 Convex 의 `validationResults`, `validationRuns` 다(ADR-0018). 러너를 돌릴 곳은 실험으로 정한다
+- **상태**: 수용됨. 결정 1의 RPC 버퍼 전달은 ADR-0021 이 바꿨다. 결정 2와 3의 테이블은 Convex 의 `validationResults`, `validationRuns` 다(ADR-0018). 러너는 Vercel Sandbox 에서 돈다(ADR-0025)
 - **날짜**: 2026-06-05
 - **관련**: `docs/ARCHITECTURE.md` §10.2 · §11 · §15 #9 · #16 · #24 · #26 · #28
 

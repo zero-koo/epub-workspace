@@ -465,8 +465,8 @@ describe("이미지가 매우 많은 본문", () => {
   it("버전마다 다른 이미지가 많은 챕터도 한도 안에서 나눠 지우고, 버전보다 참조를 먼저 지운다", async () => {
     const { t, author, projectId, chapterId, addAsset } = await setUp();
     const sample = await addAsset();
-    // 버전 10개를 한 번에 지우면 조회 4 096번을 넘는 수다. 저장으로 만들면 느려 행을 바로 넣는다.
-    const [versionCount, imagesPerVersion] = [10, 210];
+    // 한 묶음(10개)이 안 되는 버전이지만, 참조를 한 번에 지우면 조회 4 096번을 넘는다. 저장으로 만들면 느려 행을 바로 넣는다.
+    const [versionCount, imagesPerVersion] = [8, 270];
     await t.run(async ({ db }) => {
       const { _id, _creationTime, orphanedAt: _, ...asset } = (await db.get("assets", sample))!;
       await Promise.all(
