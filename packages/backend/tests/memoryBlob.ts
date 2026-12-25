@@ -6,6 +6,8 @@ import { fileHeadValidator, filePutValidator } from "../convex/files.js";
 export function memoryBlob() {
   const files = new Map<string, { bytes: Uint8Array; etag: string }>();
   const puts = new Map<string, { pathname: string; maxBytes: number; expiresAt: number }>();
+  const gets = new Map<string, { pathname: string; expiresAt: number }>();
+  const calls = { signGets: 0 };
   /** 지울 수 없는 경로. */
   const undeletable = new Set<string>();
   const outage = { isDown: false };
@@ -37,9 +39,14 @@ export function memoryBlob() {
     signGets: internalAction({
       args: { pathnames: v.array(v.string()), expiresAt: v.number() },
       returns: v.array(v.string()),
-      handler: (_ctx, { pathnames }) => {
+      handler: (_ctx, { pathnames, expiresAt }) => {
         assertUp();
-        return pathnames.map(nextUrl);
+        calls.signGets += 1;
+        return pathnames.map((pathname) => {
+          const url = nextUrl(pathname);
+          gets.set(url, { pathname, expiresAt });
+          return url;
+        });
       },
     }),
     heads: internalAction({
@@ -59,6 +66,10 @@ export function memoryBlob() {
       handler: (_ctx, { pathname }) => {
         assertUp();
         const file = files.get(pathname);
+        // 빈 파일에는 범위를 줄 수 없어 오류로 답한다.
+        if (file?.bytes.length === 0) {
+          throw new Error("Blob 요청이 실패했다: BlobError");
+        }
         return file === undefined ? null : new Uint8Array(file.bytes.slice(0, 1_000_000)).buffer;
       },
     }),
@@ -103,5 +114,15 @@ export function memoryBlob() {
     files.set(put.pathname, { bytes, etag: `etag-${put.pathname}` });
   };
 
-  return { module, files, undeletable, outage, upload };
+  /** 받은 주소로 읽는다. 만료됐거나 우리가 서명하지 않은 주소는 거절한다. */
+  const download = (url: string) => {
+    const get = gets.get(url);
+    const file = get && files.get(get.pathname);
+    if (get === undefined || Date.now() >= get.expiresAt || file === undefined) {
+      throw new Error("Blob 이 읽기를 거절했다");
+    }
+    return file.bytes;
+  };
+
+  return { module, files, undeletable, outage, calls, upload, download };
 }

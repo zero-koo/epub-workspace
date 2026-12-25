@@ -8,6 +8,7 @@
  * @module
  */
 
+import type * as assets from "../assets.js";
 import type * as audit from "../audit.js";
 import type * as blobStore from "../blobStore.js";
 import type * as cleanup_abandoned from "../cleanup/abandoned.js";
@@ -24,6 +25,7 @@ import type * as crons from "../crons.js";
 import type * as files from "../files.js";
 import type * as lib_projectLimit from "../lib/projectLimit.js";
 import type * as lib_projectRevision from "../lib/projectRevision.js";
+import type * as lib_sniffImage from "../lib/sniffImage.js";
 import type * as log from "../log.js";
 import type * as owner from "../owner.js";
 import type * as projects from "../projects.js";
@@ -36,6 +38,7 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  assets: typeof assets;
   audit: typeof audit;
   blobStore: typeof blobStore;
   "cleanup/abandoned": typeof cleanup_abandoned;
@@ -52,6 +55,7 @@ declare const fullApi: ApiFromModules<{
   files: typeof files;
   "lib/projectLimit": typeof lib_projectLimit;
   "lib/projectRevision": typeof lib_projectRevision;
+  "lib/sniffImage": typeof lib_sniffImage;
   log: typeof log;
   owner: typeof owner;
   projects: typeof projects;
