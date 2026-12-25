@@ -1,6 +1,6 @@
 # ADR-0010 — 챕터 동시성은 단조 증가 `version` 으로 하는 낙관적 동시성이며 CRDT 가 아니다
 
-- **상태**: 수용됨
+- **상태**: 수용됨. SQL 과 RLS 표현은 Convex mutation 으로 읽는다. `version` 은 `chapterVersions` 에 있다(ADR-0018)
 - **날짜**: 2026-06-05
 - **관련**: `docs/ARCHITECTURE.md` §9 · §15 #13 · #17 · #40
 

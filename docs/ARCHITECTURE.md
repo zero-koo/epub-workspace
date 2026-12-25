@@ -8,29 +8,33 @@
 ## 1. 시스템 개요
 
 ```text
-┌─────────────────────────── 브라우저 (TanStack Start 클라이언트) ───────────────────────────┐
-│  편집기(TipTap/ProseMirror) · 챕터 사이드바 · 메타데이터 폼                                 │
-│  미리보기 iframe ← chapter-codec + browser-xml-adapter (서버 왕복 없음)                    │
-└───────────────────────────────────────────┬────────────────────────────────────────────────┘
-                                            │ server function 호출 · Blob 직접 업로드(토큰)
-┌───────────────────────────────────────────▼────────────────────────────────────────────────┐
-│  Vercel Fluid Compute (TanStack Start server functions, Node.js 24 LTS)                   │
-│  가져오기 파싱 · 내보내기 빌드 · 저장 · 에셋 입출력        epubcheck-runner(격리 함수)      │
-└──────────────┬─────────────────────────────────────────────┬──────────────────────────────┘
-               │ project-store (유일한 Postgres 호출자)        │ asset-store (유일한 Blob 호출자)
-        ┌──────▼──────┐                                  ┌───▼────────────────┐
-        │ Neon Postgres│                                  │ Vercel Blob (비공개)│
-        └─────────────┘                                  └────────────────────┘
+┌──────────────── 브라우저 (TanStack Start, 클라이언트 렌더링) ────────────────┐
+│  편집기(TipTap/ProseMirror) · 챕터 사이드바 · 메타데이터 폼                  │
+│  미리보기 iframe ← chapter-codec + browser-xml-adapter (서버 왕복 없음)     │
+└──────┬───────────────────────────────────────────────────┬─────────────────┘
+       │ 구독 · mutation · action                           │ 서명 주소로 올리기 · 읽기
+┌──────▼───────────────────────────────┐            ┌──────▼─────────────────┐
+│  Convex                              │ 서명 · 확인 │  Vercel Blob           │
+│  데이터 · 소유자 확인 · 저장 · 로그인 ├───────────►│  비공개, 싱가포르       │
+│  작업 상태 · 예약 정리 · Blob 자격증명│ · 지우기    │  파일의 바이트          │
+└──────┬───────────────────────▲───────┘            └──────▲─────────────────┘
+       │ 작업 시작(작업 토큰)    │ 결과 기록 · 주소 요청       │ 서명 주소로 읽기 · 쓰기
+┌──────▼───────────────────────┴───────────────────────────┴─────────────────┐
+│  Vercel 작업자 함수 (Node.js 24 LTS, 싱가포르)                               │
+│  가져오기 파싱 · 내보내기 빌드 · SVG 정화     epubcheck 러너(격리, 실험 중)   │
+└────────────────────────────────────────────────────────────────────────────┘
 ```
 
 - **브라우저**는 편집기, 챕터 사이드바, 메타데이터 폼, 샌드박스 iframe 미리보기를 맡는다. 미리보기는 로컬에서 도는 JSON→XHTML 직렬화기로 렌더한다. 타이핑 지연에 서버 왕복이 없다.
-- **서버**는 EPUB 파싱, EPUB 빌드, epubcheck 검증, 저장, 에셋 입출력을 맡는다(ADR-0001).
+- **Convex**는 데이터, 권한, 저장, 작업 상태, 예약 작업을 맡는다(ADR-0018~0023). 파일의 목록과 상태도 가지며 Blob 자격 증명을 가진 유일한 곳이다.
+- **Vercel Blob**은 파일의 바이트만 가진다. 누가 읽고 쓸지는 Convex 가 파일마다 서명한 주소로 정한다(ADR-0020).
+- **Vercel 함수**는 EPUB 파싱, 빌드, SVG 정화, epubcheck 검증만 맡는다. 결과는 Convex 에 적는다(ADR-0021).
 
 ### 1.1 경계를 이렇게 둔 이유
 
 - 편집기는 `.epub` 형식을 모르고 ProseMirror JSON 만 안다(ADR-0002). WYSIWYG 층은 단순하게 남고 EPUB 도구 사슬은 따로 진화한다.
 - 미리보기와 내보내기가 직렬화기 하나를 함께 쓴다(ADR-0004). 작가가 미리보기에서 본 것이 내보낸 `.epub` 에 그대로 들어간다.
-- 저장소는 모양으로 나뉜다(ADR-0003). 텍스트는 Postgres, 바이너리는 Blob.
+- 신뢰할 수 없는 EPUB 을 여는 코드는 데이터에 닿는 자격 증명을 갖지 않는다. 작업 하나의 토큰과 그 작업의 파일 주소만 갖는다(ADR-0020, ADR-0021).
 
 ---
 
@@ -38,264 +42,308 @@
 
 | 영역 | 선택 |
 |---|---|
-| 프론트엔드·서버 함수 | TanStack Start on Vercel |
-| 컴퓨트 | Vercel Fluid Compute (Node.js 24 LTS) |
-| 데이터베이스 | Neon Postgres (Vercel Marketplace) |
-| 바이너리 | Vercel Blob, 비공개 버킷 |
-| 백그라운드 작업 | Vercel Cron, 필요한 곳은 Vercel Queues 로 비동기 가져오기·내보내기 |
+| 프론트엔드 | TanStack Start on Vercel |
+| 백엔드·데이터베이스 | Convex |
+| 파일 | 비공개 Vercel Blob, 싱가포르(ADR-0020) |
+| 로그인 | Convex Auth v2, Google(ADR-0022) |
+| 무거운 작업 | Vercel 함수(Node.js 24 LTS, Fluid Compute, `sin1`)(ADR-0021) |
+| 예약 작업 | Convex cron 과 scheduler(ADR-0023) |
 | 편집기 | TipTap (ProseMirror) |
-| 마이그레이션 | 번호 붙은 SQL 파일, `drizzle-kit` 은 실행기로만(ADR-0017) |
-| 테스트 | Vitest, `fast-check`, Playwright, axe-core, epubcheck CLI |
+| 스키마 | Convex `schema.ts` 하나(ADR-0018) |
+| 테스트 | Vitest, `convex-test`, `fast-check`, Playwright, axe-core, epubcheck CLI |
 
-**Fluid Compute** 는 요청 하나에 인스턴스 하나를 쓰던 전통적인 서버리스 모델을 대신하는 Vercel 의 Node-on-microVM 모델이다. 함수가 동시 요청을 받고 따뜻하게 유지된다.
-
-- **Neon Postgres** 에는 프로젝트, 챕터(`jsonb`), 메타데이터, 자동 저장 기록, 내보내기 큐, 검증 캐시를 둔다.
-- **Vercel Blob** 에는 표지, 본문 이미지, 폰트, 가져온 원본 `.epub`, 내보낸 `.epub` 을 둔다.
+설계에 영향을 준 플랫폼 한도와 출처는 ADR-0018(문서·트랜잭션), ADR-0020(파일), ADR-0021(실행 시간·메모리)에 있다. 2026-12-26 기준이며 구현할 때 다시 확인한다.
 
 ---
 
-## 3. 가정하는 인증 표면
+## 3. 로그인
 
-Editor Core 는 인증을 소유하지 않는다. 별도 Auth 하위 프로젝트가 맡으며, Editor Core 가 가정하는 것은 다음뿐이다.
+Convex Auth v2 가 세션을 가진다(ADR-0022). 신원은 소유자 module 한 곳에서만 읽는다(ADR-0019).
 
-- 인증된 세션이 모든 서버 함수에 안정적인 `current_user_id`(UUID)를 주고, 요청마다 Postgres 설정 `app.current_user_id` 로 노출한다.
-- 인증된 작가는 편집기 엔드포인트에 닿기 전에 `users` 행을 이미 가지고 있다.
-- 가입·로그인·세션 수명은 이 문서의 범위가 아니다.
+- 첫 로그인 때 Convex Auth 가 부르는 내부 mutation 이 `users` 행을 만든다. 공개 함수로 `users` 를 만들지 않는다.
+- 편집기는 로그인 상태를 클라이언트에서 확인하고, 로그인 전에는 작가의 데이터를 구독하지 않는다.
+- 로그인한 사용자를 묻는 함수만 로그아웃일 때 `null` 을 돌려준다. 나머지 공개 함수는 모두 예외를 던진다.
+- 백엔드 테스트는 `convex-test` 의 가짜 신원을 쓴다.
 
-공급자는 Auth 하위 프로젝트가 Vercel Marketplace 인증 통합(예: Clerk) 중에서 고른다. Editor Core 코드는 `current_user_id()` 와 `assertOwnership(user_id, project_id)` 만 부르고 뒤에 어떤 공급자가 있는지 모른다. 공급자를 이 설계에서 고르지 않은 것은 의도다(ADR-0009).
-
-Phase 1 은 `app.current_user_id` 를 픽스처 UUID 로 설정하는 테스트용 shim(`withSession(userId, fn)`)을 이음새로 쓴다.
+가입 정책, 계정 설정, 계정 삭제는 Auth 하위 프로젝트에 남는다.
 
 ---
 
 ## 4. 서버 모듈
 
-모든 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 단위 테스트할 수 있다. 서버 함수는 이 모듈들을 부르는 얇은 조율자다.
+EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 단위 테스트할 수 있다. Convex 함수와 Vercel 함수는 이 모듈들을 부르는 얇은 조율자다.
 
-| 모듈 | 책임 |
-|---|---|
-| `epub-parse` | `Buffer → Project`(순수). 파싱 파이프라인을 조율하고 `opf-reader`, `nav-reader`, `chapter-codec` 에 맡긴다. |
-| `opf-reader` | OPF XML → `{ metadata, spine, manifest }`(순수). OPF2 ↔ OPF3 대응을 안다. |
-| `nav-reader` | NCX 또는 `nav.xhtml` → 순서 있는 목차. 없으면 스파인과 제목으로 만든다. |
-| `epub-build` | `Project → Buffer`(순수). 빌드 파이프라인을 조율하고 `opf-writer`, `nav-writer`, `epub-zip` 에 맡긴다. |
-| `opf-writer` | `{ metadata, spine, manifest }` → OPF3 XML. |
-| `nav-writer` | 목차 → `nav.xhtml`(랜드마크 포함). |
-| `epub-zip` | 파일 사전 → `.epub` Buffer. `mimetype` 이 첫 항목, STORED, extra field 없음, 나머지는 DEFLATE. ZIP 배치 불변식을 소유한다. |
-| `epub-validate` | 고정 버전 epubcheck jar 를 `.epub` 버퍼에 돌려 구조화된 이슈를 돌려준다. DB 자격 증명과 Blob 쓰기 토큰이 없는 격리 함수에서 돈다(ADR-0012). |
-| `chapter-codec` | ProseMirror JSON ↔ EPUB XHTML. 브라우저 미리보기와 서버 내보내기가 함께 쓴다. 순수하며 `{ parseXML, serializeXML }` 어댑터를 주입받는다. 왕복 테스트용 정규화기 `normalize(doc)` 와 순수 모양 검사 `validateShape(doc)` 를 내보낸다. |
-| `chapter-migrations` | `doc_schema_version` v1 → v2 → … 앞으로 가는 이전 사슬(ADR-0015). |
-| `xml-adapter` | 두 구현. `node-xml-adapter`(`fast-xml-parser`, `ignoreDeclaration: true`, `processEntities: false`, DTD 없음)와 `browser-xml-adapter`(`DOMParser`/`XMLSerializer`). 둘 다 `{ parseXML, serializeXML, canonicalizeXHTML }` 를 내보낸다. |
-| `chapter-ops` | 서버 함수와 `project-store` 사이의 도메인 층. 간격을 둔 위치로 순서 바꾸기, 초안 표시, 현재로 복원과 새 챕터로 복원, 분할 시 각주 무결성, `assets` 를 조회하는 `validateReferences(doc, project_id)`. |
-| `project-store` | projects, chapters, autosaves, imports, exports, 검증 실행에 대한 Postgres 어댑터. 비즈니스 로직 없는 CRUD. 코드베이스의 유일한 Postgres 호출자(ADR-0003). |
-| `asset-store` | 바이너리에 대한 Vercel Blob 어댑터. 업로드 토큰 발급 정책(§7.1, §8.1)을 소유한다. 유일한 Blob 호출자. |
-| `epub-pending-sweeper` | 매일 도는 Vercel Cron. §5.3 의 세 조건을 만족하는 `imports/_staging/` Blob 을 지운다. 멱등. |
-| `validation-cache-sweeper` | 매일 도는 Vercel Cron. 30일 넘은 `validation_results` 행을 지운다. |
-| `autosave-retention-sweeper` | 매일 도는 Vercel Cron. 자동 저장 단계별 보존(§9.4)을 집행한다. |
+| 모듈 | 도는 곳 | 책임 |
+|---|---|---|
+| `epub-parse` | Vercel | `Buffer → Project`(순수). 파싱 파이프라인을 조율하고 `opf-reader`, `nav-reader`, `chapter-codec` 에 맡긴다. |
+| `opf-reader` | Vercel | OPF XML → `{ metadata, spine, manifest }`(순수). OPF2 ↔ OPF3 대응을 안다. |
+| `nav-reader` | Vercel | NCX 또는 `nav.xhtml` → 순서 있는 목차. 없으면 스파인과 제목으로 만든다. |
+| `epub-build` | Vercel | `Project → Buffer`(순수). 빌드 파이프라인을 조율하고 `opf-writer`, `nav-writer`, `epub-zip` 에 맡긴다. |
+| `opf-writer` | Vercel | `{ metadata, spine, manifest }` → OPF3 XML. |
+| `nav-writer` | Vercel | 목차 → `nav.xhtml`(랜드마크 포함). |
+| `epub-zip` | Vercel | 파일 사전 → `.epub` Buffer. `mimetype` 이 첫 항목, STORED, extra field 없음, 나머지는 DEFLATE. ZIP 배치 불변식을 소유한다. |
+| `epub-validate` | 격리 러너 | 고정 버전 epubcheck jar 를 `.epub` 에 돌려 구조화된 이슈를 돌려준다. 자격 증명이 없는 곳에서 돈다(ADR-0012). |
+| `chapter-codec` | 브라우저, Vercel, Convex | ProseMirror JSON ↔ EPUB XHTML. 브라우저 미리보기와 서버 내보내기가 함께 쓴다. 순수하며 `{ parseXML, serializeXML }` 어댑터를 주입받는다. 왕복 테스트용 정규화기 `normalize(doc)` 와 순수 모양 검사 `validateShape(doc)` 를 내보낸다. Convex 는 `validateShape` 만 쓴다. |
+| `chapter-migrations` | 브라우저, Vercel, Convex | `docSchemaVersion` v1 → v2 → … 앞으로 가는 이전 사슬(ADR-0015). |
+| `xml-adapter` | 브라우저, Vercel | 두 구현. `node-xml-adapter`(`fast-xml-parser`, `ignoreDeclaration: true`, `processEntities: false`, DTD 없음)와 `browser-xml-adapter`(`DOMParser`/`XMLSerializer`). 둘 다 `{ parseXML, serializeXML, canonicalizeXHTML }` 를 내보낸다. |
+| `owner` | Convex | 소유자 module. `ownerQuery`, `ownerMutation`, `ownerAction`, `getOwned`(ADR-0019). 신원을 읽는 유일한 곳. |
+| `blob-store` | Convex(Node 런타임) | `@vercel/blob` 을 부르는 유일한 곳(ADR-0020). `"use node"` 파일은 다른 런타임에서 import 할 수 없으므로 모두 내부 action 이다. `signPuts`, `signGets`, `heads`, `del` 은 여러 개를 한 번에 받고, `readPrefix` 는 앞 1 MB 까지만 돌려주고, `list` 는 한 쪽씩 준다. 비즈니스 로직이 없고, 테스트는 메모리에서 도는 가짜로 바꿔 끼운다. |
+| `files` | Convex | `files` 행의 상태 전이(예약, 등록, 지우기)와 작가별 사용량. 다른 모듈은 `files` 를 직접 고치지 않는다. |
+| `jobs` | Convex | 작업 토큰, `jobQuery`, `jobMutation`, `jobAction`, 작업 시작과 마감(ADR-0021). |
+| `chapter-ops` | Convex | 간격을 둔 위치로 순서 바꾸기, 초안 표시, 현재로 복원과 새 챕터로 복원, 분할 시 각주 무결성, `assets` 를 조회하는 `validateReferences(doc, projectId)`. |
+| `crons` | Convex | 정리 작업(§5.7). |
 
-워크스페이스는 pnpm 모노레포다. `packages/shared-types`(브랜드 UUID 와 DB 와 무관한 도메인 타입, 잎 패키지), `packages/project-store`, `packages/asset-store`, 그리고 Phase 4 에서 채울 `apps/editor` 가 있다. 두 스토어는 `shared-types` 에 기대고 서로에게 기대지 않는다.
+워크스페이스는 pnpm 모노레포다. Convex 함수는 `packages/backend`, EPUB 모듈은 Phase 2 에서 만드는 `packages/*`, 편집기는 `apps/editor`, 작업자 함수는 `apps/worker` 에 둔다. 작업자는 배포 키도 Blob 연결도 없는 별도 Vercel 프로젝트다(ADR-0021). 도메인 타입은 Convex 가 `schema.ts` 에서 만든 `Doc<…>` 과 `Id<…>` 를 쓴다. 따로 관리하는 타입 패키지는 두지 않는다.
+
+지금 커밋된 `packages/shared-types`, `packages/project-store`, `packages/asset-store` 는 Postgres 설계의 뼈대다. 무엇을 버리고 바꿀지는 §16 에 있다.
 
 ---
 
 ## 5. 데이터 모델
 
-### 5.1 Postgres 스키마
+### 5.1 Convex 스키마
+
+모든 문서에는 Convex 가 붙이는 `_id` 와 `_creationTime` 이 있다. `?` 는 선택 필드다. 시각은 밀리초 숫자다. `ownerId` 는 프로젝트와 작가 단위 행에만 있다. 나머지는 `projectId` 로 소유자를 찾는다.
 
 ```text
-users
-  id              uuid pk
-  email           text unique
-  created_at      timestamptz
+users                                          -- Convex Auth 의 createUser 가 만든다
+                                               --   이메일 같은 인증 정보는 Convex Auth 가 가지며 복사하지 않는다
 
 projects                                       -- 책 한 권
-  id              uuid pk
-  owner_id        uuid → users
-  title           text
-  language        text                          -- 예: 'ko'
-  metadata        jsonb                         -- Dublin Core(title/language 는 별도 열):
-                                                --   author, publisher, isbn(선택), description,
-                                                --   subjects[], contributors[]
-  cover_asset_id  uuid → assets nullable
-  source_import_asset_id uuid → assets nullable -- 가져온 원본 .epub, 있으면
-  project_version bigint NOT NULL DEFAULT 0     -- 챕터·메타데이터 저장마다 트리거가 올림. 내보내기 멱등용
-  deleted_at      timestamptz nullable          -- 소프트 삭제. NULL = 활성, 값 있음 = 30일 뒤 영구 삭제 예정
-  created_at      timestamptz
-  updated_at      timestamptz
+  ownerId         → users
+  title, language                              -- 예: 'ko'
+  metadata        { author?, publisher?, isbn?, description?, subjects[], contributors[] }
+  coverAssetId?   → assets
+  sourceAssetId?  → assets                     -- 가져온 원본 EPUB
+  lifecycle       { state: 'importing' }
+                  | { state: 'active' }
+                  | { state: 'trashed', deletedAt }
+                  | { state: 'purging' }       -- 영구 삭제 중. 되돌릴 수 없다
+  인덱스: 소유자+상태, 상태+삭제 시각
 
-chapters                                       -- 프로젝트 안의 순서 있는 목록
-  id                  uuid pk
-  project_id          uuid → projects
-  owner_id            uuid → users               -- RLS 속도를 위해 projects 에서 비정규화(트리거)
-  deleted_at          timestamptz nullable       -- projects.deleted_at 비정규화(같은 트리거 계열)
-  position            integer                   -- 간격을 둔 값(1024, 2048…)으로 싸게 순서 바꿈
-  title               text
-  doc                 jsonb                     -- ProseMirror JSON
-  doc_schema_version  integer NOT NULL DEFAULT 1
-  version             bigint NOT NULL DEFAULT 0  -- 단조 증가 OCC 토큰. UPDATE 마다 +1
-  word_count          integer                   -- 캐시
-  is_draft            boolean DEFAULT false
-  updated_at          timestamptz                -- 사람에게 보여주는 용도뿐. 동시성 검사에 절대 쓰지 않음
-  unique(project_id, position) WHERE deleted_at IS NULL
+projectRevisions                               -- 프로젝트마다 한 줄. 저장마다 바뀌는 값만 떼어 둔다
+  projectId, projectVersion, updatedAt         -- 챕터·메타데이터 저장마다 +1. 내보내기 멱등용(ADR-0011)
+  인덱스: 프로젝트
 
-chapter_autosaves                              -- 상한 있는 버전 기록
-  id              uuid pk
-  chapter_id      uuid → chapters
-  owner_id        uuid → users                   -- 비정규화(트리거)
-  deleted_at      timestamptz nullable           -- 비정규화. 소프트 삭제된 프로젝트의 행은 RLS 가 숨김
-  doc             jsonb
-  doc_schema_version integer
-  saved_at        timestamptz
-  source          text                          -- 'autosave' | 'manual' | 'pre-import-overwrite'
+chapters                                       -- 프로젝트 안의 순서 있는 목록. 본문은 없다
+  projectId
+  position        number                       -- 간격을 둔 값(1024, 2048…)
+  title, isDraft
+  인덱스: 프로젝트+위치
 
-assets                                         -- Blob 객체 목록
-  id              uuid pk
-  project_id      uuid → projects
-  owner_id        uuid → users                   -- 비정규화(트리거)
-  deleted_at      timestamptz nullable           -- 비정규화
-  kind            text                          -- 'cover' | 'image' | 'font' | 'source-epub' | 'export-epub'
-  blob_path       text unique                   -- 비공개 Vercel Blob 안의 경로
-  content_type    text
-  byte_size       bigint
-  sha256          text
-  created_at      timestamptz
+chapterVersions                                -- 저장 한 번에 한 줄. 현재 본문과 버전 기록이 모두 여기 있다
+  projectId, chapterId
+  version         number                       -- 챕터 안에서 1, 2, 3… 낙관적 동시성 토큰(ADR-0010)
+  bodyId          → chapterBodies
+  docSchemaVersion, wordCount, savedAt
+  source          'autosave' | 'manual' | 'import' | 'pre-import-overwrite'
+                                               --   autosave 만 정리 대상이다. import 는 가져오기가 만든 첫 버전
+  memo?                                        -- 수동 저장의 메모
+  supersededAt?                                -- 없으면 현재 본문. 다음 저장이 찍는다
+  인덱스: 챕터+버전, 프로젝트+supersededAt, 출처+supersededAt
+
+chapterBodies                                  -- 불변. 고치지 않고 새로 만든다
+  projectId
+  doc             string                       -- ProseMirror JSON 문자열, UTF-8 1 000 000바이트 이하
+  인덱스: 프로젝트
+
+files                                          -- Blob 파일 하나에 한 줄. 올리기 주소보다 먼저 생긴다(ADR-0020)
+  ownerId
+  projectId?      → projects                   -- 가져오기의 원본은 프로젝트가 생긴 뒤에 채운다
+  kind            'cover' | 'image' | 'font' | 'source-epub' | 'export-epub'   -- 예약할 때 정하고 바꾸지 않는다
+  pathname        string                       -- 'files/{fileId}.{ext}'
+  contentType
+  byteSize                                     -- reserved 에서는 신고한 크기, stored 부터는 확인한 크기
+  sha256?                                      -- 서버가 계산한 값. 원본 EPUB 과 내보낸 EPUB 만
+  uploadExpiresAt                              -- 마지막으로 내준 올리기 주소의 만료
+  state           { kind: 'reserved' }
+                  | { kind: 'stored', etag }
+                  | { kind: 'deleting', nextAttemptAt, attempts }
+  인덱스: state.kind+uploadExpiresAt, state.kind+state.nextAttemptAt, 프로젝트
+
+assets
+  projectId
+  kind                                         -- files.kind 와 같다
+  fileId          → files                      -- stored 인 파일만. 확인을 마친 뒤에만 행이 생긴다
+  uploadFileId    → files                      -- 브라우저가 등록할 때 넘긴 id. SVG 만 fileId 와 다르다(§8.1)
+  contentType
+  orphanedAt?                                  -- cover·image 만. 보이는 곳이 없는 동안. 등록할 때 찍힌다
+  인덱스: 프로젝트+종류, uploadFileId, orphanedAt
+
+assetRefs                                      -- 이미지를 보이는 곳마다 한 줄(ADR-0020)
+  projectId, assetId
+  holderId        → chapters | chapterVersions | projects
+                                               --   챕터는 현재 본문, 버전은 autosave 가 아닌 모든 버전, 프로젝트는 표지
+  인덱스: holderId, assetId, 프로젝트
 
 imports
-  id                  uuid pk
-  created_by          uuid → users               -- project_id 가 null 인 동안 RLS 키
-  project_id          uuid → projects nullable   -- 저장 단계가 끝나기 전까지 null
-  source_blob_path    text unique                -- 올린 .epub 의 스테이징 경로
-  client_sha256       text                       -- 토큰 발급 때 클라이언트가 주장한 해시
-  server_sha256       text nullable              -- 업로드 뒤 서버가 다시 계산한 해시. import.begin 전까지 null
-  byte_size           bigint                     -- 클라이언트가 선언한 크기(토큰 상한과 비교)
-  status              text                       -- 'awaiting-upload'|'pending'|'parsing'|'persisting'|'done'|'failed'
-  warnings            jsonb                      -- 파싱 중 모은 가져오기 경고
-  upload_token_revoked boolean DEFAULT false     -- server_sha256 이 맞으면 true, 이후 쓰기 거부
-  started_at          timestamptz
-  finished_at         timestamptz nullable
-  error               text nullable
-  unique(created_by, server_sha256) WHERE server_sha256 IS NOT NULL  -- 서버 해시로 멱등
+  ownerId
+  requestKey      string                       -- 브라우저가 파일을 한 번 고를 때마다 만든 값(§7.4)
+  projectId?      → projects                   -- 작업자가 첫 내용을 쓸 때 생긴다. 실패하면 비운다
+  fileId?         → files                      -- 올린 원본 EPUB. 지운 뒤에는 없다
+  sha256?                                      -- 작업자가 첫 단계에서 계산해 적는다
+  progress        { status: 'awaiting-upload' }
+                  | { status: 'pending' | 'parsing' | 'persisting', tokenHash?, deadlineAt }
+                  | { status: 'done', finishedAt }
+                  | { status: 'failed', finishedAt, error }
+                  | { status: 'duplicate', duplicateOf → imports }
+  warnings[], omittedWarnings                  -- 가져오기 경고와 저장하지 않은 수
+  인덱스: 소유자+상태, 소유자+requestKey, 소유자+sha256, fileId, 프로젝트,
+          상태+deadlineAt, 상태+finishedAt
 
 exports
-  id              uuid pk
-  project_id      uuid → projects
-  owner_id        uuid → users                   -- 비정규화(트리거)
-  deleted_at      timestamptz nullable           -- 비정규화
-  status          text                          -- 'pending'|'packaging'|'validating'|'done'|'failed'|'superseded'
-  options         jsonb                         -- { include_drafts, validate, ... }
-  base_project_version  bigint                  -- 스냅샷 토큰(§10.3)
-  asset_id        uuid → assets nullable        -- done 이고 밀려나지 않았을 때만 채워짐
-  validation      jsonb                         -- { errors[], warnings[], status: 'pass'|'fail'|'skipped-by-user'|'skipped-rate-limited' }
-  supplanted_by   uuid → exports nullable        -- superseded 일 때 새 내보내기를 가리킴
-  started_at      timestamptz
-  finished_at     timestamptz nullable
-  error           text nullable
+  projectId
+  options         { includeDrafts, validate }
+  baseProjectVersion
+  chapters[]      { chapterId, versionId, title, isDraft }   -- 시작한 시점의 순서와 버전
+  book            { title, language, metadata, coverAssetId? } -- 시작한 시점의 메타데이터
+  progress        { status: 'pending' | 'packaging' | 'validating', tokenHash?, deadlineAt }
+                  | { status: 'done', finishedAt, assetId?, validation }  -- 오래된 결과물을 지우면 assetId 가 없어진다
+                  | { status: 'failed', finishedAt, error }
+                  | { status: 'superseded', supplantedBy → exports }
+                                               -- validation: { status: 'pass' | 'fail' | 'failed-to-run'
+                                               --   | 'skipped-by-user' | 'skipped-rate-limited',
+                                               --   issues[], omittedIssues }
+  인덱스: 프로젝트+상태, 상태+deadlineAt
 
-validation_results                              -- 파일 해시 키 전역 캐시
-  sha256          text pk                       -- 서버 내부 전용. 클라이언트 경로에서 해시로 조회하지 않음
-  issues          jsonb                         -- 구조화된 epubcheck 출력
-  ran_at          timestamptz                   -- TTL 30일(스위퍼)
+chapterPurges                                  -- 지운 챕터의 남은 버전과 본문을 지울 일감(§5.7)
+  projectId, chapterId, dueAt
+  인덱스: dueAt, 프로젝트
 
-validation_runs                                 -- 프로젝트별 하루 실행 카운터
-  project_id      uuid → projects
-  run_date        date                          -- 소유자 시간대 기준 YYYY-MM-DD(기본 UTC)
-  run_count       integer NOT NULL DEFAULT 0
-  primary key (project_id, run_date)
+validationResults                              -- 파일 해시로 찾는 검증 캐시. 내부 함수만 읽는다(ADR-0012)
+  sha256, issues[], omittedIssues, ranAt
+  인덱스: sha256, ranAt
 
-audit_log                                       -- 추가만 하는 운영 감사 로그(원고 PII 정책)
-  id              uuid pk
-  occurred_at     timestamptz NOT NULL DEFAULT now()
-  actor_role      text NOT NULL                 -- 'service_admin' | 'user' | 'system'
-  actor_id        uuid nullable                 -- actor_role='user' 일 때 user_id
-  target_user_id  uuid → users nullable         -- 데이터가 건드려진 작가
-  target_resource text                          -- 'project' | 'export-epub' | 'source-epub' | ...
-  target_id       uuid nullable
-  action          text NOT NULL                 -- 'restore-from-backup' | 'soft-delete' | 'hard-delete' | 'transfer-ownership' | ...
-  notes           jsonb                         -- 구조화된 맥락. 원고 내용은 넣지 않음
-  -- RLS: 해당 작가(target_user_id = current_user_id())와 service_admin 만 읽음.
-  -- INSERT 는 특권 역할만. UPDATE/DELETE 정책 없음(추가 전용).
+usageDays                                      -- 작가별 하루 한도 카운터
+  ownerId, date, exports, validations          -- date 는 'YYYY-MM-DD', UTC
+  인덱스: 소유자+날짜
+
+validationRuns                                 -- 프로젝트별 하루 검증 카운터
+  projectId, date, count
+  인덱스: 프로젝트+날짜
+
+ownerUsage                                     -- 작가마다 한 줄. files 행이 생기고 없어질 때 함께 고친다
+  ownerId, fileBytes
+  인덱스: 소유자
+
+auditLog                                       -- 추가만 하는 운영 감사 로그
+  actor           'user' | 'operator' | 'system'
+  actorId?, targetUserId?, targetResource, targetId?
+  action          'soft-delete' | 'restore' | 'hard-delete' | 'restore-from-backup' | …
+  notes                                        -- 원고 내용은 넣지 않는다
+  인덱스: 대상 작가
 ```
 
-### 5.2 행 수준 보안(RLS)과 역할
+- **배열과 크기.** Convex 배열은 8 192개, 문서는 1 MiB 까지다. `exports.chapters` 는 챕터 1 000개에 약 150 KB 다(추정). `issues` 와 `warnings` 는 500개까지만 저장하고 넘친 수를 `omittedIssues` 와 `omittedWarnings` 에 적는다.
+- **유일해야 하는 것**(챕터 위치, `fileId`, 하루 카운터, 진행 중인 가져오기의 해시)은 mutation 이 인덱스로 확인한다. mutation 은 직렬화 가능한 트랜잭션이라 두 요청이 경합하면 한쪽이 다시 돈다.
+- **`projectVersion`** 은 챕터와 메타데이터를 고치는 모든 mutation 이 도우미 하나를 거쳐 올린다. 트리거는 없다. `projects` 가 아니라 `projectRevisions` 에 두는 이유는 `getOwned` 가 프로젝트 행을 읽기 때문이다. 같은 행에 있으면 저장할 때마다 그 프로젝트의 모든 구독이 다시 돈다.
 
-RLS 는 애플리케이션 소유권 검사 위에 겹치는 다층 방어다(ADR-0008). 대상은 `projects`, `chapters`, `assets`, `chapter_autosaves`, `imports`, `exports` 이고 `audit_log` 는 위의 별도 정책을 가진다.
+### 5.2 소유자 확인
 
-**비정규화 `owner_id`.** 모든 자식 테이블이 `owner_id` 를 가진다. `projects.owner_id` 에서 `BEFORE INSERT/UPDATE` 트리거가 채우고, 애플리케이션은 자식 테이블의 `owner_id` 를 직접 쓰지 않는다. 모든 정책이 같은 상수 시간 술어 `owner_id = current_user_id()` 가 된다.
+공개 함수는 모두 소유자 래퍼를 지나간다(ADR-0019).
 
-**테이블별 정책.**
+| 부르는 쪽 | 선언 | 확인 |
+|---|---|---|
+| 로그인한 작가 | `ownerQuery`, `ownerMutation`, `ownerAction` | `ctx.owner` 해석, 문서마다 `getOwned`. action 은 이 확인을 하는 내부 query·mutation 만 부른다 |
+| Vercel 작업자 | `jobQuery`, `jobMutation`, `jobAction` | 작업 id, 토큰 해시, 작업 상태, 프로젝트 상태(`active` 나 `importing`). 그 작업의 프로젝트만. 마감은 mutation 과 action 이 본다. query 는 시각을 읽지 않는다 |
+| 예약 작업 | 내부 함수 | 호출자가 없다. 밖에서 부를 수 없다 |
+| 로그인 전 | 인증 함수, 현재 사용자 조회 | 이름을 감사 테스트에 적어 둔다 |
 
-- `projects`
-  - `USING (owner_id = current_user_id() AND (deleted_at IS NULL OR current_setting('app.include_deleted', true) = 'true'))`
-  - `WITH CHECK (owner_id = current_user_id())`. 추가로 `BEFORE UPDATE` 트리거가 `OLD.owner_id IS DISTINCT FROM NEW.owner_id` 를 거절한다. 예외는 `service_admin` 역할뿐이다(미래의 계정 이전 기능용, MVP 작가에게 노출하지 않음).
-- `chapters`, `assets`, `chapter_autosaves`, `exports` — `USING (owner_id = current_user_id() AND deleted_at IS NULL)`, `WITH CHECK (owner_id = current_user_id())`.
-- `imports` — `USING (created_by = current_user_id())`, `WITH CHECK (created_by = current_user_id())`. `awaiting-upload` 동안 `project_id` 가 null 이므로 `created_by` 로 건다. `created_by` 는 토큰 발급 때 정해진다.
+- `getOwned` 는 소유자가 다르거나, 없거나, 프로젝트가 `active` 가 아니면 같은 오류를 낸다. 휴지통 함수만 `trashed` 프로젝트를 가져오는 별도 도우미를 쓴다.
+- `imports` 는 예외다. 프로젝트가 아직 없거나 `importing` 인 동안에도 진행과 실패 이유를 보여야 하므로 `imports.ownerId` 로만 확인한다. 그 행으로 `importing` 프로젝트의 내용을 읽을 수는 없다.
+- 파일 주소를 만드는 함수도 `getOwned` 를 거친다. 경로나 파일 id 를 안다고 읽을 수 없다. 이미 내준 주소는 만료될 때까지 누구에게나 듣는다. 확인은 Blob 이 서명으로 한다.
+- 소유권 이전은 MVP 에 없다.
 
-**휴지통 탈출구.** 휴지통 목록과 휴지통에서 되살리기 트랜잭션만 `SET LOCAL app.include_deleted = 'true'` 를 쓴다. `LOCAL` 이라 요청 사이로 새지 않는다. 쓰기 경로와 자식 테이블 읽기는 이 플래그와 상관없이 삭제된 행을 보지 않는다(ADR-0014).
+**앞으로의 호환(Publisher Collaboration).** 프로젝트 공유가 들어오면 `getOwned` 가 접근 권한을 묻는 함수로 바뀐다. 호출자가 단일 소유자 모양에 기대지 않게 한다.
 
-**소유권 이전.** MVP 에는 없다. 협업 하위 프로젝트에서 들어오면 `AFTER UPDATE OF owner_id ON projects` 연쇄 트리거가 같은 트랜잭션에서 chapters, assets, chapter_autosaves, exports 의 `owner_id` 를 모두 고쳐야 한다. 그러지 않으면 RLS 가 새 소유자에게서 옮긴 데이터를 잠시 숨긴다.
+### 5.3 파일
 
-**역할(ADR-0008 결정 5).**
-
-- `editor_app` — Fluid Compute 서버 함수. RLS `FORCE`. 모든 쿼리 전에 `SET LOCAL app.current_user_id`.
-- `service_admin` — 스위퍼, 감사 로그 기록기, 소유권 이전 트리거, 백업 복원 도구. `BYPASSRLS`. 외부 네트워크 자격 증명 없음. 전용 스위퍼·크론 함수 안에서만 쓴다.
-- Neon 플랫폼·시스템 역할 — autovacuum, 헬스 체크, 시작 시 풀 설정 점검. `BYPASSRLS`(플랫폼 기본값).
-
-애플리케이션 풀은 `editor_app`(`DATABASE_URL_EDITOR`), 스위퍼 풀은 `service_admin`(`DATABASE_URL_ADMIN`)을 쓴다. 한 풀에 역할을 섞지 않는다.
-
-**`current_user_id()` 의미.**
-
-- 세션 범위 Postgres 설정 `app.current_user_id` 를 읽는다.
-- 설정이 없거나 빈 문자열이면 `RAISE EXCEPTION 'app.current_user_id is not set'`. 조용히 열리지 않는다.
-- 요청마다 트랜잭션 시작에서 `SET LOCAL` 로 설정하고 COMMIT/ROLLBACK 에서 사라진다.
-- 편집기 연결의 Neon 풀링은 **세션 모드**여야 한다. 트랜잭션 모드면 연결 상태가 요청 사이로 샐 수 있다. 배포 불변식이며 시작 시 점검이 잘못된 풀러 설정을 바로 실패시킨다. 이 점검과 연결 재사용 회귀 테스트(§12.1)는 Phase 1 에서 만든다.
-
-**앞으로의 호환(Publisher Collaboration).** 프로젝트 공유가 들어오면 `owner_id = current_user_id()` 정책은 `EXISTS (SELECT 1 FROM project_acl …)` 로 바뀌고, 비정규화 열은 같은 트리거 패턴의 `project_acl_signature` 로 옮겨 간다. 호출자가 v1 단일 소유자 모양에 기대지 않게 한다.
-
-### 5.3 Vercel Blob 배치와 스테이징 스위퍼
-
-모든 Blob 은 비공개다. 경로의 `project_id` 는 운영상 알아보기 위한 것이지 보안 경계가 아니다. 권한은 애플리케이션과 RLS 가 집행한다.
-
-**편집 중 생기는 경로**(편집기에서 올린 에셋, 내보내기):
+바이트는 비공개 Vercel Blob 에, 목록과 상태는 `files` 에 있다(ADR-0020). 경로는 `files/{fileId}.{ext}` 하나뿐이다. 어느 프로젝트의 무슨 파일인지는 경로가 아니라 행이 말한다. 확장자는 우리가 정한다. Blob 이 확장자로 형식을 정하기 때문이다.
 
 ```text
-projects/{project_id}/cover/{asset_id}.{ext}
-projects/{project_id}/images/{asset_id}.{ext}
-projects/{project_id}/fonts/{asset_id}.{ext}
-projects/{project_id}/exports/{ts}-{asset_id}.epub
+          올리기 주소 발급        확인 후 등록
+  (없음) ─────────────► reserved ───────────► stored
+                           │                    │
+     만료 1시간 뒤 정리,     │                    │ 에셋 삭제 · 영구 삭제 ·
+     등록 거절              ▼                    ▼ 중복 · 실패한 가져오기
+                        deleting ◄──────────────┘
+                           │ Blob 에서 지우기 성공
+                           ▼
+                        (행 없음)
 ```
 
-**가져오기가 만드는 경로.** 임시 접두사 `_staging/` 에 올리고, 저장 단계(5단계)에서 `assets` 행이 같은 경로를 영구 위치로 기록한다.
+| 일 | 부르는 쪽 | 하는 쪽 |
+|---|---|---|
+| 올리기 주소 | 브라우저, 작업자 | `ownerAction` 또는 `jobAction`. mutation 이 한도를 확인하고 `reserved` 행을 만든 뒤 서명한다 |
+| 올리기, 읽기 | 브라우저, 작업자 | Blob 과 바로. 서명이 경로, 동작, 만료, 크기, 형식을 묶는다 |
+| 등록 | 브라우저, 작업자 | action 이 `head()` 로 크기와 ETag 를 확인한다. 브라우저가 올린 것은 앞 1 MB 를 읽어 형식도 본다. 작업자가 올린 것은 작업자가 만들 때 형식을 정한다 |
+| 읽기 주소 | 브라우저 | `asset.getUrls` 하나가 여러 에셋의 소유를 확인하고 15분 주소를 준다. 화면은 받은 지 10분이 지나면 새로 받는다 |
+| 지우기 | mutation, 예약 작업 | 행을 `deleting` 으로 바꾸고 Node action 이 지운다(§5.7) |
 
-```text
-imports/_staging/{import_id}/source.epub          -- 업로드·파싱 중(버려지면 스위퍼 대상)
-imports/_staging/{import_id}/images/{n}.{ext}
-imports/_staging/{import_id}/fonts/{n}.{ext}
-```
+- **경합.** 상태 전이는 모두 `files` 행 하나를 읽고 고치는 mutation 이다. 등록과 정리가 겹치면 하나만 `reserved` 를 본다. 정리가 이기면 등록은 "올린 시간이 지났습니다. 다시 올려 주세요" 로 끝난다.
+- **지우는 시각.** `nextAttemptAt` 은 `uploadExpiresAt` 1시간 뒤와 지금 가운데 늦은 쪽이다. 만료 전에 지우면 같은 주소로 다시 올라올 수 있다.
+- **사용량.** `reserved` 부터 행이 없어질 때까지 신고했거나 확인한 크기를 `ownerUsage` 에 센다. 올리기만 하고 등록하지 않는 식으로 한도를 넘을 수 없다.
+- **작업자가 올린 파일.** 크기는 `jobAction` 이 Blob 에 물어 적는다. 작업자가 말한 값을 쓰지 않으므로 뚫린 작업자도 한도를 속이지 못한다. 다른 프로젝트의 경로에는 쓸 수 없다.
+- **`deleting` 으로 가는 길은 하나다.** `files` 모듈의 도우미만 이 전이를 한다. 그 파일을 기다리던 `awaiting-upload` 가져오기가 있으면 같은 mutation 이 `failed` 로 바꾼다.
+- **도중에 멈춘 경우.**
 
-`_staging/` 은 운영상 의미가 있다. 어떤 `assets` 행도 가리키지 않는 `imports/_staging/` Blob 은 정리 후보다. 5단계가 커밋된 뒤에도 Blob 은 `imports/_staging/` 아래에 남는다. Blob 경로는 불변 참조이고 경로를 바꾸려면 복사(비용)나 지우고 다시 만들기(경합)가 필요하기 때문이다. 공개 참조는 `assets` 행의 경로이며 디렉터리 이름은 내부 구현 세부다. 이름만 보고 "곧 지워질 Blob" 이라고 여기면 안 된다(ADR-0007).
-
-`epub-pending-sweeper` 는 다음 **세 조건이 모두 참**일 때만 `imports/_staging/{import_id}/...` Blob 을 지운다.
-
-1. 어떤 `assets` 행도 그것을 가리키지 않는다.
-2. 해당 `imports.status` 가 종료 상태다. `'failed'`, 또는 `project_id IS NULL` 인 `'done'`(아무것도 만들지 않은 가져오기), 또는 `imports` 행이 아예 없음.
-3. `imports.started_at`(또는 Blob 의 `uploaded_at` 중 나중 것)이 24시간보다 오래되었다.
-
-지우기 전에 `import_id` 별 Postgres advisory lock 을 잡는다. 곧 `assets` 행을 넣으려는 5단계 트랜잭션과 경합하지 않는다. 22시간짜리 병적인 파싱도 스테이징 Blob 을 잃지 않는다.
+| 멈춘 곳 | 남는 것 | 정리 |
+|---|---|---|
+| 예약한 뒤, 올리기 전 | `reserved` 행 | 만료 1시간 뒤 `deleting`. 없는 파일을 지워도 성공한다 |
+| 올린 뒤, 등록 전 | `reserved` 행과 파일 | 같다 |
+| 등록 action 도중 | `reserved` 행과 파일 | 같다. 브라우저가 다시 부르면 이어서 끝난다 |
+| `deleting` 으로 바꾼 뒤, Blob 에서 지우기 전 | 행과 파일 | 다음 시도 |
+| Blob 에서 지운 뒤, 행을 지우기 전 | 행 | 다음 시도가 다시 지우고 행을 없앤다 |
 
 ### 5.4 챕터 스키마(MVP)
 
-- **노드**: `doc`, `paragraph`, `heading`(1–3단계), `hard_break`, `horizontal_rule`(장면 전환), `blockquote`, `ordered_list`, `bullet_list`, `list_item`, `image`(`src=asset_id`, `alt`, 선택 캡션), `footnote`(id 를 가진 인라인 마크 → 챕터 끝 `footnote_block`).
+- **노드**: `doc`, `paragraph`, `heading`(1–3단계), `hard_break`, `horizontal_rule`(장면 전환), `blockquote`, `ordered_list`, `bullet_list`, `list_item`, `image`(`src=에셋 id`, `alt`, 선택 캡션), `footnote`(id 를 가진 인라인 마크 → 챕터 끝 `footnote_block`).
 - **마크**: `bold`, `italic`, `underline`, `strikethrough`, `ruby`(한자 위 한글 등 CJK 읽기 표기), `link`(href, 내보낼 때 정화).
 - **MVP 에서 뺀 것**: 표, 코드 블록, 임베디드 비디오·오디오, 원시 HTML, 사용자 CSS 클래스.
 
 ### 5.5 스키마 진화
 
-`chapters.doc_schema_version` 은 문서가 마지막으로 쓰인 ProseMirror 스키마 버전이다. `chapter-migrations` 가 `v1 → v2 → …` 사슬을 갖고 읽을 때 앞으로 이전한다. 노드를 더하거나 마크를 빼면 버전이 오르고 기존 문서는 계속 열린다. 버전은 앞으로만 간다. 서버가 v1–v4 만 알면 `doc_schema_version = 5` 문서는 "클라이언트가 오래되었습니다. 새로고침하세요" 오류로 거절한다. 스키마를 올린 배포를 넘는 롤백은 안전하지 않으며 배포 파이프라인과 함께 계획한다(ADR-0015).
+두 가지가 따로 진화한다.
+
+- **챕터 본문.** `docSchemaVersion` 은 본문을 쓴 ProseMirror 스키마 버전이다. `chapter-migrations` 가 `v1 → v2 → …` 사슬을 갖고 읽을 때 앞으로 이전한다. 노드를 더하거나 마크를 빼면 버전이 오르고 기존 문서는 계속 열린다. 버전은 앞으로만 간다. 서버가 v1–v4 만 알면 `docSchemaVersion = 5` 문서는 "클라이언트가 오래되었습니다. 새로고침하세요" 오류로 거절한다. 스키마를 올린 배포를 넘는 롤백은 안전하지 않다(ADR-0015).
+- **Convex 테이블.** 배포할 때 기존 행이 새 `schema.ts` 와 맞지 않으면 배포가 실패한다. 선택 필드로 넓히고, 내부 mutation 으로 나눠 채우고, 다음 배포에서 좁힌다(ADR-0018).
 
 ### 5.6 문서 크기 상한과 미래의 분할
 
-- 챕터 문서 하나는 **직렬화 JSON 2 MB, 텍스트 250 000자(약 5만 단어)** 가 상한이다. `chapter-codec.validateShape()` 가 집행한다(§9.3). 넘으면 저장을 거절하고 UI 가 챕터를 나누라고 안내한다.
-- 보통 웹소설 챕터는 3–10 k 단어, JSON 15–50 KB 라 상한은 현실 내용의 여러 배다. 상한은 `jsonb` UPDATE 지연과 저장 시 TOAST 동작을 묶어 두려고 있다.
-- 평균 50 KB 문서 1 000 챕터 프로젝트는 `chapters.doc` 합계 약 50 MB 다. Postgres 에는 넉넉하다. 다음 병목은 내보내기 때의 스파인 OPF 합성이다(챕터 id 는 다 읽지만 문서는 읽지 않는다).
-- **미래의 분할(MVP 밖, 계획 아님).** 2 MB 를 넘어야 할 필요가 생기면 `(chapter_id, position)` 키의 `chapter_blocks` 자식 테이블에 블록 단위 문서를 둔다. `chapter-codec` 은 이미 트리를 다루므로 저장소 리팩터링으로 끝난다.
+- 챕터 본문 하나는 **직렬화 JSON UTF-8 1 000 000바이트, 텍스트 250 000자(약 5만 단어)** 가 상한이다. `chapter-codec.validateShape()` 가 집행한다(§9.3). 넘으면 저장을 거절하고 UI 가 챕터를 나누라고 안내한다.
+- 바이트 상한은 Convex 문서 한도(1 MiB)에서 나왔다(ADR-0018). 웹소설 한 화는 20~25 KB 라 약 40배 여유가 있다.
+- 25만 자를 한글로 채우면 40자 문단에서 약 1.12 MB, 100자 문단에서 약 0.90 MB 다(계산값). 문단이 짧은 글은 바이트 상한에 먼저 닿는다.
+- 1 000 챕터 프로젝트의 현재 본문은 약 25 MB 다. 한 트랜잭션(16 MiB)으로 읽을 수 없으므로 책 전체를 다루는 코드는 언제나 나눠 읽는다.
+- **미래의 분할(MVP 밖, 계획 아님).** 1 MB 를 넘어야 하면 본문을 블록 묶음으로 나눠 `chapterBodies` 여러 줄에 둔다.
+
+### 5.7 정리 작업
+
+Convex 예약 작업이 하루에 한 번씩 돈다. 파일, 자동 저장, 멈춘 작업, 지운 챕터는 한 시간에 한 번, 어긋남 점검은 일주일에 한 번이다. 모두 내부 함수이고, 정해진 양만 처리하고 남으면 스스로 다시 예약한다(ADR-0023). 「훑는 법」이 커서인 작업은 지우지 않을 행도 만나므로 커서를 다음 실행에 넘긴다.
+
+| 작업 | 하는 일 | 훑는 법 |
+|---|---|---|
+| 휴지통 | `deletedAt` 이 30일 지난 프로젝트를 `purging` 으로 바꾼다 | 상태+삭제 시각 |
+| 영구 삭제 | `purging` 프로젝트의 파일을 모두 `deleting` 으로 바꾸고 딸린 행을 지운다. 프로젝트 행은 `files` 행이 하나도 없을 때 지운다. `purging` 이 되면 바로 돌고, 하루 한 번 남은 것을 이어서 지운다 | 상태 |
+| 고아 이미지 | `orphanedAt` 이 30일 지난 표지·본문 이미지의 에셋을 지우고 파일을 `deleting` 으로 바꾼다 | orphanedAt |
+| 버려진 업로드 | 올리기 주소가 만료되고 1시간이 지난 `reserved` 파일을 `deleting` 으로 바꾸고, 기다리던 가져오기를 `failed` 로 바꾼다 | state.kind+uploadExpiresAt |
+| 파일 지우기 | 시각이 된 `deleting` 파일을 Blob 에서 지우고 행을 없앤다. 실패하면 간격을 1분부터 하루까지 늘려 다시 한다 | state.kind+state.nextAttemptAt |
+| 자동 저장 | 단계별 보존(§9.4)을 벗어난 `autosave` 버전과 본문을 지운다 | 출처+supersededAt 을 커서로 |
+| 검증 캐시 | 30일 지난 `validationResults` 를 지운다 | ranAt |
+| 멈춘 작업 | 마감이 지났는데 끝나지 않은 가져오기와 내보내기를 실패로 처리한다. 보통은 예약한 마감 함수가 먼저 하고, 이 작업은 예약이 사라졌을 때를 맡는다. 프로젝트 없이 끝난 가져오기 행은 30일 뒤 지운다 | 상태+deadlineAt, 상태+finishedAt |
+| 지운 챕터 | `dueAt` 이 지난 `chapterPurges` 의 버전, 본문, 참조를 지우고 다 없어지면 그 행을 지운다 | dueAt |
+| 어긋남 점검 | Blob 목록과 `files` 를 견줘 어긋난 수를 기록한다. 지우지 않는다 | Blob 목록과 `files` 를 커서로 |
+
+파일 지우기는 action 을 부르기 전에 `nextAttemptAt` 을 10분 뒤로 미룬다. action 이 죽어도 10분 뒤에 다시 잡힌다. 겹쳐 돌아도 지우기는 두 번 해도 같다.
+
+**할 일은 예약이 아니라 행에 적는다.** Convex 백업에는 예약된 함수가 들어가지 않는다([Backups](https://docs.convex.dev/database/backup-restore)). 예약에만 적힌 일은 복원하면 사라진다. 예약은 일을 빨리 시작하는 데만 쓰고, 놓친 일은 위의 정리 작업이 행을 보고 찾는다.
+
+작가가 챕터를 지우면 챕터 행과 현재 본문의 이미지 참조는 바로 없어진다. 버전과 본문, 버전이 가진 참조는 `chapterPurges` 에 1시간 뒤로 적고 정리 작업이 지운다. 진행 중인 내보내기가 읽고 있을 수 있기 때문이다.
+
+Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다. 백업을 복원하는 동안 쓴다. 환경 변수는 백업에 덮이지 않는다.
+
+실패한 가져오기가 만든 프로젝트(`importing`)는 실패 처리에서 바로 `purging` 으로 바꾼다. 가져오기 행은 `projectId` 를 비워 남긴다. 함께 지우면 작가가 실패한 이유를 볼 수 없다.
+
+내보내기가 끝나면 같은 프로젝트의 내보낸 EPUB 가운데 최근 5개만 남기고 나머지 파일을 15분 뒤로 잡아 `deleting` 으로 바꾼다. 받고 있던 다운로드가 끊기지 않게 하려는 것이다. 내보내기 행과 검증 요약은 남는다.
 
 ---
 
@@ -304,7 +352,7 @@ imports/_staging/{import_id}/fonts/{n}.{ext}
 화면 요구사항은 `docs/REQUIREMENTS.md` §5.1 에 있다. 구조상 중요한 것만 적는다.
 
 - 메타데이터와 내보내기는 모달이나 드로어로 열고 자기 라우트를 갖지 않는다. 챕터 맥락이 사라지지 않는다.
-- 미리보기 창은 현재 챕터를 `chapter-codec` + `browser-xml-adapter` 로 렌더해 샌드박스 iframe 에 넣는다. iframe 은 별도 출처(`preview.<eTLD+1>`)에서 서빙하고 `allow-scripts` 없는 `sandbox` 를 쓴다. 미리보기 출처의 CSP 는 모든 스크립트를 막는다(ADR-0013, §11).
+- 미리보기 창은 현재 챕터를 `chapter-codec` + `browser-xml-adapter` 로 렌더해 샌드박스 iframe 에 넣는다. iframe 은 별도 출처(`preview.<eTLD+1>`, 별도 Vercel 프로젝트)에서 서빙하고 `allow-scripts` 없는 `sandbox` 를 쓴다. 미리보기 출처의 CSP 는 모든 스크립트를 막는다(ADR-0013, §11).
 
 ---
 
@@ -312,45 +360,42 @@ imports/_staging/{import_id}/fonts/{n}.{ext}
 
 ### 7.1 비동기 파이프라인
 
-가져오기는 항상 비동기다(ADR-0006). 압축 업로드 상한은 **80 MB**, 파싱 중에는 압축 해제 상한(200 MB / 100배 / 항목 10 000개)이 걸린다.
+가져오기는 항상 비동기다(ADR-0021). 압축 업로드 상한은 **80 MB**, 파싱 중에는 압축 해제 상한(200 MB / 100배 / 항목 10 000개)이 걸린다.
 
 ```text
-브라우저                                      서버
-────────                                      ────
-0. POST import.create_upload({ client_sha256, byte_size })
-                                              @vercel/blob 클라이언트 토큰 발급:
-                                                pathname = imports/_staging/{import_id}/source.epub
-                                                allowOverwrite = false, addRandomSuffix = false
-                                                maximumSizeInBytes = 80MB, validUntil = now + 10분
-                                              INSERT imports (created_by, status='awaiting-upload', client_sha256)
-                                              { import_id, upload_token } 반환
-1. 토큰으로 Blob 에 .epub 바이트 PUT (경로·크기·만료는 Blob 이 집행)
-2. POST import.begin({ import_id })
-                                              올린 Blob 을 다시 스트리밍해 server_sha256 계산
-                                              불일치: UPDATE imports SET status='failed', upload_token_revoked=true,
-                                                      error='sha256 mismatch'. 파싱·작업자 없음.
-                                                      Blob 은 §5.3 조건 2로 정리 대상. 클라이언트에 409 + 구조화된 이유.
-                                              일치: 그 경로의 쓰기 토큰 무효화(사실상 불변)
-                                              멱등: (created_by, server_sha256)가 이 작가의 'done' 가져오기에
-                                                    맞으면 그 import_id 반환, 아니면 계속
-                                              비동기 작업자 시작
-3. import.status(import_id) 폴링 또는 SSE
-4. done → 가져오기 보고서(챕터, 딥링크 달린 경고)
+브라우저                     Convex                                   Vercel 작업자
+────────                     ──────                                   ─────────────
+1. import.requestUpload  →   동시 가져오기·프로젝트 수·용량 한도 확인, 크기 ≤ 80 MB
+   ({ byteSize, requestKey })  files(reserved), imports(awaiting-upload) 행 생성
+                             { importId, 올리기 주소(10분) } 반환
+2. 주소로 .epub PUT ─────────────► Vercel Blob (경로·크기·형식·만료는 Blob 이 집행)
+3. import.begin(importId) →  head() 로 크기·ETag 확인, files → stored
+                             imports → pending, 마감 함수 예약
+                             작업자 호출 action 예약          →       202 로 답하고 이어서 처리
+4. imports 행 구독       ←   status 갱신                      ←       단계마다 jobMutation
+5. done → 가져오기 보고서
 ```
 
-두 단계 업로드를 쓰는 이유는 ADR-0007 에 있다. 클라이언트가 Blob 에 바로 올려 서버가 80 MB 스트리밍을 하지 않고, 토큰이 경로·크기·만료를 묶어 남의 스테이징 Blob 을 덮을 수 없고, 서버 재해시가 업로드와 파싱 사이의 바이트 교체를 잡고, 멱등 키는 서버가 계산한 해시만 쓴다.
+호출 action 이 작업 토큰을 만들어 해시를 적고, 원문과 원본 EPUB 의 읽기 주소(작업 마감까지)를 작업자에게 보낸다. `import.begin` 을 다시 부르면 `awaiting-upload` 가 아닌 가져오기는 지금 상태를 그대로 돌려준다. 호출이 실패하면 action 이 한 번 더 부르고, 그래도 안 되면 `failed` 로 바꾼다. 작업자는 먼저 `jobMutation` 하나로 작업을 잡는다. `pending` 을 `parsing` 으로(내보내기는 `packaging` 으로) 바꾼 쪽만 일하고, 나머지는 "끝남"이라는 답을 받고 멈춘다. 그래서 두 번 불려도 하나만 일한다.
+
+- **올리기가 실패하면** 화면이 `import.cancel` 을 부른다. `awaiting-upload` 인 가져오기를 `failed` 로, 파일을 `deleting` 으로 바꾼다. 부르지 못하고 탭이 닫히면 버려진 업로드 정리가 약 2시간 안에 같은 일을 한다.
+- **`import.begin` 의 확인이 실패하면** 같은 길로 끝낸다. 파일이 아직 없을 때만 `awaiting-upload` 로 두고 다시 올리라고 답한다.
+- **프로젝트 수 한도**는 활성 프로젝트와 진행 중인 가져오기를 더해 센다. 새로 만들기, 되살리기, 가져오기 시작이 같은 도우미로 센다. 그래서 드러낼 때 한도를 넘지 않는다.
 
 ### 7.2 서버 단계
 
-단계마다 `imports.status` 를 갱신해 클라이언트가 진행을 그린다.
+작업자가 단계마다 `imports.progress.status` 를 갱신해 화면이 진행을 그린다.
 
 | # | 단계 | 동작 | 실패 모드 |
 |---|---|---|---|
-| 1 | **아카이브 스트림 열기** | 메모리로 스트림 압축 해제하며 세 상한 집행. 압축 해제 합계 ≤ 200 MB, 항목별 압축률 ≤ 100배, 항목 수 ≤ 10 000. 정규화한 경로가 아카이브 루트를 벗어나는 항목 거절. `mimetype` 항목과 `container.xml` 검사. | 하드 실패(ZIP 폭탄, 경로 탈출, 잘못된 container). |
+| 1 | **아카이브 스트림 열기** | 원본을 서명 주소로 읽으며 sha256 을 계산하고, ETag 가 등록한 값과 같은지 보고, 해시를 `jobMutation` 으로 적는다(§7.4). 그 다음 스트림으로 압축을 풀며 세 상한 집행. 압축 해제 합계 ≤ 200 MB, 항목별 압축률 ≤ 100배, 항목 수 ≤ 10 000. 정규화한 경로가 아카이브 루트를 벗어나는 항목 거절. `mimetype` 항목과 `container.xml` 검사. | 하드 실패(ETag 불일치, ZIP 폭탄, 경로 탈출, 잘못된 container). |
 | 2 | **패키지 읽기** | OPF 를 `fast-xml-parser`(`ignoreDeclaration: true`, `processEntities: false`, DTD 없음)로 파싱. `META-INF/encryption.xml` 에 난독화가 아닌 알고리즘이 있으면 "DRM-protected, cannot import" 하드 실패(ADR-0016). `remote-resources` 속성을 가진 매니페스트 항목 거절. EPUB 2 → 3 변환(§7.3). | 하드 실패. |
-| 3 | **챕터 변환** | 스파인의 XHTML 마다 `chapter-codec`(`node-xml-adapter`)으로 ProseMirror JSON 변환. 손실 노드는 `paragraph` 로 낮추고 경고. 미디어 오버레이, 고정 레이아웃 메타데이터, 스크립트 내용은 경고와 함께 제거. 변환 뒤 챕터마다 `validateShape(doc)`. `validateReferences` 는 5단계에서. | 챕터별 소프트 실패. |
-| 4 | **에셋 추출, 폰트 난독화 해제** | 매니페스트 항목을 `imports/_staging/{import_id}/...` 에 올림. `encryption.xml` 이 선언하면 IDPF·Adobe 폰트 난독화 해제. SVG 는 DOMPurify `USE_PROFILES: { svg: true, svgFilters: true }` 로 정화. 지원하지 않는 MIME 은 건너뛰고 경고. | 에셋별 소프트 실패. |
-| 5 | **저장** | Postgres 트랜잭션 하나. `projects`(`source_import_asset_id` 가 스테이징 `source.epub` 을 가리킴), `assets`(최종 경로 = 스테이징 경로), 그 다음 `validateReferences`, 그 다음 `chapters`(`doc_schema_version` 포함) 삽입. `imports.status='done'`. | 하드 실패, 트랜잭션 롤백. `imports/_staging/` 의 고아 Blob 은 매일 스위퍼가 정리. |
+| 3 | **챕터 변환** | 스파인의 XHTML 마다 `chapter-codec`(`node-xml-adapter`)으로 ProseMirror JSON 변환. 손실 노드는 `paragraph` 로 낮추고 경고. 미디어 오버레이, 고정 레이아웃 메타데이터, 스크립트 내용은 경고와 함께 제거. 변환 뒤 챕터마다 `validateShape(doc)`. | 챕터별 소프트 실패. |
+| 4 | **에셋 저장** | 프로젝트를 `importing` 으로 만든다. `encryption.xml` 이 선언하면 IDPF·Adobe 폰트 난독화 해제. SVG 는 DOMPurify `USE_PROFILES: { svg: true, svgFilters: true }` 로 정화. `jobAction` 에서 한 번에 100개까지 올리기 주소를 받아 Blob 에 올린다. 등록도 `jobAction` 이다. `head()` 로 확인한 뒤 mutation 이 파일을 `stored` 로 바꾸며 `assets` 행을 만든다. 지원하지 않는 MIME 은 건너뛰고 경고. | 에셋별 소프트 실패. |
+| 5 | **챕터 저장** | 챕터를 여러 `jobMutation` 으로 나눠 쓴다. 한 번에 약 2 MB 까지. 버전의 출처는 `import` 다. mutation 마다 `validateShape` 와 `validateReferences` 를 다시 돌고, 현재 본문과 `import` 버전 두 곳의 이미지 참조를 함께 적는다. | 하드 실패. |
+| 6 | **드러내기** | mutation 하나가 원본 EPUB 을 `source-epub` 에셋으로 붙이고, 표지가 있으면 `coverAssetId` 와 표지 참조를 적고, 프로젝트를 `active` 로, 가져오기를 `done` 으로 바꾼다. | 하드 실패. |
+
+하드 실패와 마감 초과는 같은 길을 간다. `imports.progress.status='failed'` 로 바꾸며 이유를 적고 `projectId` 를 비운다. `importing` 프로젝트가 있으면 `purging` 으로 바꾸고, 원본 파일을 `deleting` 으로 바꾼다. 작업자가 늦게 올린 파일도 `files` 행이 먼저 있으므로 같은 정리에 걸린다. 작가는 만들다 만 프로젝트를 보지 못한다.
 
 ### 7.3 EPUB 2 → 3 내부 승격
 
@@ -358,15 +403,20 @@ imports/_staging/{import_id}/fonts/{n}.{ext}
 
 ### 7.4 중복 클릭과 재시도
 
-작가가 "업로드"를 두 번 누르면 `import.create_upload` 두 번이 각각 다른 `import_id` 와 경로를 돌려준다. 두 업로드가 끝나고 두 `import.begin` 이 같은 `server_sha256` 을 계산한다.
+**두 번 누르기**는 요청 키가 막는다. 브라우저는 파일을 한 번 고를 때 `requestKey` 를 하나 만든다. 같은 키로 `import.requestUpload` 를 다시 부르면 새 행을 만들지 않고 앞의 `importId` 를 돌려준다. 아직 `awaiting-upload` 면 같은 파일의 올리기 주소도 새로 준다.
 
-- `imports SET server_sha256 = …` 을 먼저 한 쪽이 이긴다.
-- 다른 쪽은 부분 유일 제약 `unique(created_by, server_sha256) WHERE server_sha256 IS NOT NULL` 에 걸린다. 위반을 잡아 두 번째 행을 `status='failed'`, `error='duplicate of <first_import_id>'` 로 표시하고(Blob 은 정리 대상) 첫 행의 `import_id` 를 돌려준다. 작가에게는 가져오기가 하나로 보인다.
-- 첫 가져오기가 아직 끝나지 않았으면 두 번째 클라이언트는 돌려받은 `import_id` 로 첫 가져오기의 상태를 폴링한다.
+**같은 파일을 따로 골라 올린 경우**는 가져오기 행이 둘 생기고 작업자의 첫 단계가 하나로 정리한다.
+
+- 해시는 작업자가 Blob 에서 읽은 바이트로 계산한다. 클라이언트가 보낸 값을 쓰지 않는다.
+- 작업자가 해시를 적는 mutation 이 같은 작가의 **진행 중인** 다른 가져오기에 같은 해시가 있는지 본다. 있으면 뒤에 온 가져오기를 `duplicate` 로 바꿔 `duplicateOf` 에 앞의 id 를 적고, 그 파일을 `deleting` 으로 바꾸고, 작업자에게 멈추라고 답한다. 아직 아무 내용도 쓰지 않은 때다.
+- 화면은 `duplicateOf` 를 따라가 앞의 가져오기를 구독한다. 작가에게는 가져오기가 하나로 보인다. 밀려난 내보내기와 같은 방식이다(§10.3).
+- 확인과 기록이 한 mutation 이라 두 작업자가 동시에 와도 하나만 남는다.
+- 끝났거나 실패한 가져오기는 막지 않는다. 직렬화기 버그를 고친 뒤 같은 파일을 다시 가져올 수 있어야 한다(`docs/REQUIREMENTS.md` §5.3).
+- 같은 `importId` 로 `import.begin` 을 두 번 부르는 경우는 §7.1 이 막는다.
 
 ### 7.5 원본 EPUB 보관
 
-가져온 원본 `.epub` 은 프로젝트가 살아 있는 동안 스테이징 경로 `imports/_staging/{import_id}/source.epub` 에 남는다. `kind='source-epub'` 인 `assets` 행이 가리키므로 스위퍼는 건드리지 않는다. 프로젝트가 지워질 때만 지운다. 소프트 삭제 때 이 에셋의 `deleted_at` 도 설정되어 RLS 가 숨기고, 영구 삭제 뒤 나머지 프로젝트와 같은 수명주기로 정리된다(D16 에서 런북에 명시할 것).
+가져온 원본 `.epub` 은 `kind='source-epub'` 에셋으로 프로젝트가 살아 있는 동안 남는다. 휴지통에 있는 동안에도 남고, 영구 삭제 때 프로젝트와 함께 지운다.
 
 ---
 
@@ -374,37 +424,36 @@ imports/_staging/{import_id}/fonts/{n}.{ext}
 
 ### 8.1 업로드 흐름
 
-`.epub` 가져오기와 다른 흐름이다.
-
 ```text
-1. POST asset.create_upload({ project_id, kind, content_type, byte_size, client_sha256 })
-     assertOwnership(user, project_id)
-     kind ∈ {cover, image, font}
-     content_type 허용 목록:
-       image: image/png|jpeg|webp|gif|svg+xml
-       cover: image/png|jpeg|webp 만
-       font:  font/woff2(eot/ttf/otf 불가)
-     byte_size 상한: image ≤ 10 MB, cover ≤ 10 MB, font ≤ 2 MB
-     토큰 범위: projects/{project_id}/{kind}/{id}, allowOverwrite=false, 만료 10분
-2. 토큰으로 Blob 에 PUT
-3. POST asset.finalize({ asset_id })
-     바이트 재해시 → sha256 확인
-     Content-Type 이 아니라 매직 바이트로 판별:
+1. asset.requestUpload({ projectId, kind, contentType, byteSize })   -- ownerAction
+     getOwned(project), 종류별 형식 허용 목록과 크기 상한, 총 저장 한도 확인
+       image: PNG, JPEG, WebP, GIF, SVG   ≤ 10 MB
+       cover: PNG, JPEG, WebP 만          ≤ 10 MB
+       font:  WOFF2 만(EOT, TTF, OTF 불가) ≤ 2 MB
+     files(reserved) 행 생성 → { fileId, 올리기 주소(10분) }
+2. 주소로 Blob 에 PUT
+3. asset.register({ projectId, fileId })                             -- ownerAction
+     getOwned(project). 그 프로젝트의 reserved 파일인지 확인. 종류는 예약할 때 적은 값을 쓴다
+     head() 로 크기와 ETag 확인, 앞 1 MB 를 읽어 매직 바이트로 형식 판별:
        PNG 89 50 4E 47 · JPEG FF D8 FF · WebP RIFF…WEBP · GIF GIF87a/GIF89a · WOFF2 77 4F 46 32
-       SVG 는 XML 로 파싱되어야 하고 DOMPurify 로 정화
-     래스터는 헤더만 디코드해 width*height > 50MP 면 거절(압축 해제 폭탄 방어)
-     SVG 는 DOMPurify(USE_PROFILES:{svg:true, svgFilters:true}) 후 재직렬화하고,
-       깨끗한 바이트를 서버 서비스 자격 증명으로 새 경로
-       projects/{project_id}/images/{asset_id}-sanitized.svg 에 쓴다. 원래 경로는 같은 트랜잭션에서 지운다.
-     업로드 토큰 무효화. 모든 검사를 통과한 뒤에만 정화된 경로를 가리키는 assets 행 INSERT
+     래스터는 헤더의 width*height > 50MP 면 거절(압축 해제 폭탄 방어). 앞 1 MB 에 크기가 없어도 거절
+     통과하면 mutation 하나가 files → stored, assets 행 INSERT
+     실패하면 files → deleting, 이유를 돌려준다
 ```
+
+- 확인은 정해진 위치의 바이트만 읽는 순수 함수다. 이미지를 디코드하지 않는다.
+- **SVG** 는 DOM 으로 열어야 한다. 신뢰할 수 없는 파일을 Blob 자격 증명 옆에서 열지 않으려고 작업자에게 맡긴다. 등록 action 이 정화본을 둘 `files` 행을 하나 더 예약하고, 작업자의 정화 주소에 원본의 읽기 주소와 정화본의 올리기 주소를 보내고 답을 기다린다. 작업자는 DOMPurify(`USE_PROFILES: { svg: true, svgFilters: true }`)로 정화해 올린다. 등록 action 이 `head()` 로 확인하고, 등록 mutation 은 정화본을 에셋으로 만들고 원본을 `deleting` 으로 바꾼다. 작업자가 30초 안에 답하지 않으면 두 파일을 모두 `deleting` 으로 바꾸고 실패를 돌려준다.
+- 그래서 `assets` 행이 있으면 언제나 확인을 마친 파일이다. 확인 중인 상태를 따로 두지 않는다.
+- 이미 등록된 `fileId` 로 다시 부르면 만들어 둔 에셋 id 를 돌려준다. `uploadFileId` 로 찾으므로 원본 행이 없어진 SVG 도 같다.
+- **폰트는 작가가 지운다.** 참조를 세지 않아 고아 정리 대상이 아니다. `asset.removeFont` 가 에셋 행을 지우고 파일을 1시간 뒤로 잡아 `deleting` 으로 바꾼다. 진행 중인 내보내기가 읽고 있을 수 있기 때문이다.
 
 ### 8.2 에셋 서빙
 
-- 편집기는 서명된 Blob URL(15분 TTL, 내보내기와 같음)로 에셋을 읽는다.
-- 에셋은 편집기 출처에서 서빙하지 않는다. 별도 eTLD+1 인 `assets.<eTLD+1>` 를 거치고, 모든 응답에 `X-Content-Type-Options: nosniff` 와 `Cross-Origin-Resource-Policy: cross-origin` 을 붙인다. 폴리글롯 파일이 편집기 출처에서 스크립트로 해석되지 않는다.
-- **폰트**는 `Content-Disposition: attachment` 없이 서빙한다(`@font-face` 가 깨지므로). 대신 CORP `cross-origin` 과 명시적 `Access-Control-Allow-Origin: https://preview.<eTLD+1>`(`Vary: Origin`)로 미리보기 iframe 이 폰트를 읽게 한다. 이미지는 같은 CORP 헤더를 쓰고 `<img>` no-CORS 로드는 ACAO 없이 동작한다.
-- ACAO 허용 목록은 `assets.<eTLD+1>/.well-known/...` 정책 파일로 정의해 감사 가능하게 둔다(ADR-0013).
+- 편집기와 미리보기는 서명된 Blob 주소(15분)로 에셋을 읽는다(§5.3).
+- 에셋 출처는 `<store-id>.private.blob.vercel-storage.com` 이다. 편집기와 다른 사이트라 폴리글롯 파일이 편집기 출처에서 스크립트로 해석되지 않는다(ADR-0013). 응답 헤더는 Blob 이 정한다.
+- 우리가 기대하는 헤더는 셋이다. `X-Content-Type-Options: nosniff`, 스크립트를 막는 `Content-Security-Policy`, 폰트를 미리보기 iframe 이 읽게 하는 `Access-Control-Allow-Origin`. **공개 주소에서는 셋 다 보았지만 서명된 비공개 주소에서는 아직 확인하지 못했다**(ADR-0020). 하나라도 없으면 파일을 내주는 Vercel 프로젝트를 따로 두고 헤더를 직접 붙인다.
+- 미리보기 CSP 의 `img-src` 와 `font-src` 에는 `assets.<eTLD+1>` 대신 이 저장소의 출처 하나만 적는다. `*.blob.vercel-storage.com` 으로 넓히지 않는다.
+- 내려받는 파일 이름은 경로에서 나와 책 제목이 아니다. 제목을 경로에 넣지 않는다. 주소와 로그에 원고 정보가 남기 때문이다. 화면이 이름을 붙이는 방법은 Phase 4 에서 정한다.
 
 ---
 
@@ -415,25 +464,27 @@ imports/_staging/{import_id}/fonts/{n}.{ext}
 ```text
 ProseMirror 변경 → 로컬 대기 문서 → 디바운스 800 ms 또는 마지막 저장 후 8 s 마감
                                           ↓
-                       chapter.save({ chapter_id, doc, base_version })
-                                          ↓ 서버
-                       BEGIN
-                       UPDATE chapters
-                          SET doc=?, version=version+1, updated_at=now(), word_count=?
-                        WHERE id=? AND version=:base_version
-                       RETURNING version
-                       -- 0행 → 409 stale, 클라이언트가 최신을 받음
-                       INSERT chapter_autosaves (chapter_id, doc, doc_schema_version, source='autosave')
-                       COMMIT
+                       chapter.save({ chapterId, doc, baseVersion })
+                                          ↓ mutation 하나
+                       getOwned(chapter)
+                       현재 버전(supersededAt 없음)을 읽음
+                       현재 version ≠ baseVersion → { stale: true, version } 반환
+                       validateShape, validateReferences
+                       chapterBodies INSERT(doc)
+                       현재 버전에 supersededAt 기록
+                       chapterVersions INSERT(version+1, source='autosave', bodyId)
+                       이미지 참조 색인 갱신, projectVersion +1
                                           ↓
                        툴바 표시 "Saved · 2 s ago"
 ```
 
-챕터마다 따로 저장한다. 한 챕터의 실패가 다른 챕터를 막지 않는다. 메타데이터와 표지는 같은 패턴의 `project.save` 로 저장한다.
+챕터마다 따로 저장한다. 한 챕터의 실패가 다른 챕터를 막지 않는다. 메타데이터와 표지는 `project.save` 로 따로 저장한다.
+
+편집기는 본문을 구독하지 않는다. 열 때 한 번 읽고 그 뒤에는 현재 버전 번호만 구독한다. 본문을 구독하면 저장할 때마다 방금 보낸 본문을 다시 받는다.
 
 ### 9.2 동시성과 복구 제안
 
-- **낙관적 동시성**은 단조 증가 `chapters.version` 으로 한다(ADR-0010). 클라이언트는 불러온 값을 보내고 서버의 UPDATE 는 `version=:base_version` 일 때만 원자적으로 올린다. 0행이면 409 다. UI 는 파괴적이지 않은 배너를 띄운다. "This chapter changed in another tab. Reload to continue or keep editing locally and merge." `updated_at` 은 동시성 토큰으로 쓰지 않는다.
+- **낙관적 동시성**은 챕터마다 단조 증가하는 `chapterVersions.version` 으로 한다(ADR-0010). 클라이언트는 불러온 값을 보내고, 서버는 현재 값과 같을 때만 새 버전을 더한다. 다르면 쓰지 않고 오래된 저장이라고 답한다. 두 저장이 동시에 와도 mutation 트랜잭션이 하나만 통과시킨다. UI 는 파괴적이지 않은 배너를 띄운다. "This chapter changed in another tab. Reload to continue or keep editing locally and merge." 시각은 동시성 토큰으로 쓰지 않는다.
 - **IndexedDB 복구 버퍼.** 대기 문서를 ProseMirror 트랜잭션(편집)마다 기반 `version` 과 함께 IndexedDB 에 비춘다. 다시 열 때 로컬 `version` 과 서버 `version` 이 다르면 "Restore unsaved changes from 14:32?" 를 묻는다. 판단은 순수 함수 `shouldOfferRestore({ localDoc, localVersion, localTs, serverDoc, serverVersion }) → boolean` 이 하며 아래 결정표가 그대로 테스트 케이스가 된다.
 
 | localDoc | localVersion | serverDoc | serverVersion | 판단 |
@@ -442,37 +493,40 @@ ProseMirror 변경 → 로컬 대기 문서 → 디바운스 800 ms 또는 마�
 | 있음 | null | 있음 | 아무 값 | `true`(한 번도 저장되지 않은 편집, 가장 강한 경우) |
 | 있음 | V | 있음 | V | `false`(동기화됨, 저장 안 된 편집 없음) |
 | 있음 | V | 있음 | V(값은 같지만 로컬 문서가 서버 문서와 다름) | `true`(마지막 저장 이후 저장 안 된 편집) |
-| 있음 | V | 있음 | V+k(서버가 앞섬) | `true` + "다른 탭·기기가 더 새 변경을 저장했다" 알림. 복원은 `source='manual'` 자동 저장 기록을 새로 남겨 로컬 작업을 잃지 않게 한다 |
+| 있음 | V | 있음 | V+k(서버가 앞섬) | `true` + "다른 탭·기기가 더 새 변경을 저장했다" 알림. 복원은 `source='manual'` 버전을 새로 남겨 로컬 작업을 잃지 않게 한다 |
 | 있음 | V | 있음 | V−k(단조 증가에서는 불가능) | `true` + 구조화된 이상 로그. UX 는 V+k 와 같게 |
 | 있음 | V | null(서버 행 없음) | — | `true` + "다른 기기에서 프로젝트가 삭제되었다. 새 프로젝트로 복원할까?" |
 
 ### 9.3 서버 측 문서 검사
 
-클라이언트는 `jsonb` 에 무엇이 들어갈지 믿을 수 없다. 검사는 매 저장마다 돌고, 가져오기 3단계 출력에도 같은 검사기가 돌아 모든 경로가 모인다(§15 #19). 검사는 `chapter-codec` 을 순수하게 두려고 모양 검사와 참조 검사 두 단계로 나뉜다(ADR-0004). 용어집의 검증(epubcheck)과 다르다.
+클라이언트가 보낸 본문은 믿을 수 없다. 검사는 매 저장마다 돌고, 가져오기 3단계 출력에도 같은 검사기가 돌아 모든 경로가 모인다(§15 #19). 검사는 `chapter-codec` 을 순수하게 두려고 모양 검사와 참조 검사 두 단계로 나뉜다(ADR-0004). 용어집의 검증(epubcheck)과 다르다.
 
 **A 단계, 모양 검사 — `chapter-codec.validateShape(doc)`(순수).** `chapter.save`, `project.save`, 가져오기 3단계 출력에 돈다.
 
 - **스키마 집행** — §5.4 밖의 노드·마크 타입을 거절한다. 모르는 타입이 조용히 왕복하지 않는다.
-- **속성 허용 목록(모양만)** — `link.href` 는 `^(https?:|mailto:)`(대소문자 무시)여야 한다. `javascript:`, `data:` 등은 거절. `image.src` 는 문법상 유효한 UUID 여야 한다(다른 테이블 소속 여부는 B 단계).
-- **상한** — 직렬화 JSON ≤ 2 MB, 중첩 깊이 ≤ 32, 텍스트 합계 ≤ 250 000자. 넘으면 거절하고 UI 가 챕터를 나누라고 안내.
+- **속성 허용 목록(모양만)** — `link.href` 는 `^(https?:|mailto:)`(대소문자 무시)여야 한다. `javascript:`, `data:` 등은 거절. `image.src` 는 비어 있지 않은 문자열이어야 한다(실제 에셋인지는 B 단계).
+- **상한** — 직렬화 JSON ≤ UTF-8 1 000 000바이트, 중첩 깊이 ≤ 32, 텍스트 합계 ≤ 250 000자. 넘으면 거절하고 UI 가 챕터를 나누라고 안내.
 - **프로토타입 오염 방어(구체 계약)** — 파서는 이름이 `__proto__`, `constructor`, `prototype` 인 키를 값 타입, 컨테이너가 배열인지 객체인지와 상관없이 모든 깊이에서 무조건 제거한다. 출력 객체는 `Object.create(null)` 뿌리라 오염된 `Object.prototype` 을 상속하지 않는다. 반드시 실패해야 하는 테스트 입력:
   - `{"attrs": {"__proto__": {"polluted": true}}}`
   - `{"content": [{"attrs": {"constructor": {"prototype": {"x": 1}}}}]}`
   - `[{"__proto__": [{"foo": 1}]}]`(배열 컨테이너)
   - `{"attrs": {"prototype": {"y": 2}}}`(평범한 객체의 문자열 키 prototype)
+- **유니코드** — 짝이 없는 서로게이트가 든 문자열은 거절한다. Convex 가 저장하지 못한다.
 - **루비·각주 무결성** — `footnote` 마크 id 는 같은 문서의 `footnote_block` 을 가리켜야 한다. 고아 참조는 거절.
 
-**B 단계, 참조 검사 — `chapter-ops.validateReferences(doc, project_id)`(DB 조회).** `validateShape` 뒤에 돈다.
+**B 단계, 참조 검사 — `chapter-ops.validateReferences(doc, projectId)`(DB 조회).** `validateShape` 뒤에 돈다.
 
-- 모든 `image.src` UUID 를 `assets.project_id = project_id AND assets.kind IN ('image','cover')` 인 행과 대조한다. 고아 참조는 거절.
-- 가져오기에서는 5단계 트랜잭션 안에서 `assets` 삽입 뒤, `chapters` 삽입 전에 돈다. 실패하면 롤백.
-- `chapter.save` 에서는 저장 트랜잭션 안에서 UPDATE 의 `RETURNING` 뒤에 돈다. 실패하면 롤백하고 고아 참조 목록을 구조화된 오류로 돌려준다.
+- 모든 `image.src` 를 `normalizeId` 로 `assets` 의 id 인지 확인하고, 같은 프로젝트의 `image` 나 `cover` 인지 대조한다. 고아 참조는 거절.
+- 가져오기에서는 에셋을 먼저 등록하고 챕터를 쓰는 `jobMutation` 안에서 돈다(§7.2).
+- `chapter.save` 에서는 저장 mutation 안에서 쓰기 전에 돈다. 실패하면 아무것도 쓰지 않고 고아 참조 목록을 구조화된 오류로 돌려준다.
 
-Postgres 에 커밋된 모든 문서는 두 단계를 통과했다.
+Convex 에 저장된 모든 본문은 두 단계를 통과했다.
 
 ### 9.4 단계별 보존
 
-`autosave-retention-sweeper` 가 매일 집행한다. 정책 수치는 `docs/REQUIREMENTS.md` §5.5 에 있다(최근 1시간 전부, 24시간은 시간당 하나, 7일은 하루 하나, `manual`·`pre-import-overwrite` 는 지우지 않음).
+정리 작업이 한 시간에 한 번 집행한다(§5.7). 정책 수치는 `docs/REQUIREMENTS.md` §5.5 에 있다(최근 1시간 전부, 24시간은 시간당 하나, 7일은 하루 하나, `manual`·`import`·`pre-import-overwrite` 는 지우지 않음).
+
+나이는 `savedAt` 이 아니라 `supersededAt` 부터 세고, 구간마다 가장 먼저 밀려난 버전을 남긴다(ADR-0023). 현재 버전은 언제나 남는다. 밀려난 지 1시간이 안 된 버전도 모두 남아 진행 중인 내보내기가 읽을 수 있다.
 
 ---
 
@@ -481,41 +535,40 @@ Postgres 에 커밋된 모든 문서는 두 단계를 통과했다.
 ### 10.1 비동기 파이프라인(가져오기와 같은 모양)
 
 ```text
-브라우저                                      서버
-────────                                      ────
-1. 내보내기 대화상자에서 옵션 선택(include_drafts, validate)
-2. POST export.begin(project_id, options)
-                                              projects.project_version 을 읽어 새 행의 base_project_version 으로
-                                              멱등 키 = sha256(project_id, base_project_version, options)
-                                              같은 키 → 기존 export_id, 새 키 → §10.3 밀어내기 규칙
-3. export.status(export_id) 폴링 또는 SSE
-4. done → 서명된 다운로드 URL + 검증 요약
+브라우저                        Convex                                    Vercel 작업자
+────────                        ──────                                    ─────────────
+1. 옵션 선택(includeDrafts, validate)
+2. export.begin(projectId, options) → 멱등·밀어내기 판단(§10.3), 하루 한도 확인
+                                exports 행에 projectVersion 과 챕터 버전 목록 기록
+                                마감 함수와 작업자 호출 예약    →          202 로 답하고 이어서 처리
+3. exports 행 구독          ←   status 갱신                    ←          단계마다 jobMutation
+4. done → 서명된 다운로드 주소 + 검증 요약
 ```
 
 ### 10.2 서버 단계
 
 | # | 단계 | 모듈 | 메모 |
 |---|---|---|---|
-| 1 | **읽기** | `project-store` | 읽기 전용 트랜잭션이 project, chapters, assets 를 스냅샷. RLS 가 소유권 집행. |
-| 2 | **챕터 직렬화** | `chapter-codec`(`node-xml-adapter`). 먼저 `chapter-migrations` 가 오래된 `doc_schema_version` 문서를 이전 | 미리보기와 같은 코드 경로. |
-| 3 | **패키징** | `epub-build` | `container.xml`, OPF3(매니페스트, 스파인, Dublin Core), `nav.xhtml`(목차, 랜드마크) 합성. Blob 에서 이미지·폰트를 가져옴. 초안 챕터는 옵션이 꺼져 있으면 스파인·목차에서 뺌. |
+| 1 | **읽기** | `jobQuery` | `exports.chapters` 에 적힌 버전의 본문을 나눠 읽는다. 한 번에 약 4 MB 까지. |
+| 2 | **챕터 직렬화** | `chapter-codec`(`node-xml-adapter`). 먼저 `chapter-migrations` 가 오래된 문서를 이전 | 미리보기와 같은 코드 경로. |
+| 3 | **패키징** | `epub-build` | `container.xml`, OPF3(매니페스트, 스파인, Dublin Core), `nav.xhtml`(목차, 랜드마크) 합성. 이미지·폰트는 `jobAction` 이 준 읽기 주소로 Blob 에서 하나씩 흘려 읽는다. 초안 챕터는 옵션이 꺼져 있으면 스파인·목차에서 뺀다. |
 | 4 | **압축** | `epub-zip` | `mimetype` 이 첫 항목, STORED(무압축, extra field 없음), 나머지는 DEFLATE. |
-| 5 | **검증** | `epub-validate` | `sha256(buffer)` 로 `validation_results` 캐시 조회(서버 내부 전용, 클라이언트는 자기 `export_id` 로만 검증 결과를 봄). 없으면 프로젝트별 하루 상한(기본 50) 안에서 epubcheck 실행. 상한에 걸리면 status `done`, 검증 `'skipped-rate-limited'`. 옵션이 꺼져 있으면 건너뜀(`'skipped-by-user'`). |
-| 6 | **저장과 반환** | `asset-store`, `project-store` | 버퍼를 `projects/{id}/exports/{ts}-{asset_id}.epub` 에 올림. `assets` 행 삽입. `exports.status='done'`. 서명된 다운로드 URL(15분 TTL) 반환. |
+| 5 | **검증** | `epub-validate` | 결과물의 sha256 으로 `validationResults` 캐시 조회(작업자만 볼 수 있고 작가는 자기 내보내기로만 결과를 본다). 없으면 프로젝트별·작가별 하루 상한 안에서 epubcheck 실행. 상한에 걸리면 `'skipped-rate-limited'`, 옵션이 꺼져 있으면 `'skipped-by-user'`, 러너가 죽거나 시간을 넘기면 한 번 더 시도한 뒤 `'failed-to-run'`. 어느 경우든 내보내기는 끝난다. |
+| 6 | **저장** | `jobMutation` | `jobAction` 에서 결과물 크기만큼의 올리기 주소를 받아 PUT 한 번으로 Blob 에 올린다. 크기에 상관없이 나눠 올리지 않는다(ADR-0020). `jobAction` 이 `head()` 로 확인한 뒤 mutation 하나가 밀려났는지 확인하고, 파일을 `stored` 로 바꾸고, `assets` 행을 만들고, `status='done'` 으로 바꾼다. |
 
 ### 10.3 동시성과 멱등성
 
 ADR-0011 의 요약.
 
-- **멱등 키** = `sha256(project_id, base_project_version, options)`. `project_version` 은 챕터·메타데이터 저장마다 오르는 프로젝트 단위 카운터다(`chapters.version` 과 별개).
-- **스냅샷 읽기.** `base_project_version = V` 에서 시작한 내보내기는 그 스냅샷만 읽는다. 진행 중 편집은 결과물에 영향이 없다.
+- **같은 요청의 기준**은 `(projectId, baseProjectVersion, options)` 다. `projectVersion` 은 챕터·메타데이터 저장마다 오른다(챕터의 `version` 과 별개).
+- **스냅샷.** `export.begin` 이 한 트랜잭션에서 챕터 순서, 제목, 현재 버전 id 를 적는다. 버전의 본문은 불변이라 도중에 저장해도 결과물에 영향이 없다. 메타데이터는 같은 순간의 값을 함께 적는다.
 - **프로젝트당 진행 중 하나.** 진행 중일 때 두 번째 `export.begin` 이 오면
-  - 같은 `base_project_version` 과 같은 `options` → 기존 `export_id` 반환(새 작업 없음).
-  - 다른 `base_project_version` 또는 다른 `options` → 진행 중 내보내기를 `'superseded'` 로 바꾸고 새 내보내기를 시작. `INSERT … ON CONFLICT (project_id) WHERE status IN ('pending','packaging','validating') DO UPDATE SET status='superseded', supplanted_by=:new_id RETURNING …` 다음에 새 `INSERT` 하나로 구현할 수 있다.
-- **밀려났을 때 작업자 동작.** 작업자는 단계마다 `exports.status` 를 확인하고 `'superseded'` 를 보면 6단계 전에 멈춘다. Blob 업로드도, `assets` 행도, 고아 결과물도 없다. 경합으로 6단계를 이미 커밋했다면 같은 트랜잭션 안의 바로 다음 확인이 업로드와 `assets` 행을 롤백한다. 그래서 밀려난 내보내기의 `asset_id` 는 언제나 `NULL` 이다.
-- **상태 조회.** 끝난 내보내기에 `export.status` 를 부르면 새 서명 URL(15분 TTL)을 발급한다. 밀려난 내보내기는 `{ status: 'superseded', supplanted_by: <new_export_id> }` 를 돌려준다.
-- **클라이언트 계약.** 밀려난 내보내기를 폴링하던 클라이언트는 진행 UI 를 `supplanted_by` 로 **자동으로 옮겨** 계속 폴링해야 한다. 작가에게는 두 번째 클릭이 첫 번째를 흡수한 하나의 진행으로 보인다.
-- **중복 클릭.** 같은 `base_project_version` 과 `options` 로 빠르게 두 번 부르면 키가 같아 두 번째가 첫 번째 `export_id` 를 받는다. 밀어내기는 일어나지 않는다.
+  - 같은 버전과 같은 옵션 → 기존 id 반환(새 작업 없음).
+  - 다른 버전 또는 다른 옵션 → 같은 mutation 에서 앞의 것을 `'superseded'` 로 바꾸고 `supplantedBy` 에 새 id 를 적고 새 내보내기를 시작한다.
+- **밀려났을 때 작업자 동작.** 밀려난 작업의 `jobQuery`·`jobMutation` 은 예외 대신 밀려났다고 답하고 작업자는 멈춘다. `assets` 행은 만들어지지 않는다. 이미 올린 파일은 `reserved` 로 남아 버려진 업로드로 정리된다(§5.7). 그래서 밀려난 내보내기에는 `assetId` 가 없다.
+- **클라이언트 계약.** 밀려난 내보내기를 구독하던 화면은 `supplantedBy` 로 **자동으로 옮겨** 간다. 작가에게는 두 번째 클릭이 첫 번째를 흡수한 하나의 진행으로 보인다.
+- **다운로드 주소.** 끝난 내보내기의 주소는 누를 때마다 새로 서명한다(15분).
+- **크기.** 내보낸 EPUB 에 따로 정한 상한은 없다. 작가의 총 저장 한도와 작업자의 메모리·실행 시간이 실제 한계다.
 
 ---
 
@@ -526,20 +579,22 @@ ADR-0011 의 요약.
 | ZIP 폭탄·압축 해제 증폭 | 스트림 압축 해제. 압축 해제 합계 > 200 MB, 또는 항목 압축률 > 100배, 또는 항목 > 10 000 이면 거절. `42.zip` 픽스처로 테스트. |
 | ZIP 항목 경로 탈출 | 정규화한 경로에 `..` 가 있거나 아카이브 루트를 벗어나면 거절. |
 | XXE·billion laughs·외부 엔티티 | 모든 XML 을 `fast-xml-parser`(`ignoreDeclaration: true`, `processEntities: false`)로 파싱. DTD 미지원. 악성 `<!DOCTYPE>` 입력은 예외를 던져야 함(단위 테스트). |
-| SVG 를 통한 XSS | 저장 전 모든 SVG 를 DOMPurify `USE_PROFILES: { svg: true, svgFilters: true }` 로 정화. 편집기 업로드는 정화본을 새 경로에 씀(§8.1). 래스터화는 편집증 모드용 선택지. |
-| 미리보기 iframe XSS | 미리보기는 별도 Vercel 프로젝트, 별도 eTLD+1(`preview.<eTLD+1>`). iframe `sandbox` 에 `allow-scripts` 없음. 편집기 세션 쿠키는 편집기 eTLD+1 범위라 미리보기에서 읽을 수 없음. CSP 는 ADR-0013 참고(`img-src`/`font-src` 를 `'self' https://assets.<eTLD+1> data: blob:` 로 좁혀 `validateShape` 를 우회한 문서의 추적 픽셀도 막음). |
+| SVG 를 통한 XSS | 저장 전 모든 SVG 를 DOMPurify `USE_PROFILES: { svg: true, svgFilters: true }` 로 정화. 편집기 업로드는 작업자가 정화하고 정화본만 에셋이 됨(§8.1). 래스터화는 편집증 모드용 선택지. |
+| 미리보기 iframe XSS | 미리보기는 별도 Vercel 프로젝트, 별도 eTLD+1(`preview.<eTLD+1>`). iframe `sandbox` 에 `allow-scripts` 없음. 편집기의 세션 토큰은 편집기 출처에 있어 미리보기에서 읽을 수 없음. CSP 는 ADR-0013 참고. `img-src`/`font-src` 는 이 배포의 에셋 출처 하나로 좁혀(§8.2) `validateShape` 를 우회한 문서의 추적 픽셀도 막음. |
 | 매니페스트 원격 URL(SSRF) | 가져오기 2단계에서 거절. 서버는 외부 URL 을 가져오지 않음. |
 | DRM 우회 시도 | 난독화가 아닌 알고리즘의 `encryption.xml` 은 거절. DRM 을 파헤치거나(우회 시도) 떼지 않음(ADR-0016). |
-| 다중 테넌트 격리 | 모든 서버 함수에서 `assertOwnership(user, project_id)`. 다층 방어로 Postgres RLS(§5.2, ADR-0008). |
-| Blob 권한 | 모든 Blob 비공개. 서버 함수가 인증된 세션에 묶인 15분 서명 URL 을 돌려줌. 경로만으로는 보안 경계가 아님. 15분 서명 URL 은 MVP 에서 bearer 토큰으로 받아들임(`docs/REQUIREMENTS.md` §6). |
-| Blob 직접 업로드 토큰 | 토큰은 특정 경로, 최대 크기, 덮어쓰기 금지, 무작위 접미사 금지, 10분 만료로 묶임. 서버가 업로드 뒤 재해시하고 파싱 전에 쓰기 토큰 무효화(TOCTOU 방어). 멱등 키는 서버 해시만(ADR-0007). |
-| 서버 측 ProseMirror 문서 검사 | 매 저장과 가져오기 3단계 출력에 `validateShape`, 그 뒤 `validateReferences`(§9.3). 노드·마크 허용 목록, `link.href` 스킴 허용 목록, `image.src` 는 같은 프로젝트 에셋의 UUID, 2 MB / 깊이 32 / 25만 자 상한, 프로토타입 오염 안전 파싱. |
-| 편집기 에셋 업로드 검사 | 매직 바이트 판별, MIME 허용 목록, 종류별 크기 상한, 래스터 50 MP 상한, SVG DOMPurify(§8.1). 별도 `assets.<eTLD+1>` 출처에서 `nosniff` 로 서빙(§8.2). |
-| epubcheck JVM 격리 | `epubcheck-runner` 는 DB 자격 증명, Blob 쓰기 토큰 없이 `NODE_OPTIONS`·함수 환경으로 외부 네트워크를 끈 별도 함수. RPC 로 버퍼를 받아 이슈를 돌려줌(ADR-0012). |
-| 계정 단위 남용 | 활성 프로젝트, 동시 가져오기, 하루 내보내기, 총 Blob 바이트, 하루 epubcheck 실행에 작가 단위 상한(`docs/REQUIREMENTS.md` §7). epubcheck 는 프로젝트별·작가별 상한을 함께 걸어 프로젝트를 많이 만들어 우회할 수 없음. |
+| 다중 테넌트 격리 | 모든 공개 함수가 소유자 래퍼와 `getOwned` 를 거침(§5.2, ADR-0019). 데이터베이스가 대신 막아 주지 않으므로 감사 테스트와 함수별 거부 테스트가 필수(§12.1). |
+| 파일 권한 | 저장소가 비공개라 서명 없는 주소로는 읽지 못함. 소유를 확인한 뒤 파일 하나의 15분 주소만 돌려줌. 15분 주소는 MVP 에서 bearer 토큰으로 받아들임(`docs/REQUIREMENTS.md` §6). |
+| 파일 직접 업로드 | 올리기 주소가 경로, 형식, 크기, 만료, 덮어쓰기 금지를 묶고 Blob 이 집행함. 등록할 때 크기, ETag, 매직 바이트를 다시 확인함. 신고한 크기는 주소를 내줄 때부터 한도에 셈. 등록되지 않은 파일은 약 2시간 안에 정리(ADR-0020, ADR-0023). |
+| Blob 자격 증명 유출 | 저장소 전체를 여는 토큰은 Convex 환경 변수에만 있음. 편집기와 작업자 Vercel 프로젝트는 저장소에 연결하지 않음. 부르는 곳은 `blob-store` 하나이고 감사 테스트가 지킴. 개발과 운영은 저장소가 다름. 교체 절차는 런북에 적음(ADR-0020). |
+| 작업자 권한 | 작업마다 토큰 하나. 해시만 저장하고, 그 작업의 프로젝트에만 듣고, 마감이나 종료 뒤에는 아무것도 읽거나 쓰지 못함. 작업자 주소는 공유 비밀로 막음. 작업자는 배포 키도 Blob 연결도 없는 별도 Vercel 프로젝트이고, 파일은 작업마다 받은 서명 주소로만 읽고 씀(ADR-0021). |
+| 서버 측 ProseMirror 문서 검사 | 매 저장과 가져오기의 챕터 저장에 `validateShape`, 그 뒤 `validateReferences`(§9.3). 노드·마크 허용 목록, `link.href` 스킴 허용 목록, `image.src` 는 같은 프로젝트 에셋의 id, 1 MB / 깊이 32 / 25만 자 상한, 프로토타입 오염 안전 파싱. |
+| 편집기 에셋 업로드 검사 | 매직 바이트 판별, 형식 허용 목록, 종류별 크기 상한, 래스터 50 MP 상한, SVG DOMPurify(§8.1). 편집기와 다른 사이트에서 서빙(§8.2). |
+| epubcheck JVM 격리 | 러너는 데이터 자격 증명도 파일 주소도 없고 외부 네트워크를 끔. 작업자가 파일을 넣어 주고 이슈만 받음(ADR-0012). 실행할 곳은 실험으로 정함(§14 D12). |
+| 계정 단위 남용 | 활성 프로젝트, 동시 가져오기, 하루 내보내기, 총 파일 바이트, 하루 epubcheck 실행에 작가 단위 상한(`docs/REQUIREMENTS.md` §7). epubcheck 는 프로젝트별·작가별 상한을 함께 걸어 프로젝트를 많이 만들어 우회할 수 없음. |
 | ProseMirror JSON DoS | §9.3 의 상한과 프로토타입 키 제거. |
 | 로그 주입·원고 개인정보 | 프로젝트 `title`, 챕터 `title`, `metadata.author`, 원래 파일 이름은 구조화 로그 전에 CR/LF 제거. 챕터 `doc` 내용은 민감 개인정보로 분류해 로그, Sentry breadcrumb, 오류 추적 페이로드에 절대 넣지 않음. |
-| 공급망 | `epubcheck.jar`, `fast-xml-parser`, `DOMPurify`, `@vercel/blob`, ProseMirror 패키지는 lockfile 로 고정. Renovate 는 보안 업데이트만 자동 머지, 메이저 업그레이드는 PR 리뷰. `epubcheck` jar 의 sha256 을 레포에 커밋하고 빌드 때 검증. |
+| 공급망 | `epubcheck.jar`, `fast-xml-parser`, `DOMPurify`, `@vercel/blob`, `convex`, `@convex-dev/auth`, ProseMirror 패키지는 lockfile 로 고정. Renovate 는 보안 업데이트만 자동 머지, 메이저 업그레이드는 PR 리뷰. `epubcheck` jar 의 sha256 을 레포에 커밋하고 빌드 때 검증. |
 
 ---
 
@@ -552,14 +607,16 @@ ADR-0011 의 요약.
 | 순수 모듈(`epub-parse`, `epub-build`, `chapter-codec`, `chapter-migrations`) | Vitest + `fast-check`(속성) | 왕복 `normalize(parse(build(parse(buf)))) === normalize(parse(buf))`. `normalize()` 자체는 세 법칙으로 테스트. (1) 멱등 `normalize(normalize(x)) === normalize(x)`, (2) 의미 동치와 합동 `eq(a,b) ⇒ normalize(a) === normalize(b)`, (3) 보존 `eq(x, normalize(x))`. §5.4 스키마 위의 fast-check 생성기로 돌림. 법칙이 없으면 "왕복이 의미를 보존한다"는 말이 공허하다. |
 | 직렬화기 플랫폼 간 일치 | Vitest + jsdom + node | 같은 픽스처를 두 XML 어댑터와 `canonicalizeXHTML()` 에 돌려 바이트 일치. `canonicalizeXHTML()` 은 `(입력 XHTML, 기대 정규 XHTML)` 정답 쌍으로 따로 테스트(속성 순서, NFC 정규화, 자기 닫힘 형태, 엔티티 이스케이프). DOM 동치에서 `parse(canon(serialize(parse(x)))) ≡ parse(x)` 법칙. 정답 쌍이 없으면 두 어댑터가 똑같이 틀려도 통과한다. |
 | 보안 회귀 | Vitest | ZIP 폭탄, 경로 탈출, XXE OPF, billion laughs OPF, 악성 SVG, DRM EPUB 이 각각 기대한 하드 실패나 정화 출력을 냄. |
-| 저장소 어댑터(`project-store`, `asset-store`) | Vitest + 임시 Neon 브랜치 + 로컬 Blob 에뮬레이터 | RLS 를 매트릭스로 검증. RLS 테이블 전부 × `{SELECT, INSERT, UPDATE, DELETE}` × 행위자 `{owner, stranger, unset-current-user-id}`. `unset` 은 0행이 아니라 `RAISE EXCEPTION` 이어야 함. 재사용된 pgbouncer 연결이 이전 요청의 `app.current_user_id` 를 물려받지 않는다는 회귀 테스트 포함. |
-| 서버 함수(`import.*`, `export.*`, `chapter.save`) | Vitest + supertest 식 호출 | 부분 실패 복구(PG 롤백 + 스위퍼가 고아를 남기지 않음)를 포함한 전체 파이프라인. **테스트 이음새**: 모든 단계 전환은 원자적 `UPDATE imports/exports SET status=…` 이면서 NOTIFY 를 낸다. 테스트는 NOTIFY 를 `await` 한다(`waitFor` 재시도 루프 없음). 테스트 전용 `import._advanceToStage(id, target)` 는 `if (process.env.NODE_ENV !== 'test') throw` 로 막고, CI 가 프로덕션 번들에서 `_advanceToStage` 심볼을 찾으면 실패. 두 탭 경합(두 번째 저장 409), 내보내기 밀어내기 경합(`supplanted_by` 사슬, 밀려난 쪽에 고아 `assets` 행 없음), 다섯 한도 각각의 바로 아래·바로 위, 백업 복원 시 감사 로그 행과 메일 발송, 느린 가져오기 + 동시 스위퍼 회귀. |
+| Convex 함수 | Vitest + `convex-test` | 함수마다 행위자 `{owner, stranger, 로그인 안 함}` 을 돌린다. `stranger` 는 "없음"과 같은 오류, 로그인 안 함은 예외. 래퍼를 쓰지 않은 함수, 신원을 읽는 두 번째 파일, 매트릭스에 빠진 공개 함수가 있으면 실패. 맨 `query` 는 린트도 잡지만(ADR-0024) 래퍼 안에서 `getOwned` 를 빠뜨린 것은 이 매트릭스만 잡는다. `@vercel/blob` 을 부르는 두 번째 파일이 있어도 실패. 정리 작업은 가짜 시각으로 확인. |
+| 파일 수명주기 | Vitest + `convex-test` + 가짜 `blob-store` | §5.3 의 「도중에 멈춘 경우」 다섯 줄을 하나씩 재현하고 정리 뒤 행과 파일이 모두 없음을 확인. 등록과 정리의 경합(어느 쪽이 먼저든 하나만 이김), 만료 전 지우기 금지, Blob 이 실패를 돌려줄 때의 재시도 간격, 한도가 예약부터 세어지고 지운 뒤 돌아옴. |
+| 플랫폼 한도 | 실제 dev 배포 | `convex-test` 는 크기와 시간 한도를 집행하지 않는다([문서](https://docs.convex.dev/testing/convex-test)). 1 MB 본문 저장과 1 000 챕터 읽기는 실제 배포에서 확인한다. Blob 의 서명, 만료, 크기 상한, 덮어쓰기 금지, 응답 헤더도 개발용 저장소에서 확인한다(ADR-0020 「확인하지 못한 것」). |
+| 가져오기·내보내기 작업 | Vitest + `convex-test` + 작업자 함수 직접 호출 | 부분 실패 복구를 포함한 전체 파이프라인. 단계 전환은 모두 작업 행의 갱신이므로 그 행을 테스트 이음새로 쓴다. 두 탭 경합(두 번째 저장은 오래된 저장), 내보내기 밀어내기 경합(`supplantedBy` 사슬, 밀려난 쪽에 `assets` 행 없음), 저장 중 내보내기의 스냅샷, 마감을 넘긴 작업의 실패 처리, 끝난 작업 토큰 거부, 다섯 한도 각각의 바로 아래·바로 위, 실패한 가져오기가 프로젝트와 파일을 남기지 않음. |
 | 종단 간 | Playwright(chromium + webkit) | (1) 빈 프로젝트 → 타이핑 → 내보내기가 Calibre 에서 열림. (2) 가져오기 → 편집 → 다시 내보내기 왕복. (3) 편집 중 탭 닫기(`context.close({force:true})`) → 다시 열기 → 복구 제안. Playwright 는 제안 배선만 보고 판단 로직은 `shouldOfferRestore` Vitest 단위 테스트가 본다(§9.2 결정표). |
 | 시각 회귀(미리보기 iframe) | Playwright + Chromatic/Percy | 픽스처 챕터마다 미리보기 렌더 스냅샷. HTML diff 로 못 잡는 직렬화기·스타일 표류를 잡음. |
 | 접근성 | 편집기와 미리보기 iframe 안의 axe-core | **편집기 화면**: CI 의 WCAG 2.1 AA 게이트(AA 위반이면 빌드 실패). `axe-allowlist.json` 항목은 PR 에 근거 필요. **미리보기 iframe**: AA 문서 규칙만(제목 순서, 이미지 alt 유무, 루비 `<rt>`/`<rb>` 의미, 언어 속성). 미리보기는 작가 내용을 렌더하므로 편집기 크롬은 범위 밖. |
 | 유효성(외부) | epubcheck CLI(고정 버전) | `epubcheck.jar` 를 고정 major.minor 로 레포에 커밋(현재 목표 5.x). 모든 내보내기 테스트가 오류 0 을 단언. 기대 경고는 `KNOWN_WARNINGS.md` 에 `{rule_id, fixture, reason}` 으로 둠. 추가하려면 PR 근거 필요, epubcheck 업그레이드는 의도된 변경으로 결정 기록. 호출당 60 s 시간 제한. |
 | 성능 예산 | Vitest 성능 하니스 + 전용 셀프호스트 러너 | `docs/REQUIREMENTS.md` §8 의 세 p95 목표. N ≥ 30회, 가운데 80% 절사 평균 보고, 기준선은 `main` 의 7일 이동 중앙값. 게이트는 **두 조건**. `p95 > 절대 예산` **그리고** `중앙값 > 기준선의 1.2배`. 한 조건만 넘으면 CI 를 실패시키지 않음(잡음 깜빡임 방지). 걸리면 PR 에 `perf-regression` 라벨을 달고 소유자 확인이 붙을 때까지 머지 차단. |
-| 소프트 삭제 수명주기 | Vitest + 임시 Neon 브랜치 | (a) 소프트 삭제된 프로젝트는 기본 라이브러리 목록에서 숨음. (b) `SET LOCAL app.include_deleted = 'true'` 로 휴지통에서 보임. (c) 복원하면 활성으로 돌아오고 자식 테이블까지 `deleted_at` 이 지워짐. (d) 영구 삭제 스위퍼가 `deleted_at + 30d` 에 모든 행과 Blob 을 지움(목록 대조 검사). (e) PITR 보존 5일 설정으로 최악 35일을 플랫폼에서 집행. |
+| 소프트 삭제 수명주기 | Vitest + `convex-test` | (a) 소프트 삭제된 프로젝트는 라이브러리 목록과 모든 함수에서 숨음. (b) 휴지통 목록에서 보임. (c) 복원하면 챕터까지 그대로 돌아옴. (d) 30일 뒤 정리 작업이 모든 행과 파일을 지움(목록 대조 검사). Blob 이 실패하는 동안에는 프로젝트 행이 남고, 되살아나면 끝까지 지움. (e) 도중에 멈춘 영구 삭제가 다음 실행에서 끝남. |
 | 리더 앱 스모크 | 릴리스 때 수동 | 샘플 내보내기가 Apple Books, Calibre, Google Play Books 에서 깨끗이 열림. 릴리스 체크리스트로 추적. |
 
 ### 12.2 픽스처 EPUB
@@ -603,16 +660,16 @@ ADR-0011 의 요약.
 
 ## 13. 관측
 
-- **구조화 로그.** 모든 서버 함수가 request id, project id, user id, 소요 시간, 결과를 남긴다. Vercel 로그 드레인으로 앞으로 고를 관측 스택에 보낸다. 사용자 입력 필드(`title`, 챕터 `title`, 파일 이름)는 로그 전에 CR/LF 를 지운다. 챕터 `doc` 내용은 로그·breadcrumb 에 들어가지 않는다.
+- **구조화 로그.** 작업자 함수와 Convex 함수가 작업 id, project id, user id, 소요 시간, 결과를 남긴다. Vercel 은 로그 드레인, Convex 는 로그 스트림(Pro 요금제)으로 앞으로 고를 관측 스택에 보낸다. 사용자 입력 필드(`title`, 챕터 `title`, 파일 이름)는 로그 전에 CR/LF 를 지운다. 챕터 `doc` 내용은 로그·breadcrumb 에 들어가지 않는다.
 - **카운터와 타이머.**
-  - 파이프라인: `import.duration`, `export.duration`, `epubcheck.duration`, `epubcheck.cache_hit_ratio`, `pending_sweeper.deletions`
-  - 편집기: `chapter.save.409_rate`(작가별), `autosave.queue_depth`, `idb_recovery_prompt.shown`
-  - 스키마: 프로젝트별 `chapters.doc_schema_version` 분포(이전 적체 감지)
-  - 저장소: `blob.bytes_per_project`(한도에 걸리기 전 증가 감지), `assets.kind` 히스토그램
+  - 파이프라인: `import.duration`, `export.duration`, `epubcheck.duration`, `epubcheck.cache_hit_ratio`, `cleanup.deletions`(작업별), `files.delete_retries`, `files.delete_stuck`(10번 넘게 실패), `files.drift`(어긋남 점검)
+  - 편집기: `chapter.save.stale_rate`(작가별), `autosave.queue_depth`, `idb_recovery_prompt.shown`
+  - 스키마: 프로젝트별 `docSchemaVersion` 분포(이전 적체 감지)
+  - 저장소: `files.bytes_per_project`(한도에 걸리기 전 증가 감지), Convex 데이터베이스 I/O 와 저장량, Blob 저장량과 고급 작업 수(Hobby 한도 감시), `assets.kind` 히스토그램
   - 품질: `import.warnings_by_code` 히스토그램(직렬화기 낮춤 지점 찾기), `epubcheck.errors_by_code` 히스토그램(픽스처 추가 근거)
-  - 동시성: `export.superseded_rate`, `imports.awaiting_upload_age_p95`
-- **오늘의 epubcheck 실행 수**는 프로젝트별·작가별로 `validation_runs` 에 남는다(상한 집행용).
-- **오류 추적**은 모든 소프트 실패 경로에 붙는다(예: `legacy-2.epub` 식 가져오기 경고가 퍼지는지). 오류에는 로그 대조용 `request_id` 를 넣고 챕터 내용은 넣지 않는다.
+  - 동시성: `export.superseded_rate`, `jobs.deadline_exceeded`
+- **오늘의 epubcheck 실행 수**는 프로젝트별·작가별로 `validationRuns` 와 `usageDays` 에 남는다(상한 집행용).
+- **오류 추적**은 모든 소프트 실패 경로에 붙는다(예: `legacy-2.epub` 식 가져오기 경고가 퍼지는지). 오류에는 로그 대조용 작업 id 를 넣고 챕터 내용은 넣지 않는다.
 
 ---
 
@@ -622,29 +679,32 @@ MVP 가 안고 가는 부채다. 어느 것도 MVP 를 막지 않지만 출시 �
 
 | ID | 부채 | 지금 막지 않는 이유 | 언제 문제가 되나, 할 일 |
 |---|---|---|---|
-| D1 | Postgres + Blob 백업·PITR. RPO/RTO 문서 없음. | Neon 에 PITR, Blob 에 이중화가 있어 플랫폼 기본값으로 MVP 는 충분. | 첫 데이터 손실 사고. 매일 밤 PG 논리 덤프를 Blob 에, Blob 목록 매니페스트, 복원 런북. 키 모델과 2인 승인은 해결됨. |
-| D2 | 다중 리전. Fluid Compute 는 다중 리전이지만 Neon 과 Blob 은 저장소별 단일 리전. | 한국 작가 중심 MVP 에는 단일 리전 지연으로 충분. | 리더 앱 수준의 전 세계 지연이 중요해지거나 협업 하위 프로젝트가 읽기 복제본을 원할 때. `vercel.ts` 와 Neon 설정에 기본 리전 고정. |
-| D3 | Marketplace 종속 탈출구. | `project-store` 가 유일한 Postgres 호출자, `asset-store` 가 유일한 Blob 호출자라 이음새가 있다(ADR-0003). | 다른 Postgres 나 S3 호환 저장소로 옮길 때 두 모듈만 바뀐다. 추가 조치 없음. |
-| D4 | 삭제 연쇄의 완전한 정의. | 프로젝트 삭제가 연쇄를 일으키지만 순서(Blob 과 검증 행을 동기로 지울지 스위퍼로 지울지)는 구현에 맡겨져 있다. | 첫 "프로젝트를 지웠는데 .epub 이 Blob 에 남아 있다" 신고. 출시 전 삭제 런북 작성. PG 행은 동기 삭제, Blob 은 스위퍼가 줍는 소프트 삭제. |
+| D1 | 백업. RPO/RTO 문서 없음. 파일은 백업이 없다. | Convex 백업은 행만 담는다. 일일 백업은 Pro 요금제, 7일 보관이다. Vercel Blob 에는 자체 백업이 없어 저장소를 잃으면 이미지와 원본 EPUB 을 되살릴 수 없다. 원고 본문은 Convex 에 있다. | 첫 데이터 손실 사고. 출시 전에 복원 런북을 쓴다. 복원은 기존 데이터를 지우고 덮으므로 `FILE_DELETION_PAUSED` 로 파일 지우기를 먼저 멈춘다. 끝난 뒤 어긋남 점검을 돌리고, 되살아난 작업이 실패로 처리되었는지 본다(ADR-0023). 2인 승인은 해결됨. |
+| D2 | 단일 리전. Convex 는 시드니, Blob 과 작업자는 싱가포르다. Convex 배포와 Blob 저장소의 리전은 만든 뒤 바꿀 수 없다. | 저장은 비동기이고 타이핑과 미리보기는 로컬이라 지연이 글쓰기를 막지 않는다. | 리전을 잘못 골랐을 때. 새 배포나 저장소로 옮겨야 한다. 두 리전 사이의 왕복이 가져오기 시간에 보이면 다시 본다. |
+| D3 | Convex 와 Vercel Blob 종속. | EPUB 모듈은 둘 다 모른다. Blob 은 `blob-store` 하나만 안다. | 옮겨야 할 때. 백엔드 함수는 다시 써야 한다(ADR-0018). Blob 은 모듈 하나와 파일 복사다. |
+| D4 | 삭제 런북. | 순서는 정해졌다. 파일을 `deleting` 으로 적고, Blob 에서 지우고, 파일이 다 없어지면 프로젝트를 지운다(ADR-0023). | 첫 "지웠는데 파일이 남아 있다" 신고. 출시 전 확인 절차를 런북으로 쓴다. |
 | D5 | 스키마 버전 다운그레이드. | 버전은 앞으로만 가고 미래 문서는 시끄럽게 거절한다(ADR-0015). | 스키마 상승을 넘는 롤백 때. 배포 체크리스트가 역방향 이전 보조 코드를 요구. |
 | D6 | 브라우저 매트릭스. | Playwright 는 chromium + webkit. Firefox/Edge 는 안 봄. | Safari/iPad Pro 작가의 버그. 첫 비 Chromium 이슈가 나오면 CI 에 Firefox 채널 추가(해결됨, 정책 확정). |
 | D7 | 성능 예산. | 정량 목표가 없었다. | 성능이 조용히 회귀할 때. 해결됨. 세 p95 목표(`docs/REQUIREMENTS.md` §8)와 두 조건 게이트(이 문서 §12.1). |
 | D8 | 접근성 범위. | axe-core 는 붙였지만 통과 기준이 없었다. | 고객이 접근성 감사를 요구할 때. 해결됨. 편집기 WCAG 2.1 AA 게이트. |
 | D9 | Apple Books / Calibre / Google Play Books 에서 "깨끗이 열림" 수용 스크립트. | 목표에 있지만 통과·실패 스크립트가 없었다. | 해결됨(정책). 스크립트와 `RELEASE_CHECKLIST.md` 는 아직 작성 전. |
-| D10 | 삭제 요청 권리 준수. | 자동 저장, 원본 `.epub`, 내보내기, PG PITR 백업을 보관한다. "내 계정 삭제" 흐름은 설계되지 않았다. | 첫 개인정보 요청. 30일 소프트 삭제 + PITR 5일 정책은 해결됨(ADR-0014). 흐름 설계는 Auth 하위 프로젝트가 들어올 때. |
+| D10 | 삭제 요청 권리 준수. | 버전 기록, 원본 `.epub`, 내보내기, 백업을 보관한다. "내 계정 삭제" 흐름은 설계되지 않았다. | 첫 개인정보 요청. 30일 소프트 삭제 정책은 해결됨(ADR-0023). 흐름 설계는 Auth 하위 프로젝트가 들어올 때. |
 | D11 | 공급망 감시. | lockfile 고정과 Renovate 는 있다. | 우리에게 영향을 주는 첫 epubcheck CVE. 업그레이드 주기는 해결됨(분기 검토). JVM CVE 대응 런북은 아직 없음. |
-| D12 | `epubcheck-runner` 역압·실패 예산. | 격리 함수가 검증 도중 죽을 때의 시간 제한·재시도 계약이 없다. `exports` 행이 `'validating'` 에 영원히 머물 수 있다. | 첫 프로덕션 멈춤. 최대 실행 시간(예: 90 s)과 재시도 1회를 정하고, 재시도 뒤에는 `validation.status = 'failed'` 와 구조화된 오류를 남겨 작가가 다시 시작하게 한다. |
-| D13 | `chapters.position` 순서 바꾸기 트랜잭션 모양. | `unique(project_id, position)` 과 간격 위치는 순서 바꾸는 쪽이 하나라고 가정한다. 두 탭이 함께 바꾸거나 `chapter-ops.reorder` 가 `chapter.save` 와 경합하면 일괄 처리 도중 유일 위반이 날 수 있다. | 첫 다중 탭 순서 바꾸기 버그. `chapter-ops.reorder` 가 프로젝트 단위 advisory lock 을 잡는다. OCC 토큰과 따로 문서화. |
+| D12 | epubcheck 를 돌릴 곳. | Vercel 의 Node 함수에는 JVM 이 없다. JRE 를 함께 묶는 방법, 컨테이너 런타임(베타), 외부 네트워크를 끌 수 있는 Vercel Sandbox 가 후보다. | 실험 티켓이 정한다. Sandbox 를 먼저 본다. 멈춘 검증의 처리는 해결됨(§10.2 5단계, ADR-0021 5번). |
+| D13 | 순서 바꾸기와 저장의 경합. | 해결됨. 순서 바꾸기는 mutation 하나이고 트랜잭션이 경합을 다시 돌린다. 위치 간격이 다 차면 같은 mutation 이 번호를 다시 매긴다. | 챕터가 수천 개일 때 번호를 다시 매기는 비용. |
 | D14 | 대규모 스키마 이전 순서. | v1→v5 상승 뒤 1000 챕터 프로젝트는 첫 읽기에 모두 이전하거나(게으름) 배포 때 백그라운드로 이전해야 한다(미리). 내보내기 p95 목표는 미리 이전을 암시하지만 명시하지 않았다. | 상승 뒤 첫 성능 회귀. v2 설계 때 둘 중 하나를 고른다. |
-| D15 | `chapter_autosaves` 의 Postgres 바이트 증가. | 단계별 보존은 개수를 묶지 바이트를 묶지 않는다. 50 KB × 보존 약 25개 × 1000 챕터 × 1000 작가 = 약 1.25 TB 도 가능. 작가당 5 GB Blob 한도는 Postgres `jsonb` 를 덮지 않는다. | 첫 Neon 저장 비용 급증. 작가별 PG 바이트 한도나 더 빡빡한 자동 저장 크기 상한을 그때 더한다. |
-| D16 | 소프트 삭제된 원본 `.epub` 의 보관 의미. | "프로젝트가 활성인 동안 보관"이라 했지만 30일 소프트 삭제 기간에 원본을 유지하는지는 말하지 않았다. 지금은 원본 에셋의 `deleted_at` 이 설정되어 RLS 가 숨기고 영구 삭제 뒤 스위퍼가 치운다. 나머지 프로젝트와 같은 수명주기다. | 개인정보 감사. 삭제 런북(D4)에 명시. |
-| D17 | 스위퍼 자격 증명. | 스위퍼는 `service_admin` 으로 돌지만 Blob 자격 증명은 정하지 않았다. 업로드 토큰을 발급하는 것과 다른, 삭제 전용 서비스 범위 Blob 토큰이어야 한다. | 운영 사고. 스위퍼 모듈을 구현할 때 토큰을 나눈다. |
+| D15 | 버전 기록의 데이터베이스 증가. | 단계별 보존은 개수를 묶지 바이트를 묶지 않는다. 25 KB × 보존 약 25개 × 1 000 챕터 = 프로젝트 하나에 약 625 MB 다(계산값). 정리 전에 쌓이는 자동 저장도 있다. 25 KB 챕터를 쉬지 않고 쓰면 한 시간에 약 11 MB, 1 MB 챕터면 약 450 MB 다. Starter 요금은 GB 당 월 $0.22 다. 작가당 5 GB 한도는 파일만 센다. | 첫 저장 비용 급증. 작가별 본문 바이트 한도를 그때 더한다. |
+| D16 | 소프트 삭제된 원본 `.epub` 의 보관. | 해결됨. 휴지통에 있는 동안 남고 영구 삭제 때 함께 지운다(§7.5). | 개인정보 감사. 삭제 런북(D4)에 명시. |
+| D17 | 정리 작업의 자격 증명. | 행 정리는 Convex 내부 함수라 자격 증명이 없다. 파일 지우기는 서명에 쓰는 것과 같은 저장소 토큰을 쓴다. Blob 에는 삭제만 되는 장기 토큰이 없다. | 토큰이 샜을 때. 교체 런북(D20)을 따른다. |
+| D18 | OPF `dc:identifier` 의 출처. | 원 설계는 프로젝트 id 가 UUID 라고 가정했다. Convex id 는 UUID 가 아니다. | Phase 2 에서 `opf-writer` 를 만들 때 프로젝트마다 `urn:uuid` 를 둘지 정한다. |
+| D19 | 가져오기 전 덮어쓰기 기록을 만드는 곳. | 가져오기는 언제나 새 프로젝트를 만들므로 MVP 에는 기존 챕터를 덮는 경로가 없다. 원 스펙의 용어와 값만 남아 있다. | 기존 프로젝트로 가져오는 기능을 넣을 때. 넣지 않기로 하면 용어와 값을 뺀다. |
+| D20 | Blob 토큰 교체 런북. | 토큰은 Convex 환경 변수 한 곳에만 있다. | 토큰 유출이 의심될 때. 출시 전에 쓴다. 교체하는 동안 서명이 실패하는 시간을 잰다. |
 
 ---
 
 ## 15. 원 결정 로그 대응표
 
-원 스펙 §12 의 결정 44개가 어디로 갔는지 적는다. 되돌리기 어렵고 이유가 필요한 것은 ADR 로, 나머지는 이 문서나 `docs/REQUIREMENTS.md` 에 남겼다.
+원 스펙 §12 의 결정 44개가 어디로 갔는지 적는다. 되돌리기 어렵고 이유가 필요한 것은 ADR 로, 나머지는 이 문서나 `docs/REQUIREMENTS.md` 에 남겼다. Convex 로 옮기면서 바뀐 것은 화살표로 표시한다.
 
 | # | 결정 | 위치 |
 |---|---|---|
@@ -652,23 +712,23 @@ MVP 가 안고 가는 부채다. 어느 것도 MVP 를 막지 않지만 출시 �
 | 2 | ProseMirror JSON 원본 | ADR-0002 |
 | 3 | 하이브리드 편집기 배치 | REQUIREMENTS §5.1 |
 | 4 | EPUB 2 자동 승격, 레거시 모드 없음 | ADR-0005 |
-| 5 | 가져오기·내보내기 항상 비동기 | ADR-0006 |
-| 6 | 내용 sha256 에서 나온 멱등 키 | ADR-0007, ADR-0011 |
-| 7 | 스테이징 업로드 + 스위퍼 | ADR-0007 |
+| 5 | 가져오기·내보내기 항상 비동기 | ADR-0006 → ADR-0021 |
+| 6 | 내용 sha256 에서 나온 멱등 키 | ADR-0007 → ADR-0020, ADR-0011 |
+| 7 | 스테이징 업로드 + 스위퍼 | ADR-0007 → ADR-0020(스테이징 없음), ADR-0023 |
 | 8 | 원본 `.epub` 보관 | REQUIREMENTS §5.3, 이 문서 §7.5 |
 | 9 | 검증 캐시 + 프로젝트별 하루 상한 | ADR-0012 |
-| 10 | 애플리케이션 검사 위 RLS | ADR-0008 |
+| 10 | 애플리케이션 검사 위 RLS | ADR-0008 → ADR-0019(RLS 없음) |
 | 11 | MVP 에 루비 마크 | REQUIREMENTS §5.2 |
 | 12 | 단계별 자동 저장 보존 | REQUIREMENTS §5.5, 이 문서 §9.4 |
 | 13 | 낙관적 동시성 + IndexedDB, CRDT 아님 | ADR-0010 |
 | 14 | DRM 거절, 폰트 난독화 지원 | ADR-0016 |
-| 15 | 인증 공급자를 고르지 않음 | ADR-0009, §3 |
-| 16 | `validation_runs` 카운터 테이블 | ADR-0012 |
+| 15 | 인증 공급자를 고르지 않음 | ADR-0009 → ADR-0022, §3 |
+| 16 | `validation_runs` 카운터 테이블 | ADR-0012, §5.1 |
 | 17 | `updated_at` 이 아닌 단조 `version` | ADR-0010 |
-| 18 | 두 단계 Blob 업로드 + 서버 재해시 | ADR-0007 |
+| 18 | 두 단계 Blob 업로드 + 서버 재해시 | ADR-0007, ADR-0020 |
 | 19 | 매 저장 서버 측 문서 검사 | §9.3 |
-| 20 | 비정규화 `owner_id` | ADR-0008 |
-| 21 | `current_user_id()` 예외, 세션 모드 풀러 | ADR-0008 |
+| 20 | 비정규화 `owner_id` | ADR-0008 → ADR-0019 |
+| 21 | `current_user_id()` 예외, 세션 모드 풀러 | ADR-0008 → ADR-0019(풀러 없음) |
 | 22 | 직렬화기·빌드 모듈 분리 | ADR-0004 |
 | 23 | `chapter-ops` 도메인 층 | ADR-0004 |
 | 24 | `validation_results` 서버 내부 전용 | ADR-0012 |
@@ -677,21 +737,21 @@ MVP 가 안고 가는 부채다. 어느 것도 MVP 를 막지 않지만 출시 �
 | 27 | 미리보기 = 별도 Vercel 프로젝트, 별도 eTLD+1 | ADR-0013 |
 | 28 | 계정 단위 한도 | REQUIREMENTS §7, ADR-0012 |
 | 29 | 공유 `canonicalizeXHTML()`, 정규형 일치 | ADR-0004, §12.1 |
-| 30 | 스위퍼 불변식 | ADR-0007, §5.3 |
+| 30 | 스위퍼 불변식 | ADR-0007 → ADR-0023, §5.7 |
 | 31 | `validateShape` / `validateReferences` 분리 | ADR-0004, §9.3 |
-| 32 | 소프트 삭제 스키마 | ADR-0014 |
-| 33 | `WITH CHECK` + 특권 역할만 `owner_id` 변경 | ADR-0008 |
-| 34 | Postgres 역할 셋 | ADR-0008 |
+| 32 | 소프트 삭제 스키마 | ADR-0014 → ADR-0023 |
+| 33 | `WITH CHECK` + 특권 역할만 `owner_id` 변경 | ADR-0008 → ADR-0019 |
+| 34 | Postgres 역할 셋 | ADR-0008 → ADR-0019(역할 없음) |
 | 35 | 밀려난 내보내기는 6단계 전에 멈춤, 클라이언트 자동 이동 | ADR-0011 |
-| 36 | SVG 정화는 새 경로에 기록 | ADR-0007, §8.1 |
-| 37 | `imports/_staging/`(`projects/_pending/` 에서 개명) | ADR-0007 |
+| 36 | SVG 정화는 새 경로에 기록 | ADR-0007 → ADR-0020, §8.1 |
+| 37 | `imports/_staging/`(`projects/_pending/` 에서 개명) | ADR-0007 → 없어짐(ADR-0020) |
 | 38 | `audit_log` 테이블 | §5.1, REQUIREMENTS §6 |
 | 39 | 두 조건 성능 게이트 | §12.1 |
 | 40 | `shouldOfferRestore()` 결정표 고정 | §9.2, ADR-0010 |
 | 41 | `normalize()` 세 법칙 | §12.1 |
 | 42 | `canonicalizeXHTML()` 정답 쌍 테스트 | §12.1 |
-| 43 | `imports` 부분 유일 제약 + 중복 클릭 정리 | ADR-0007, §7.4 |
-| 44 | 미리보기 CSP 좁힘, 에셋 출처의 폰트 CORS/CORP | ADR-0013, §8.2 |
+| 43 | `imports` 부분 유일 제약 + 중복 클릭 정리 | ADR-0007 → ADR-0020, §7.4 |
+| 44 | 미리보기 CSP 좁힘, 에셋 출처의 폰트 CORS/CORP | ADR-0013, ADR-0020, §8.2 |
 
 ### 15.1 원문의 모순과 정리
 
@@ -699,9 +759,30 @@ MVP 가 안고 가는 부채다. 어느 것도 MVP 를 막지 않지만 출시 �
 
 - §7 보안 표는 폰트에 `Content-Disposition: attachment` 를 붙인다고 했지만 §5.7 과 결정 #44 는 붙이지 않는다. 뒤의 것을 따른다(§8.2).
 - §7 보안 표는 `chapter-codec.validate(doc)` 가 `image.src` 의 같은 프로젝트 소속까지 본다고 했지만 결정 #31 이 이를 `validateShape` 와 `validateReferences` 로 나눴다. 나눈 쪽을 따른다(§9.3).
-- §5.2 5단계는 Blob 이 `_pending` 경로에 남는다고 했지만 결정 #37 이 `imports/_staging/` 로 개명했다. 개명을 따른다.
 - §8.2 내보내기 4단계의 모듈은 원문에서 `epub-build` 였지만 §2.3 이 ZIP 배치 불변식을 `epub-zip` 에 두므로 `epub-zip` 으로 적었다(`epub-build` 가 조율한다).
-- §3.1 의 `validation_runs` 는 프로젝트 키 테이블인데 §10 은 작가별 실행 수도 여기에 남긴다고 했다. 작가별 하루 상한을 어디서 셀지는 Phase 3 에서 정한다(프로젝트별 행을 합산하거나 작가 키 테이블을 더한다).
-- §11.C 계정 삭제 행의 "소프트 삭제 중 복원은 같은 2인 절차"는 계정 삭제 뒤 운영자가 되살리는 경우로 읽었다. 작가는 휴지통에서 직접 되살린다(ADR-0014).
+- §3.1 의 `validation_runs` 는 프로젝트 키 테이블인데 §10 은 작가별 실행 수도 여기에 남긴다고 했다. 작가별은 `usageDays`, 프로젝트별은 `validationRuns` 가 센다(§5.1).
+- §11.C 계정 삭제 행의 "소프트 삭제 중 복원은 같은 2인 절차"는 계정 삭제 뒤 운영자가 되살리는 경우로 읽었다. 작가는 휴지통에서 직접 되살린다(ADR-0023).
 - §5.7 은 표지에도 본문 이미지와 같은 허용 목록(GIF, SVG 포함)을 적용했지만 2026-12-21 오너 결정으로 표지는 PNG, JPEG, WebP 만 받는다(§8.1).
 - §11.C 성능 예산은 "20% 넘게 회귀하면 CI 실패" 라 했지만 §9.1 과 결정 #39 는 두 조건 게이트다. 두 조건 게이트를 따른다.
+
+---
+
+## 16. 커밋된 Phase 1 코드 가운데 버리거나 바꿀 것
+
+2026-12-26 기준 목록이다. 지우고 바꾸는 일은 Convex 백엔드 뼈대 티켓(epub-workspace#3)에서 한다. `vercel.ts` 만 예외다.
+
+| 파일 | 처리 | 이유 |
+|---|---|---|
+| `packages/project-store/` | 버림 | Postgres 어댑터 뼈대. `pg`, `@types/pg`, `drizzle-kit`, `migrate` 스크립트까지 함께 |
+| `packages/asset-store/` | 버림 | 내용이 없는 뼈대다. Blob 을 부르는 코드는 `packages/backend` 의 `blob-store` 로 간다. `@vercel/blob` 1.0.0 은 서명 주소를 지원하지 않으므로 3.0.1 이상을 `packages/backend` 에 새로 넣는다 |
+| `packages/shared-types/src/ids.ts` | 버림 | UUID 브랜드 타입. Convex 의 `Id<"…">` 가 대신한다 |
+| `packages/shared-types/src/domain.ts` | 버림 | 도메인 타입은 `schema.ts` 에서 나온다. 상태 이름과 메타데이터 필드는 §5.1 로 옮겼다 |
+| `packages/shared-types/` 의 나머지 | 버림 | 위 두 파일이 전부인 패키지다 |
+| `tsconfig.json` | 바꿈 | 없어지는 세 패키지의 `references` 를 `packages/backend` 로 |
+| `package.json` | 바꿈 | `tsx` 는 마이그레이션 실행기용이라 뺀다. lint·포맷·훅 스크립트와 Biome 은 그대로 둔다(ADR-0024). `vitest`, `typescript` 는 `convex-test` 와 맞는 버전으로 올린다 |
+| `pnpm-lock.yaml` | 다시 만듦 | 의존성이 바뀐다 |
+| `.env.example` | 바꿈 | `DATABASE_URL_*`, `BLOB_READ_WRITE_TOKEN`, `TEST_NEON_*` 을 모두 빼고 Convex 변수 이름을 넣는다. Convex 함수가 읽는 변수는 `convex.config.ts` 에 선택으로 적고 `env` 로 읽는다(ADR-0024). Blob 토큰은 로컬 파일이 아니라 Convex 배포의 환경 변수에 둔다 |
+| `.gitignore` | 바꿈 | 로컬 Convex 백엔드가 쓰는 `.convex/` 를 더한다 |
+| `vercel.ts` | 바꿈 | 프로덕션 빌드 명령이 `convex deploy` 를 거치게 한다. Vercel 에 배포 키가 있어야 빌드가 되므로 뼈대 티켓이 아니라 Phase 1 마무리(epub-workspace#12)에서 키와 함께 한다. `outputDirectory` 는 편집기 앱이 생기는 Phase 4 에서 확인한다 |
+| `README.md` | 바꿈 | 설치 순서와 패키지 설명 |
+| `tsconfig.base.json`, `pnpm-workspace.yaml`, `.nvmrc`, `apps/editor/.gitkeep` | 그대로 | 저장소와 무관하다 |
