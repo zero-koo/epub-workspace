@@ -12,7 +12,7 @@
 
 | 사실 | 출처 |
 |---|---|
-| 서명 주소는 경로 하나, 동작 하나(`get`, `head`, `put`, `delete`), 만료 시각에 묶인다. `put` 은 최대 크기와 형식도 묶고 Blob 이 집행한다. 경로 범위는 정확한 경로 하나 또는 저장소 전체(`*`)뿐이고 접두사 범위는 없다 | [Signed URLs](https://vercel.com/docs/vercel-blob/vercel-signed-urls) |
+| 서명 주소는 경로 하나, 동작 하나(`get`, `head`, `put`, `delete`), 만료 시각에 묶인다. `put` 은 최대 크기와 형식도 묶고 Blob 이 집행한다. 형식은 경로의 확장자로 정하고, 확장자를 모를 때만 `Content-Type` 헤더를 읽는다. 경로 범위는 정확한 경로 하나 또는 저장소 전체(`*`)뿐이고 접두사 범위는 없다 | [Signed URLs](https://vercel.com/docs/vercel-blob/vercel-signed-urls) |
 | 서명 재료를 받는 `issueSignedToken` 은 Blob API 를 부른다. 최대 7일까지 유효하다 | 같은 문서 |
 | Vercel 밖에서 도는 코드는 `BLOB_READ_WRITE_TOKEN` 을 쓴다. 저장소 전체를 읽고 쓰는, 만료되지 않는 토큰이다 | [Blob](https://vercel.com/docs/vercel-blob#when-to-use-a-read-write-token), [Security](https://vercel.com/docs/vercel-blob/security) |
 | 파일 하나는 5 TB 까지. 100 MB 를 넘으면 나눠 올리기를 권한다 | [Pricing and limits](https://vercel.com/docs/vercel-blob/usage-and-pricing#size-limits) |
@@ -32,7 +32,7 @@
 6. **해시는 서버가 계산한다.** 원본 EPUB 은 작업자가 첫 단계에서, 내보낸 EPUB 은 작업자가 만들면서 계산한다. 클라이언트가 보낸 해시는 받지 않는다.
 7. **읽기 주소는 15분이다.** 내줄 때마다 소유를 확인하고 action 이 새로 만든다. 쿼리로 주지 않는다. 구독 중인 쿼리는 시간이 지나도 다시 돌지 않는다.
 8. **지우기는 행에 먼저 적는다.** mutation 이 파일을 `deleting` 으로 바꾸면 그 파일을 가리키는 행도 함께 없어진다. 그 다음 action 이 Blob 에서 지우고, 성공해야 `files` 행이 없어진다. 실패하면 간격을 늘려 가며 끝날 때까지 다시 한다(ADR-0023).
-9. **지우는 시각은 올리기 주소가 죽은 뒤다.** 올리기 주소가 아직 살아 있으면 만료 1시간 뒤에 지운다. 먼저 지우면 같은 주소로 다시 올릴 수 있기 때문이다.
+9. **지우는 시각은 올리기 주소가 죽은 뒤다.** 올리기 주소가 아직 살아 있으면 만료 1시간 뒤에 지운다. 먼저 지우면 같은 주소로 다시 올릴 수 있기 때문이다. 만료 뒤에 끝나는 올리기는 Blob 이 거절하므로(아래 「실제 저장소에서 확인한 것」) 1시간은 넉넉한 여유다.
 10. **개발과 운영은 Blob 저장소가 다르다.** 지금 있는 `epub-editor-blob`(싱가포르)은 운영용이다. 개발용은 같은 리전에 따로 만든다.
 
 본문 이미지의 수명은 참조로 정한다. 저장할 때 참조 색인을 본문에 맞추고, 마지막 참조가 사라지면 `orphanedAt` 을 찍고, 30일이 지나면 지운다. 참조를 가지는 것은 현재 본문, `autosave` 가 아닌 모든 버전(수동 저장과 가져온 첫 본문), 프로젝트 표지다. zk-note ADR-0019 와 같다.
@@ -77,16 +77,30 @@
 - 파일 백업이 없다. Convex 백업은 행만 담는다(`docs/REQUIREMENTS.md` §11.1).
 - 올리고 등록하지 않은 파일은 최대 약 2시간 10분 남는다(만료 10분 + 유예 1시간 + 한 시간에 한 번 도는 정리).
 
+## 실제 저장소에서 확인한 것
+
+2026-12-26 에 개발용 배포(`giant-jackal-479`)와 개발용 저장소(`epub-editor-blob-dev`)에서 확인했다. 표시가 없으면 `packages/backend/scripts/verify-live.ts` 로 다시 볼 수 있다. 시간은 서울의 가정용 인터넷에서 쟀다.
+
+| 확인한 것 | 결과 |
+|---|---|
+| `@vercel/blob` 3.0.1 이 Convex 의 Node 24 action 에서 도는가 | 돈다. 서명, `head`, 앞부분 읽기, 지우기, 목록이 모두 된다 |
+| 단일 PUT 의 크기 | 80 MB 와 300 MB 가 올라가고 15분 주소로 받은 sha256 이 같다. 올리는 데 33~37초와 80~81초가 걸렸다. 300 MB 를 넘는 크기는 보지 않았다 |
+| 만료, 서명, 경로 | 만료된 주소, 경로나 서명을 바꾼 주소는 올리기와 읽기 모두 403 이다. 서명 없는 읽기도 403 이다 |
+| 최대 크기 | 신고보다 1바이트만 커도 403 이다. 크기를 알리지 않고 보내거나 주소의 상한을 고쳐도 같다. 파일은 생기지 않는다 |
+| 형식 | `Content-Type: text/html` 로 `.png` 경로에 올리면 **거절하지 않고** `image/png` 로 남긴다. `x-content-type` 헤더로 다른 형식을 말하면 403 이다. 바이트는 보지 않는다. PNG 라고 신고한 HTML 은 등록 action 이 `file-type-mismatch` 로 거절한다 |
+| 덮어쓰기 | 같은 주소, 덮어쓰기 헤더를 붙인 요청, 같은 경로의 새 주소가 모두 400 이고 ETag 가 그대로다 |
+| 만료 전에 시작해 만료 뒤에 끝난 올리기 | **거절한다.** 1 MB 는 만료 15초 뒤, 10 MB 는 40초 뒤에 끝나게 보냈다. 둘 다 403 이고 파일이 없다. 만료 전에 끝난 20초짜리 올리기는 된다 |
+| 서명된 비공개 주소의 헤더 | `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; media-src 'self'; style-src 'unsafe-inline'; img-src 'self'`, `Access-Control-Allow-Origin: *`, `Content-Disposition: attachment`, `Cache-Control: private`. PNG, SVG, WOFF2, EPUB 이 같다. `Cross-Origin-Resource-Policy` 는 없다 |
+| 미리보기 iframe | ADR-0013 의 CSP 를 붙인 다른 출처의 `sandbox` iframe(출처 `null`)에서 폰트와 이미지가 열린다. Chromium 과 WebKit 에서 화면으로 봤다. 서명을 망가뜨린 주소는 둘 다 열리지 않는다. 스크립트 밖에서 한 번 봤다 |
+| 연결하지 않은 프로젝트의 OIDC 토큰 | `epub-worker` 의 개발 환경 토큰으로 목록, `head`, 읽기, 쓰기, 서명, 지우기가 모두 거절된다. 답이 `Not authorized` 로, 망가진 토큰의 `Invalid token` 과 다르다. 토큰은 맞지만 권한이 없다는 뜻이다. 스크립트 밖에서 한 번 봤다 |
+| 이미지 50개의 주소를 받는 시간 | 중앙값 1.0초(0.9~1.7초, 5번씩 두 번 실행). 1개는 0.43초, 로그인만 확인하는 쿼리는 0.15초다. Convex 로그에서 50개를 서명하는 데 0.75~0.92초, 1개에 0.26~0.31초를 썼다. 처음 부를 때는 1개에도 1.4초가 걸렸다 |
+
+**찾은 문제.** 작가 한 명이 올리기 주소를 한꺼번에 요청하면 일부가 실패한다. `assets.requestUpload` 가 모두 `ownerUsage` 의 한 행을 고치고, Convex 가 스스로 다시 해도 이기지 못한 것이 오류로 끝난다. 세 번씩 재니 동시에 5개까지는 실패가 없었고, 10개에서 0~1개, 20개에서 1~2개, 50개에서 22~23개가 실패했다. 화면이 동시에 5개까지만 요청하거나, 여러 파일을 한 mutation 에서 예약해야 한다. `reserveFiles` 는 이미 여러 파일을 한 번에 받는다.
+
 ## 확인하지 못한 것
 
-문서에 없거나 실제 저장소가 있어야 알 수 있는 것이다. 실제 배포 확인 티켓이 확인하고 여기를 고친다.
-
-- 서명된 비공개 주소의 응답 헤더. 공개 주소는 문서와 실제 응답에서 `nosniff`, `Content-Security-Policy: default-src 'none'; …` 를 보았고 `Access-Control-Allow-Origin: *` 도 왔다. 비공개 주소도 같은지는 문서에 없다. 다르면 폰트가 미리보기에서 열리지 않는다.
-- 저장소에 연결하지 않은 Vercel 프로젝트의 OIDC 토큰을 Blob 이 거절하는지. Vercel 함수에는 OIDC 토큰이 자동으로 들어온다.
-- 만료 전에 시작한 올리기가 만료 뒤에 끝날 수 있는지. 1시간 유예는 이것 때문이다.
-- 단일 PUT 이 몇 MB 까지 되는지. 문서에는 파일 상한 5 TB 만 있고 단일 PUT 의 한도는 없다. 300 MB 로 확인한다.
-- 최대 크기와 덮어쓰기 금지가 실제로 지켜지는지. 등록할 때 크기와 ETag 를 다시 확인하는 이유다.
-- `@vercel/blob` 이 실제 Convex 배포에서 도는지. 버전 조건은 문서로 맞춰 봤다. 브라우저용 묶음에 Node 전용 모듈이 없는 것은 로컬에서 확인했다. 기본 런타임에서도 돌 가능성이 있지만 확인하지 않아 Node 런타임을 쓴다.
+- 배포된 Vercel 함수가 받는 운영 환경의 OIDC 토큰. 계정의 하루 배포 한도가 차서 개발 환경 토큰으로만 확인했다. 작업자를 처음 배포할 때 본다.
+- 기본 Convex 런타임에서도 `@vercel/blob` 이 도는지. 브라우저용 묶음에 Node 전용 모듈이 없어 가능성은 있지만 Node 런타임으로 충분하다.
 
 ## 이 결정을 뒤집어야 할 신호
 

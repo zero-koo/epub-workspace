@@ -465,7 +465,11 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 
 - 편집기와 미리보기는 서명된 Blob 주소(15분)로 에셋을 읽는다(§5.3).
 - 에셋 출처는 `<store-id>.private.blob.vercel-storage.com` 이다. 편집기와 다른 사이트라 폴리글롯 파일이 편집기 출처에서 스크립트로 해석되지 않는다(ADR-0013). 응답 헤더는 Blob 이 정한다.
-- 우리가 기대하는 헤더는 셋이다. `X-Content-Type-Options: nosniff`, 스크립트를 막는 `Content-Security-Policy`, 폰트를 미리보기 iframe 이 읽게 하는 `Access-Control-Allow-Origin`. **공개 주소에서는 셋 다 보았지만 서명된 비공개 주소에서는 아직 확인하지 못했다**(ADR-0020). 하나라도 없으면 파일을 내주는 Vercel 프로젝트를 따로 두고 헤더를 직접 붙인다.
+- 서명된 비공개 주소는 `X-Content-Type-Options: nosniff`, 스크립트를 막는 `Content-Security-Policy`, `Access-Control-Allow-Origin: *` 를 준다. 다른 출처의 `sandbox` iframe 에서 폰트와 이미지가 열리는 것까지 확인했다(ADR-0020 「실제 저장소에서 확인한 것」). 셋 가운데 하나라도 없어지면 파일을 내주는 Vercel 프로젝트를 따로 두고 헤더를 직접 붙인다. `packages/backend/scripts/verify-live.ts` 가 다시 확인한다.
+- 주소를 바로 열면 `Content-Disposition: attachment` 때문에 화면에 뜨지 않고 내려받는다. `<img>` 와 `@font-face` 에는 영향이 없다.
+- `Cross-Origin-Resource-Policy` 는 오지 않는다. 편집기나 미리보기에 `Cross-Origin-Embedder-Policy: require-corp` 를 붙이면 `<img>` 에 `crossorigin` 이 있어야 한다.
+- 파일의 형식은 Blob 이 경로의 확장자로 정한다. 올리는 쪽이 `Content-Type` 을 다르게 말해도 바뀌지 않는다. 바이트가 그 형식인지는 등록할 때 우리가 본다(§8.1).
+- 이미지 50개의 주소를 받는 데 1초쯤 걸린다. 주소마다 Blob 에 서명 재료를 묻기 때문이다.
 - 미리보기 CSP 의 `img-src` 와 `font-src` 에는 `assets.<eTLD+1>` 대신 이 저장소의 출처 하나만 적는다. `*.blob.vercel-storage.com` 으로 넓히지 않는다.
 - 내려받는 파일 이름은 경로에서 나와 책 제목이 아니다. 제목을 경로에 넣지 않는다. 주소와 로그에 원고 정보가 남기 때문이다. 화면이 이름을 붙이는 방법은 Phase 4 에서 정한다.
 
