@@ -129,7 +129,7 @@ export const register = ownerAction({
     }
     const { file } = upload;
     const reject = async (code: Rejection): Promise<never> => {
-      await ctx.runMutation(internal.assets.discard, args);
+      await ctx.runMutation(internal.assets.discard, { fileId: file._id });
       throw new ConvexError({ code });
     };
 
@@ -228,13 +228,13 @@ export const finishRegister = internalOwnerMutation({
   },
 });
 
-/** 확인에 걸린 파일을 지운다. */
+/** 확인에 걸린 파일을 지운다. 겹친 등록이 먼저 지웠으면 지나가 둘 다 같은 이유를 받는다. */
 export const discard = internalOwnerMutation({
-  args: uploadedFields,
-  handler: async (ctx, args): Promise<void> => {
-    const upload = await getUpload(ctx, args);
-    if (upload.state === "reserved") {
-      await deleteFiles(ctx, [args.fileId]);
+  args: { fileId: v.id("files") },
+  handler: async (ctx, { fileId }): Promise<void> => {
+    const file = await getOwned(ctx, "files", fileId);
+    if (file.state.kind === "reserved") {
+      await deleteFiles(ctx, [fileId]);
     }
   },
 });

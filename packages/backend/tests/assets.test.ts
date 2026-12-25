@@ -333,6 +333,16 @@ describe("assets.register", () => {
     expect(await rows("assets")).toHaveLength(1);
   });
 
+  it("확인에 걸릴 파일을 동시에 두 번 등록해도 둘 다 같은 이유를 받는다", async () => {
+    const { upload, register } = await setUp();
+    const fileId = await upload("image", "image/png", gif);
+
+    expect(await Promise.allSettled([register(fileId), register(fileId)])).toMatchObject([
+      { reason: code("file-type-mismatch") },
+      { reason: code("file-type-mismatch") },
+    ]);
+  });
+
   it("확인하는 사이에 다른 등록이 끝났으면 그 에셋의 id 를 준다", async () => {
     const { author, upload, register, rows, projectId } = await setUp();
     const fileId = await upload("image", "image/png", png);
