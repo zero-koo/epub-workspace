@@ -81,16 +81,15 @@ const matrix: readonly Row[] = [
   row(api.chapters.setDraft, ({ chapters }) => ({ chapterId: chapters, isDraft: true })),
   row(api.chapters.remove, ({ chapters }) => ({ chapterId: chapters })),
 
-  row(api.assets.requestUpload, ({ projects }) => ({
+  row(api.assets.requestUploads, ({ projects }) => ({
     projectId: projects,
-    kind: "image" as const,
-    contentType: "image/png",
-    byteSize: 1,
+    uploads: [{ kind: "image" as const, contentType: "image/png", byteSize: 1 }],
   })),
-  row(api.assets.register, ({ projects, uploaded }) => ({ projectId: projects, fileId: uploaded })),
-  row(api.assets.register, ({ projects, files }) => ({ projectId: projects, fileId: files }), {
-    note: "이미 등록한 파일",
-  }),
+  row(api.assets.register, ({ projects, uploaded, files }) => ({
+    projectId: projects,
+    // 뒤의 것은 이미 등록한 파일이다.
+    fileIds: [uploaded, files],
+  })),
   row(api.assets.getUrls, ({ assets, cover }) => ({ assetIds: [assets, cover] })),
   row(api.assets.removeFont, ({ font }) => ({ assetId: font })),
 

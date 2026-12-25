@@ -3,6 +3,7 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { internal } from "../convex/_generated/api.js";
 import schema from "../convex/schema.js";
+import { png } from "./sampleFiles.js";
 
 const { blobStore } = internal;
 const TOKEN = "vercel_blob_rw_store1_topsecret";
@@ -133,7 +134,7 @@ describe("토큰", () => {
       t.action(blobStore.signPuts, { puts: [put("files/a.png")] }),
       t.action(blobStore.signGets, { pathnames, expiresAt }),
       t.action(blobStore.heads, { pathnames }),
-      t.action(blobStore.readPrefix, { pathname: "files/a.png" }),
+      t.action(blobStore.sniff, { pathnames }),
       t.action(blobStore.del, { pathnames }),
       t.action(blobStore.list, { cursor: null }),
     ]) {
@@ -186,27 +187,55 @@ it("heads 는 없음이 아닌 실패를 없음으로 돌려주지 않는다", a
   );
 });
 
-describe("readPrefix", () => {
-  it("앞 1 MB 만 달라고 하고, 더 와도 1 MB 에서 끊는다", async () => {
-    const whole = new Uint8Array(1_500_000).map((_, index) => index % 251);
-    const requests = answerWith(() => new Response(whole));
+describe("sniff", () => {
+  /** 크기를 적은 조각이 `offset` 에서 시작하는 JPEG. 전체는 1.5 MB 다. */
+  const jpegWithSizeAt = (offset: number) => {
+    const whole = new Uint8Array(1_500_000);
+    whole.set([0xff, 0xd8]);
+    let at = 2;
+    while (at < offset) {
+      const length = Math.min(65_535, offset - at - 2);
+      whole.set([0xff, 0xe1, Math.floor(length / 256), length % 256], at);
+      at += length + 2;
+    }
+    whole.set([0xff, 0xc0, 0, 17, 8, 0, 3, 0, 7], offset);
+    return whole;
+  };
 
-    const prefix = await setUp().action(blobStore.readPrefix, { pathname: "files/a.png" });
+  it("앞 1 MB 만 달라고 하고, 더 와도 1 MB 까지만 본다", async () => {
+    const files: Record<string, Uint8Array<ArrayBuffer>> = {
+      "/files/in.jpg": jpegWithSizeAt(1_000_000 - 9),
+      "/files/out.jpg": jpegWithSizeAt(1_000_000 - 8),
+    };
+    const requests = answerWith((url) => new Response(files[url.pathname]));
 
-    expect(requests[0]!.url.href).toBe(`${PRIVATE_ORIGIN}/files/a.png?cache=0`);
-    expect(requests[0]!.headers.get("range")).toBe("bytes=0-999999");
-    expect(Buffer.from(prefix!).equals(whole.subarray(0, 1_000_000))).toBe(true);
+    const sniffed = await setUp().action(blobStore.sniff, {
+      pathnames: ["files/in.jpg", "files/out.jpg"],
+    });
+
+    expect(requests[0]!.url.href).toBe(`${PRIVATE_ORIGIN}/files/in.jpg?cache=0`);
+    expect(requests.map(({ headers }) => headers.get("range"))).toEqual([
+      "bytes=0-999999",
+      "bytes=0-999999",
+    ]);
+    expect(sniffed).toEqual([
+      { sniffed: { contentType: "image/jpeg", pixels: 21 } },
+      { sniffed: { contentType: "image/jpeg", pixels: null } },
+    ]);
   });
 
-  it("작은 파일은 그대로, 없는 파일은 null 이다", async () => {
-    answerWith((url) =>
-      url.pathname === "/files/a.png" ? new Response(new Uint8Array([1, 2, 3])) : notFound(),
-    );
-    const t = setUp();
+  it("작은 파일, 모르는 형식, 없는 파일을 받은 순서대로 구별한다", async () => {
+    const files: Record<string, Uint8Array<ArrayBuffer>> = {
+      "/files/a.png": new Uint8Array(png),
+      "/files/b.png": new Uint8Array([1, 2, 3]),
+    };
+    answerWith((url) => (files[url.pathname] ? new Response(files[url.pathname]) : notFound()));
 
-    const small = await t.action(blobStore.readPrefix, { pathname: "files/a.png" });
-    expect([...new Uint8Array(small!)]).toEqual([1, 2, 3]);
-    expect(await t.action(blobStore.readPrefix, { pathname: "files/b.png" })).toBeNull();
+    expect(
+      await setUp().action(blobStore.sniff, {
+        pathnames: ["files/b.png", "files/c.png", "files/a.png"],
+      }),
+    ).toEqual([{ sniffed: null }, null, { sniffed: { contentType: "image/png", pixels: 21 } }]);
   });
 });
 
@@ -243,7 +272,7 @@ it("list 는 한 쪽과 다음 커서를 주고, 마지막 쪽의 커서는 null
   });
 });
 
-it("signPuts, signGets, heads, del 은 100개까지만 받는다", async () => {
+it("signPuts, signGets, heads, sniff, del 은 100개까지만 받는다", async () => {
   answerWith(() => json({ size: 1, etag: "e", uploadedAt: "2026-01-01" }));
   const t = setUp();
   const pathnames = Array.from({ length: 101 }, (_, index) => `files/f${index}.png`);
@@ -257,5 +286,6 @@ it("signPuts, signGets, heads, del 은 100개까지만 받는다", async () => {
   await expect(t.action(blobStore.signPuts, { puts: pathnames.map(put) })).rejects.toThrow("100");
   await expect(t.action(blobStore.signGets, { pathnames, expiresAt })).rejects.toThrow("100");
   await expect(t.action(blobStore.heads, { pathnames })).rejects.toThrow("100");
+  await expect(t.action(blobStore.sniff, { pathnames })).rejects.toThrow("100");
   await expect(t.action(blobStore.del, { pathnames })).rejects.toThrow("100");
 });

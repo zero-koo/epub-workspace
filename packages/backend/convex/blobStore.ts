@@ -18,6 +18,7 @@ import {
 import { type Infer, v } from "convex/values";
 import { env, internalAction } from "./_generated/server.js";
 import { fileHeadValidator, filePutValidator } from "./files.js";
+import { sniffedValidator, sniffImage } from "./lib/sniffImage.js";
 
 const MAX_BATCH = 100;
 const PREFIX_BYTES = 1_000_000;
@@ -142,23 +143,38 @@ async function headOrNull(
   }
 }
 
-/** 파일의 앞 1 MB 를 준다. 올라오지 않은 파일은 `null` 이다. */
-export const readPrefix = internalAction({
-  args: { pathname: v.string() },
-  returns: v.union(v.bytes(), v.null()),
-  handler: async (_ctx, { pathname }) => {
-    assertBatch([pathname]);
-    return await callBlob(async (access) => {
-      const found = await get(pathname, {
-        ...access,
-        access: "private",
-        useCache: false,
-        headers: { range: `bytes=0-${PREFIX_BYTES - 1}` },
-      });
-      return found?.stream ? await firstBytes(found.stream) : null;
-    });
+/**
+ * 파일마다 앞 1 MB 로 알아낸 형식과 화소 수를 받은 순서대로 준다. 올라오지 않은 파일은 `null`, 모르는 형식은 `sniffed` 가
+ * `null` 이다.
+ *
+ * 바이트를 돌려주지 않는다. 부르는 action 은 메모리가 64 MB 라 여러 파일의 앞부분을 함께 들면 죽는다.
+ */
+export const sniff = internalAction({
+  args: { pathnames: v.array(v.string()) },
+  returns: v.array(v.union(v.object({ sniffed: v.union(sniffedValidator, v.null()) }), v.null())),
+  handler: async (_ctx, { pathnames }) => {
+    assertBatch(pathnames);
+    return await callBlob(
+      async (access) =>
+        await Promise.all(
+          pathnames.map(async (pathname) => {
+            const prefix = await readPrefix(access, pathname);
+            return prefix && { sniffed: sniffImage(prefix) };
+          }),
+        ),
+    );
   },
 });
+
+async function readPrefix(access: Access, pathname: string): Promise<ArrayBuffer | null> {
+  const found = await get(pathname, {
+    ...access,
+    access: "private",
+    useCache: false,
+    headers: { range: `bytes=0-${PREFIX_BYTES - 1}` },
+  });
+  return found?.stream ? await firstBytes(found.stream) : null;
+}
 
 /** Range 를 무시한 답이 와도 앞부분만 읽고 끊는다. */
 async function firstBytes(stream: ReadableStream<Uint8Array>): Promise<ArrayBuffer> {

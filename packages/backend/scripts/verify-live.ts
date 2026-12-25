@@ -50,7 +50,6 @@ const DAY_SECONDS = 24 * 60 * 60;
 const CHAPTERS = 1000;
 const IMAGES = 50;
 const TIMING_RUNS = 5;
-const UPLOAD_ATTEMPTS = 10;
 /** 행 없이 올리는 파일의 앞 글자. 정리할 때 이것으로 찾는다. */
 const PREFIX = "files/verifylive";
 const SLOW_STEPS = 20;
@@ -273,58 +272,52 @@ async function codeThrownBy(call: Promise<unknown>): Promise<string> {
   }
 }
 
-async function uploadAsset(projectId: Id<"projects">, bytes: Buffer<ArrayBuffer>) {
-  const { fileId, uploadUrl } = await retried(
-    async () =>
-      await owner.action(api.assets.requestUpload, {
-        projectId,
-        kind: "image",
-        contentType: "image/png",
-        byteSize: bytes.length,
-      }),
+async function uploadAssets(projectId: Id<"projects">, images: Buffer<ArrayBuffer>[]) {
+  const reserved = await owner.action(api.assets.requestUploads, {
+    projectId,
+    uploads: images.map((bytes) => ({
+      kind: "image" as const,
+      contentType: "image/png",
+      byteSize: bytes.length,
+    })),
+  });
+  // 하나가 실패해도 나머지가 끝나기를 기다린다. 정리한 뒤에 올라온 파일은 아무도 지우지 않는다.
+  const answers = await Promise.allSettled(
+    images.map(async (bytes, index) => await put(reserved[index]?.uploadUrl ?? "", bytes)),
   );
-  const answer = await put(uploadUrl, bytes);
-  if (!isStored(answer)) {
-    throw new Error(`이미지를 올리지 못했다: ${shown(answer)}`);
-  }
-  return await retried(async () => await owner.action(api.assets.register, { projectId, fileId }));
-}
-
-let retries = 0;
-
-/** 한꺼번에 부르면 `ownerUsage` 행에서 부딪혀 Convex 가 스스로 다시 해도 실패하는 것이 있다. */
-async function retried<Result>(call: () => Promise<Result>): Promise<Result> {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      // biome-ignore lint/performance/noAwaitInLoops: 실패해야 다시 부른다
-      return await call();
-    } catch (error) {
-      if (error instanceof ConvexError || attempt === UPLOAD_ATTEMPTS) {
-        throw error;
-      }
-      retries += 1;
-      await sleep(Math.random() * attempt * SECOND);
+  const failed = answers.flatMap((answer) => {
+    if (answer.status === "rejected") {
+      return ["답 없음"];
     }
+    return isStored(answer.value) ? [] : [shown(answer.value)];
+  });
+  if (failed.length > 0) {
+    throw new Error(
+      `이미지 ${failed.length}개를 올리지 못했다: ${[...new Set(failed)].join(", ")}`,
+    );
   }
+  const fileIds = reserved.map(({ fileId }) => fileId);
+  return await owner.action(api.assets.register, { projectId, fileIds });
 }
 
 /** 편집기가 쓰는 공개 함수로 올리고 등록한 뒤, 주소를 받는 시간을 잰다. 다른 확인과 겹치지 않게 먼저 돈다. */
 async function checkImages(projectId: Id<"projects">): Promise<void> {
-  // 하나가 실패해도 나머지가 끝나기를 기다린다. 정리한 뒤에 올라온 파일은 아무도 지우지 않는다.
-  const uploads = await Promise.allSettled(
-    Array.from({ length: IMAGES }, async () => await uploadAsset(projectId, PNG)),
-  );
-  const assetIds = uploads.flatMap((upload) =>
-    upload.status === "fulfilled" ? [upload.value] : [],
-  );
-  check(
-    `이미지 ${IMAGES}개를 한꺼번에 올리고 등록하기`,
-    assetIds.length === IMAGES,
-    `${assetIds.length}개, 실패해 다시 부른 횟수 ${retries}`,
-  );
   const notImage = Buffer.from("<!doctype html><script>alert(1)</script>");
-  const mismatch = await codeThrownBy(uploadAsset(projectId, notImage));
-  check("PNG 라고 신고한 HTML 등록", mismatch === "file-type-mismatch", mismatch);
+  const images = Array.from({ length: IMAGES }, () => PNG);
+  const registered = await uploadAssets(projectId, images);
+  const assetIds = registered.flatMap((result) => ("assetId" in result ? [result.assetId] : []));
+  check(
+    `이미지 ${IMAGES}개를 한 번에 예약하고 등록하기`,
+    assetIds.length === IMAGES,
+    `${assetIds.length}개`,
+  );
+  const mixed = await uploadAssets(projectId, [notImage, PNG]);
+  const [mismatch, accepted] = mixed.map((result) => ("error" in result ? result.error : "등록됨"));
+  check(
+    "PNG 라고 신고한 HTML 과 PNG 를 함께 등록",
+    mismatch === "file-type-mismatch" && accepted === "등록됨",
+    `HTML ${mismatch}, PNG ${accepted}`,
+  );
 
   const urls = await owner.action(api.assets.getUrls, { assetIds });
   const answers = await Promise.all(urls.map(async (url) => await get(url)));

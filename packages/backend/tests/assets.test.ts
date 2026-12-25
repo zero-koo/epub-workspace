@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api.js";
 import type { Id } from "../convex/_generated/dataModel.js";
+import { deleteFiles } from "../convex/files.js";
 import { seedBook, twoAuthors } from "./fixtures.js";
 import { memoryBlob } from "./memoryBlob.js";
 import { bytesOf, gif, joined, jpeg, png, pngOf, webp, woff2 } from "./sampleFiles.js";
@@ -35,8 +36,9 @@ async function setUp() {
     await author.as.mutation(api.projects.create, { title: "새 책", language: "ko" });
   const projectId = await newProject();
 
-  const request = async (declared: Declared, project = projectId) =>
-    await author.as.action(api.assets.requestUpload, { projectId: project, ...declared });
+  const requestAll = async (uploads: Declared[]) =>
+    await author.as.action(api.assets.requestUploads, { projectId, uploads });
+  const request = async (declared: Declared) => (await requestAll([declared]))[0]!;
 
   /** 주소를 받아 올린다. 신고한 크기는 따로 주지 않으면 실제 크기다. */
   const upload = async (
@@ -49,10 +51,20 @@ async function setUp() {
     blob.upload(uploadUrl, bytes);
     return fileId;
   };
+  const registerAll = async (fileIds: Id<"files">[], project = projectId) =>
+    await author.as.action(api.assets.register, { projectId: project, fileIds });
   const register = async (fileId: Id<"files">, project = projectId) =>
-    await author.as.action(api.assets.register, { projectId: project, fileId });
+    (await registerAll([fileId], project))[0]!;
+  /** 등록에 성공해야 하는 파일의 에셋 id. */
+  const assetOf = async (fileId: Id<"files">) => {
+    const result = await register(fileId);
+    if ("error" in result) {
+      throw new Error(result.error);
+    }
+    return result.assetId;
+  };
   const store = async (kind: UploadKind, contentType: string, bytes: Uint8Array) =>
-    await register(await upload(kind, contentType, bytes));
+    await assetOf(await upload(kind, contentType, bytes));
 
   const file = async (fileId: Id<"files">) =>
     await t.run(async ({ db }) => await db.get("files", fileId));
@@ -60,14 +72,82 @@ async function setUp() {
     await t.run(async ({ db }) => await db.get("assets", assetId));
   const rows = async (table: "files" | "assets") =>
     await t.run(async ({ db }) => await db.query(table).take(200));
+  const usage = async () =>
+    (await t.run(async ({ db }) => await db.query("ownerUsage").take(1)))[0]?.fileBytes ?? 0;
 
   return {
     ...{ t, author, stranger, blob, projectId, newProject },
-    ...{ request, upload, register, store, file, asset, rows },
+    ...{ requestAll, request, upload, registerAll, register, assetOf, store },
+    ...{ file, asset, rows, usage },
   };
 }
 
-describe("assets.requestUpload", () => {
+describe("assets.requestUploads", () => {
+  it("파일마다 자기 파일에만 듣는 주소를 받은 순서대로 준다", async () => {
+    const { requestAll, file, blob, usage } = await setUp();
+    const uploads = [
+      { kind: "image", contentType: "image/png", byteSize: 100 },
+      { kind: "font", contentType: "font/woff2", byteSize: 200 },
+      { kind: "cover", contentType: "image/jpeg", byteSize: 300 },
+    ] as const;
+
+    const reserved = await requestAll([...uploads]);
+
+    const files = await Promise.all(reserved.map(async ({ fileId }) => await file(fileId)));
+    expect(files).toMatchObject(uploads);
+    for (const [index, { uploadUrl }] of reserved.entries()) {
+      blob.upload(uploadUrl, new Uint8Array(uploads[index]!.byteSize));
+      expect([...blob.files.keys()]).toHaveLength(index + 1);
+      expect(blob.files.has(files[index]!.pathname)).toBe(true);
+    }
+    expect(await usage()).toBe(600);
+  });
+
+  it.each([
+    ["형식", { contentType: "text/html" }, "file-type-not-allowed"],
+    ["종류별 크기", { byteSize: 10_000_001 }, "file-too-large"],
+    ["크기의 값", { byteSize: 0 }, "invalid-file-size"],
+  ])("하나라도 %s 이 규칙에 어긋나면 아무것도 예약하지 않는다", async (...[, wrong, reason]) => {
+    const { requestAll, rows, usage } = await setUp();
+    const good = { kind: "image", contentType: "image/png", byteSize: 1 } as const;
+
+    await expect(requestAll([good, { ...good, ...wrong }, good])).rejects.toMatchObject(
+      code(reason),
+    );
+
+    expect(await rows("files")).toEqual([]);
+    expect(await usage()).toBe(0);
+  });
+
+  it("하나씩은 되지만 더하면 저장 한도를 넘는 묶음은 아무것도 예약하지 않는다", async () => {
+    const { t, author, requestAll, rows, usage } = await setUp();
+    const nearlyFull = 5_000_000_000 - 15;
+    await t.run(async ({ db }) => {
+      await db.insert("ownerUsage", { ownerId: author.id, fileBytes: nearlyFull });
+    });
+    const ten = { kind: "image", contentType: "image/png", byteSize: 10 } as const;
+
+    await expect(requestAll([ten, ten])).rejects.toMatchObject(code("file-quota-exceeded"));
+    expect(await rows("files")).toEqual([]);
+    expect(await usage()).toBe(nearlyFull);
+
+    await requestAll([ten]);
+    expect(await usage()).toBe(nearlyFull + 10);
+  });
+
+  it("50개까지 받고 51개는 예약하지 않고 거절한다", async () => {
+    const { requestAll, rows } = await setUp();
+    const many = (length: number) =>
+      Array.from({ length }, () => ({
+        ...{ kind: "image" as const, contentType: "image/png", byteSize: 1 },
+      }));
+
+    await expect(requestAll(many(51))).rejects.toMatchObject(code("too-many-files"));
+    expect(await rows("files")).toEqual([]);
+
+    expect(await requestAll(many(50))).toHaveLength(50);
+  });
+
   it.each([
     ["image", "image/png", 10_000_000],
     ["image", "image/jpeg", 10_000_000],
@@ -147,6 +227,98 @@ describe("assets.requestUpload", () => {
 });
 
 describe("assets.register", () => {
+  it("섞인 결과를 받은 순서대로 주고, 하나가 걸려도 나머지는 등록한다", async () => {
+    const { request, upload, registerAll, assetOf, file, asset, rows } = await setUp();
+    const done = await upload("image", "image/png", png);
+    const doneAsset = await assetOf(done);
+    const declared = { kind: "image", contentType: "image/png", byteSize: png.length } as const;
+    const missing = (await request(declared)).fileId;
+    const bad = await upload("image", "image/png", gif);
+    const font = await upload("font", "font/woff2", woff2);
+    const image = await upload("image", "image/jpeg", jpeg);
+
+    const results = await registerAll([missing, font, bad, done, image]);
+
+    expect(results).toEqual([
+      { error: "file-not-uploaded" },
+      { assetId: expect.any(String) },
+      { error: "file-type-mismatch" },
+      { assetId: doneAsset },
+      { assetId: expect.any(String) },
+    ]);
+    const assets = await Promise.all(
+      results.flatMap((result) => ("assetId" in result ? [asset(result.assetId)] : [])),
+    );
+    expect(assets.map((each) => each?.fileId)).toEqual([font, done, image]);
+    const states = await Promise.all(
+      [missing, bad].map(async (id) => (await file(id))?.state.kind),
+    );
+    expect(states).toEqual(["reserved", "deleting"]);
+    expect(await rows("assets")).toHaveLength(3);
+  });
+
+  it("신고보다 작은 파일을 여럿 등록하면 남는 만큼을 모두 사용량에서 돌려받는다", async () => {
+    const { upload, registerAll, usage } = await setUp();
+    const fileIds = [
+      await upload("image", "image/png", png, 1000),
+      await upload("image", "image/png", png, 2000),
+      await upload("font", "font/woff2", woff2, 3000),
+    ];
+    expect(await usage()).toBe(6000);
+
+    await registerAll(fileIds);
+
+    expect(await usage()).toBe(png.length * 2 + woff2.length);
+  });
+
+  it("같은 파일이 두 번 있으면 아무것도 등록하지 않는다", async () => {
+    const { upload, registerAll, file, rows } = await setUp();
+    const twice = await upload("image", "image/png", png);
+    const other = await upload("image", "image/png", png);
+
+    await expect(registerAll([twice, other, twice])).rejects.toMatchObject(code("file-repeated"));
+
+    expect(await rows("assets")).toEqual([]);
+    expect((await file(other))?.state.kind).toBe("reserved");
+  });
+
+  it("확인에 걸릴 파일도 두 번 있으면 거절하고 지우지 않는다", async () => {
+    const { upload, registerAll, file } = await setUp();
+    const bad = await upload("image", "image/png", gif);
+
+    await expect(registerAll([bad, bad])).rejects.toMatchObject(code("file-repeated"));
+
+    expect((await file(bad))?.state.kind).toBe("reserved");
+  });
+
+  it("빈 목록에도 남의 프로젝트는 거절한다", async () => {
+    const { registerAll, stranger, projectId } = await setUp();
+
+    expect(await registerAll([])).toEqual([]);
+    await expect(
+      stranger.as.action(api.assets.register, { projectId, fileIds: [] }),
+    ).rejects.toMatchObject(notFound);
+  });
+
+  it("50개까지 받고 51개는 거절한다", async () => {
+    const { requestAll, registerAll, blob } = await setUp();
+    const uploads = Array.from({ length: 50 }, () => ({
+      ...{ kind: "image" as const, contentType: "image/png", byteSize: png.length },
+    }));
+    const reserved = await requestAll(uploads);
+    for (const { uploadUrl } of reserved) {
+      blob.upload(uploadUrl, png);
+    }
+    const fileIds = reserved.map(({ fileId }) => fileId);
+
+    await expect(registerAll([...fileIds, fileIds[0]!])).rejects.toMatchObject(
+      code("too-many-files"),
+    );
+
+    const results = await registerAll(fileIds);
+    expect(results.filter((result) => "assetId" in result)).toHaveLength(50);
+  });
+
   it.each([
     ["image", "image/png", png],
     ["image", "image/jpeg", jpeg],
@@ -154,10 +326,10 @@ describe("assets.register", () => {
     ["image", "image/gif", gif],
     ["cover", "image/png", png],
   ] as const)("%s(%s) 는 orphanedAt 이 찍힌 에셋이 된다", async (...[kind, contentType, bytes]) => {
-    const { upload, register, asset, file, projectId } = await setUp();
+    const { upload, assetOf, asset, file, projectId } = await setUp();
     const fileId = await upload(kind, contentType, bytes);
 
-    const assetId = await register(fileId);
+    const assetId = await assetOf(fileId);
 
     expect(await asset(assetId)).toMatchObject({
       projectId,
@@ -193,13 +365,13 @@ describe("assets.register", () => {
   });
 
   it("종류는 예약할 때 적은 값이다. GIF 를 image 로 예약해 표지로 만들 수 없다", async () => {
-    const { upload, register, asset, author, projectId } = await setUp();
+    const { upload, assetOf, asset, author, projectId } = await setUp();
     const fileId = await upload("image", "image/gif", gif);
 
-    const asCover = { projectId, fileId, kind: "cover" };
+    const asCover = { projectId, fileIds: [fileId], kind: "cover" };
     await expect(author.as.action(api.assets.register, asCover)).rejects.toThrow();
 
-    const coverAssetId = await register(fileId);
+    const coverAssetId = await assetOf(fileId);
     expect(await asset(coverAssetId)).toMatchObject({ kind: "image" });
     await expect(
       author.as.mutation(api.projects.save, { projectId, coverAssetId }),
@@ -220,11 +392,11 @@ describe("assets.register", () => {
       const { upload, register, file, rows } = await setUp();
       const fileId = await upload(kind, contentType, bytes);
 
-      await expect(register(fileId)).rejects.toMatchObject(code(reason));
+      expect(await register(fileId)).toEqual({ error: reason });
 
       expect((await file(fileId))?.state.kind).toBe("deleting");
       expect(await rows("assets")).toEqual([]);
-      await expect(register(fileId)).rejects.toMatchObject(code("file-not-reserved"));
+      expect(await register(fileId)).toEqual({ error: "file-not-reserved" });
     },
   );
 
@@ -244,14 +416,14 @@ describe("assets.register", () => {
       joined(jpeg.subarray(0, 2), ...segments, jpeg.subarray(2)),
     );
 
-    await expect(register(fileId)).rejects.toMatchObject(code("image-size-unknown"));
+    expect(await register(fileId)).toEqual({ error: "image-size-unknown" });
   });
 
   it("빈 파일은 거절하고 지운다", async () => {
     const { upload, register, file } = await setUp();
     const fileId = await upload("image", "image/png", new Uint8Array(), 1);
 
-    await expect(register(fileId)).rejects.toMatchObject(code("file-empty"));
+    expect(await register(fileId)).toEqual({ error: "file-empty" });
 
     expect((await file(fileId))?.state.kind).toBe("deleting");
   });
@@ -262,15 +434,15 @@ describe("assets.register", () => {
     const { pathname } = (await file(fileId))!;
     blob.files.set(pathname, { bytes: joined(png, new Uint8Array(1)), etag: "bigger" });
 
-    await expect(register(fileId)).rejects.toMatchObject(code("file-too-large"));
+    expect(await register(fileId)).toEqual({ error: "file-too-large" });
 
     expect((await file(fileId))?.state.kind).toBe("deleting");
   });
 
   it("거절한 파일은 Blob 에서도 지워지고 사용량이 돌아온다", async () => {
-    const { t, upload, register, blob, rows } = await setUp();
+    const { t, upload, register, blob, rows, usage } = await setUp();
     const fileId = await upload("image", "image/png", gif);
-    await expect(register(fileId)).rejects.toMatchObject(code("file-type-mismatch"));
+    expect(await register(fileId)).toEqual({ error: "file-type-mismatch" });
     expect(blob.files.size).toBe(1);
 
     vi.setSystemTime(NOW + 10 * MINUTE + HOUR + 1000);
@@ -279,8 +451,7 @@ describe("assets.register", () => {
 
     expect(blob.files.size).toBe(0);
     expect(await rows("files")).toEqual([]);
-    const [usage] = await t.run(async ({ db }) => await db.query("ownerUsage").take(1));
-    expect(usage?.fileBytes).toBe(0);
+    expect(await usage()).toBe(0);
   });
 
   it("아직 올라오지 않았으면 예약을 남기고, 올린 뒤 다시 부르면 된다", async () => {
@@ -291,7 +462,7 @@ describe("assets.register", () => {
       byteSize: png.length,
     });
 
-    await expect(register(fileId)).rejects.toMatchObject(code("file-not-uploaded"));
+    expect(await register(fileId)).toEqual({ error: "file-not-uploaded" });
     expect((await file(fileId))?.state.kind).toBe("reserved");
 
     blob.upload(uploadUrl, png);
@@ -313,20 +484,20 @@ describe("assets.register", () => {
   });
 
   it("두 번 등록하면 에셋은 하나이고 같은 id 를 준다", async () => {
-    const { upload, register, rows } = await setUp();
+    const { upload, assetOf, rows } = await setUp();
     const fileId = await upload("image", "image/png", png);
 
-    const first = await register(fileId);
+    const first = await assetOf(fileId);
 
-    expect(await register(fileId)).toBe(first);
+    expect(await assetOf(fileId)).toBe(first);
     expect(await rows("assets")).toHaveLength(1);
   });
 
   it("동시에 두 번 등록해도 에셋은 하나다", async () => {
-    const { upload, register, rows } = await setUp();
+    const { upload, assetOf, rows } = await setUp();
     const fileId = await upload("image", "image/png", png);
 
-    const [first, second] = await Promise.all([register(fileId), register(fileId)]);
+    const [first, second] = await Promise.all([assetOf(fileId), assetOf(fileId)]);
 
     expect(second).toBe(first);
     expect(await rows("assets")).toHaveLength(1);
@@ -336,34 +507,53 @@ describe("assets.register", () => {
     const { upload, register } = await setUp();
     const fileId = await upload("image", "image/png", gif);
 
-    expect(await Promise.allSettled([register(fileId), register(fileId)])).toMatchObject([
-      { reason: code("file-type-mismatch") },
-      { reason: code("file-type-mismatch") },
+    expect(await Promise.all([register(fileId), register(fileId)])).toEqual([
+      { error: "file-type-mismatch" },
+      { error: "file-type-mismatch" },
     ]);
   });
 
   it("확인하는 사이에 다른 등록이 끝났으면 그 에셋의 id 를 준다", async () => {
-    const { author, upload, register, rows, projectId } = await setUp();
+    const { author, upload, assetOf, rows, projectId } = await setUp();
     const fileId = await upload("image", "image/png", png);
-    const first = await register(fileId);
+    const first = await assetOf(fileId);
 
+    const head = { byteSize: png.length, etag: "late" };
     const second = await author.as.mutation(internal.assets.finishRegister, {
       projectId,
-      fileId,
-      head: { byteSize: png.length, etag: "late" },
+      files: [{ fileId, checked: { state: "passed", head } }],
     });
 
-    expect(second).toBe(first);
+    expect(second).toEqual([{ assetId: first }]);
     expect(await rows("assets")).toHaveLength(1);
   });
 
+  it("확인하는 사이에 정리가 파일을 지우기로 했으면 그 파일만 실패한다", async () => {
+    const { t, author, upload, file, projectId } = await setUp();
+    const late = await upload("image", "image/png", png);
+    const inTime = await upload("image", "image/png", png);
+    await t.run(async (ctx) => await deleteFiles(ctx, [late]));
+
+    const head = { byteSize: png.length, etag: "etag" };
+    const results = await author.as.mutation(internal.assets.finishRegister, {
+      projectId,
+      files: [late, inTime].map((fileId) => ({
+        fileId,
+        checked: { state: "passed" as const, head },
+      })),
+    });
+
+    expect(results).toEqual([{ error: "file-not-reserved" }, { assetId: expect.any(String) }]);
+    expect((await file(late))?.state.kind).toBe("deleting");
+  });
+
   it("정화본을 따로 두어 올린 파일의 행이 없어진 에셋도 id 를 준다", async () => {
-    const { t, upload, register } = await setUp();
+    const { t, upload, assetOf } = await setUp();
     const fileId = await upload("image", "image/png", png);
-    const assetId = await register(fileId);
+    const assetId = await assetOf(fileId);
     await t.run(async ({ db }) => await db.delete("files", fileId));
 
-    expect(await register(fileId)).toBe(assetId);
+    expect(await assetOf(fileId)).toBe(assetId);
   });
 
   it("다른 프로젝트의 파일은 자기 것이라도 거절한다", async () => {
@@ -450,9 +640,9 @@ describe("assets.getUrls", () => {
 
 describe("assets.removeFont", () => {
   it("에셋을 바로 지우고 파일은 1시간 뒤에 지운다", async () => {
-    const { t, author, upload, register, asset, file, blob } = await setUp();
+    const { t, author, upload, assetOf, asset, file, blob } = await setUp();
     const fileId = await upload("font", "font/woff2", woff2);
-    const assetId = await register(fileId);
+    const assetId = await assetOf(fileId);
     // 올리기 주소가 오래전에 죽어 있어야 1시간이 주소의 유예가 아니라 폰트의 유예다.
     const removedAt = NOW + 24 * HOUR;
     vi.setSystemTime(removedAt);
@@ -481,9 +671,9 @@ describe("assets.removeFont", () => {
     ["image", "image/png"],
     ["cover", "image/png"],
   ] as const)("%s 는 거절하고 그대로 둔다", async (kind, contentType) => {
-    const { author, upload, register, asset, file } = await setUp();
+    const { author, upload, assetOf, asset, file } = await setUp();
     const fileId = await upload(kind, contentType, png);
-    const assetId = await register(fileId);
+    const assetId = await assetOf(fileId);
 
     await expect(author.as.mutation(api.assets.removeFont, { assetId })).rejects.toMatchObject(
       code("not-a-font"),
@@ -496,14 +686,14 @@ describe("assets.removeFont", () => {
 
 describe("파일 경로", () => {
   it("작가가 받는 값에는 서명한 주소 말고 파일 경로가 없다", async () => {
-    const { author, request, register, blob, projectId } = await setUp();
+    const { author, request, assetOf, blob, projectId } = await setUp();
     const { fileId, uploadUrl } = await request({
       kind: "cover",
       contentType: "image/png",
       byteSize: png.length,
     });
     blob.upload(uploadUrl, png);
-    const coverAssetId = await register(fileId);
+    const coverAssetId = await assetOf(fileId);
     await author.as.mutation(api.projects.save, { projectId, coverAssetId });
     const urls = await author.as.action(api.assets.getUrls, { assetIds: [coverAssetId] });
 
