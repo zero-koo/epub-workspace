@@ -235,7 +235,7 @@ auditLog                                       -- 추가만 하는 운영 감사
   인덱스: 대상 작가
 ```
 
-- **배열과 크기.** Convex 배열은 8 192개, 문서는 1 MiB 까지다. `exports.chapters` 는 챕터 1 000개에 약 150 KB 다(추정). `issues` 와 `warnings` 는 500개까지만 저장하고 넘친 수를 `omittedIssues` 와 `omittedWarnings` 에 적는다.
+- **배열과 크기.** Convex 배열은 8 192개, 문서는 1 MiB 까지다. `exports.chapters` 는 챕터 1 000개에 약 150 KB 다(추정). `issues` 와 `warnings` 는 500개까지만 저장하고 넘친 수를 `omittedIssues` 와 `omittedWarnings` 에 적는다. `issues` 는 심각한 것부터 남긴다. 순서대로 자르면 경고 뒤의 오류가 빠져 캐시에서 통과로 읽힌다. 문구는 500자, 경로는 150자에서 잘라 500개가 모두 길어도 1 MiB 를 넘지 않는다.
 - **배열에 든 것의 모양.** `contributors` 는 `{ name, role }`, `issues` 는 `{ severity, code, message, path?, line?, column? }`, `warnings` 는 `{ code, message, chapterId?, location? }` 다. 에셋을 건너뛴 경고처럼 챕터가 없는 것도 있다.
 - **유일해야 하는 것**(챕터 위치, `fileId`, 하루 카운터, 진행 중인 가져오기의 해시)은 mutation 이 인덱스로 확인한다. mutation 은 직렬화 가능한 트랜잭션이라 두 요청이 경합하면 한쪽이 다시 돈다.
 - **`projectVersion`** 은 챕터와 메타데이터를 고치는 모든 mutation 이 도우미 하나를 거쳐 올린다. 트리거는 없다. `projects` 가 아니라 `projectRevisions` 에 두는 이유는 `getOwned` 가 프로젝트 행을 읽기 때문이다. 같은 행에 있으면 저장할 때마다 그 프로젝트의 모든 구독이 다시 돈다.

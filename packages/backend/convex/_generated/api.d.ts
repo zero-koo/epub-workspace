@@ -23,6 +23,7 @@ import type * as lib_projectLimit from "../lib/projectLimit.js";
 import type * as lib_projectRevision from "../lib/projectRevision.js";
 import type * as owner from "../owner.js";
 import type * as projects from "../projects.js";
+import type * as validation from "../validation.js";
 
 import type {
   ApiFromModules,
@@ -46,6 +47,7 @@ declare const fullApi: ApiFromModules<{
   "lib/projectRevision": typeof lib_projectRevision;
   owner: typeof owner;
   projects: typeof projects;
+  validation: typeof validation;
 }>;
 
 /**
