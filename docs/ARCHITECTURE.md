@@ -92,6 +92,7 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 | `owner` | Convex | 소유자 module. `ownerQuery`, `ownerMutation`, `ownerAction`, `getOwned`, `getOwnedTrashedProject`, 그리고 `ownerAction` 이 부르는 단계를 선언하는 `internalOwnerQuery`, `internalOwnerMutation`(ADR-0019). 신원을 읽는 유일한 곳. |
 | `blob-store` | Convex(Node 런타임) | `@vercel/blob` 을 부르는 유일한 곳(ADR-0020). `"use node"` 파일은 다른 런타임에서 import 할 수 없으므로 모두 내부 action 이다. `signPuts`, `signGets`, `heads`, `del` 은 여러 개를 한 번에 받고, `readPrefix` 는 앞 1 MB 까지만 돌려주고, `list` 는 한 쪽씩 준다. 비즈니스 로직이 없고, 테스트는 메모리에서 도는 가짜로 바꿔 끼운다. |
 | `files` | Convex | `files` 행의 상태 전이와 작가별 사용량. 다른 모듈은 `files` 를 직접 고치지 않는다. `reserveFiles`, `registerFiles`, `deleteFiles` 는 부르는 쪽의 mutation 안에서 도는 도우미다(§5.3). `claimDeletions`, `settleDeletions` 는 파일 지우기 작업만 쓴다. |
+| `assets` | Convex | 편집기의 이미지, 표지, 폰트(§8). 종류별 형식과 크기를 확인해 올리기 주소를 주고, 올라온 파일을 확인해 에셋으로 만들고, 읽기 주소를 준다. 형식과 화소 수는 순수 함수 `lib/sniffImage` 가 앞 1 MB 로 알아낸다. |
 | `log` | Convex | 로그를 남기는 유일한 곳. 정해진 이름과 숫자만 받는다(§13). |
 | `jobs` | Convex | 작업 토큰, `jobQuery`, `jobMutation`, `jobAction`, 작업 시작과 마감(ADR-0021). |
 | `chapter-ops` | Convex | 간격을 둔 위치로 순서 바꾸기, 초안 표시, 현재로 복원과 새 챕터로 복원, 분할 시 각주 무결성, `assets` 를 조회하는 `validateReferences(doc, projectId)`. |
@@ -283,7 +284,7 @@ auditLog                                       -- 추가만 하는 운영 감사
 | 올리기 주소 | 브라우저, 작업자 | `ownerAction` 또는 `jobAction`. mutation 이 한도를 확인하고 `reserved` 행을 만든 뒤 서명한다 |
 | 올리기, 읽기 | 브라우저, 작업자 | Blob 과 바로. 서명이 경로, 동작, 만료, 크기, 형식을 묶는다 |
 | 등록 | 브라우저, 작업자 | action 이 `head()` 로 크기와 ETag 를 확인한다. 브라우저가 올린 것은 앞 1 MB 를 읽어 형식도 본다. 작업자가 올린 것은 작업자가 만들 때 형식을 정한다 |
-| 읽기 주소 | 브라우저 | `asset.getUrls` 하나가 여러 에셋의 소유를 확인하고 15분 주소를 준다. 화면은 받은 지 10분이 지나면 새로 받는다 |
+| 읽기 주소 | 브라우저 | `assets.getUrls` 하나가 여러 에셋의 소유를 확인하고 15분 주소를 준다. 화면은 받은 지 10분이 지나면 새로 받는다 |
 | 지우기 | mutation, 예약 작업 | 행을 `deleting` 으로 바꾸고 Node action 이 지운다(§5.7) |
 
 - **경합.** 상태 전이는 모두 `files` 행 하나를 읽고 고치는 mutation 이다. 등록과 정리가 겹치면 하나만 `reserved` 를 본다. 정리가 이기면 등록은 "올린 시간이 지났습니다. 다시 올려 주세요" 로 끝난다.
@@ -435,27 +436,29 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 ### 8.1 업로드 흐름
 
 ```text
-1. asset.requestUpload({ projectId, kind, contentType, byteSize })   -- ownerAction
+1. assets.requestUpload({ projectId, kind, contentType, byteSize })  -- ownerAction
      getOwned(project), 종류별 형식 허용 목록과 크기 상한, 총 저장 한도 확인
        image: PNG, JPEG, WebP, GIF, SVG   ≤ 10 MB
        cover: PNG, JPEG, WebP 만          ≤ 10 MB
        font:  WOFF2 만(EOT, TTF, OTF 불가) ≤ 2 MB
      files(reserved) 행 생성 → { fileId, 올리기 주소(10분) }
 2. 주소로 Blob 에 PUT
-3. asset.register({ projectId, fileId })                             -- ownerAction
+3. assets.register({ projectId, fileId })                            -- ownerAction
      getOwned(project). 그 프로젝트의 reserved 파일인지 확인. 종류는 예약할 때 적은 값을 쓴다
      head() 로 크기와 ETag 확인, 앞 1 MB 를 읽어 매직 바이트로 형식 판별:
        PNG 89 50 4E 47 · JPEG FF D8 FF · WebP RIFF…WEBP · GIF GIF87a/GIF89a · WOFF2 77 4F 46 32
      래스터는 헤더의 width*height > 50MP 면 거절(압축 해제 폭탄 방어). 앞 1 MB 에 크기가 없어도 거절
      통과하면 mutation 하나가 files → stored, assets 행 INSERT
-     실패하면 files → deleting, 이유를 돌려준다
+     확인에 걸리면 files → deleting, 이유를 던진다
+     아직 올라오지 않았거나 Blob 이 답하지 않으면 reserved 로 남는다. 다시 부르면 이어서 끝난다
 ```
 
 - 확인은 정해진 위치의 바이트만 읽는 순수 함수다. 이미지를 디코드하지 않는다.
-- **SVG** 는 DOM 으로 열어야 한다. 신뢰할 수 없는 파일을 Blob 자격 증명 옆에서 열지 않으려고 작업자에게 맡긴다. 등록 action 이 정화본을 둘 `files` 행을 하나 더 예약하고, 작업자의 정화 주소에 원본의 읽기 주소와 정화본의 올리기 주소를 보내고 답을 기다린다. 작업자는 DOMPurify(`USE_PROFILES: { svg: true, svgFilters: true }`)로 정화해 올린다. 등록 action 이 `head()` 로 확인하고, 등록 mutation 은 정화본을 에셋으로 만들고 원본을 `deleting` 으로 바꾼다. 작업자가 30초 안에 답하지 않으면 두 파일을 모두 `deleting` 으로 바꾸고 실패를 돌려준다.
+- 화소 수는 형식의 헤더에 적힌 값이다. GIF 는 화면 크기를 읽으므로 프레임이 그보다 커도 알지 못한다.
+- **SVG** 는 정화할 작업자가 생기는 Phase 3 까지 `svg-not-supported-yet` 로 거절한다. SVG 는 DOM 으로 열어야 한다. 신뢰할 수 없는 파일을 Blob 자격 증명 옆에서 열지 않으려고 작업자에게 맡긴다. 등록 action 이 정화본을 둘 `files` 행을 하나 더 예약하고, 작업자의 정화 주소에 원본의 읽기 주소와 정화본의 올리기 주소를 보내고 답을 기다린다. 작업자는 DOMPurify(`USE_PROFILES: { svg: true, svgFilters: true }`)로 정화해 올린다. 등록 action 이 `head()` 로 확인하고, 등록 mutation 은 정화본을 에셋으로 만들고 원본을 `deleting` 으로 바꾼다. 작업자가 30초 안에 답하지 않으면 두 파일을 모두 `deleting` 으로 바꾸고 실패를 돌려준다.
 - 그래서 `assets` 행이 있으면 언제나 확인을 마친 파일이다. 확인 중인 상태를 따로 두지 않는다.
 - 이미 등록된 `fileId` 로 다시 부르면 만들어 둔 에셋 id 를 돌려준다. `uploadFileId` 로 찾으므로 원본 행이 없어진 SVG 도 같다.
-- **폰트는 작가가 지운다.** 참조를 세지 않아 고아 정리 대상이 아니다. `asset.removeFont` 가 에셋 행을 지우고 파일을 1시간 뒤로 잡아 `deleting` 으로 바꾼다. 진행 중인 내보내기가 읽고 있을 수 있기 때문이다.
+- **폰트는 작가가 지운다.** 참조를 세지 않아 고아 정리 대상이 아니다. `assets.removeFont` 가 에셋 행을 지우고 파일을 1시간 뒤로 잡아 `deleting` 으로 바꾼다. 진행 중인 내보내기가 읽고 있을 수 있기 때문이다.
 
 ### 8.2 에셋 서빙
 
