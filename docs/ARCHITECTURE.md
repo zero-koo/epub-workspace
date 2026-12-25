@@ -28,7 +28,7 @@
 - **브라우저**는 편집기, 챕터 사이드바, 메타데이터 폼, 샌드박스 iframe 미리보기를 맡는다. 미리보기는 로컬에서 도는 JSON→XHTML 직렬화기로 렌더한다. 타이핑 지연에 서버 왕복이 없다.
 - **Convex**는 데이터, 권한, 저장, 작업 상태, 예약 작업을 맡는다(ADR-0018~0023). 파일의 목록과 상태도 가지며 Blob 자격 증명을 가진 유일한 곳이다.
 - **Vercel Blob**은 파일의 바이트만 가진다. 누가 읽고 쓸지는 Convex 가 파일마다 서명한 주소로 정한다(ADR-0020).
-- **Vercel 함수**는 EPUB 파싱, 빌드, SVG 정화, epubcheck 검증만 맡는다. 결과는 Convex 에 적는다(ADR-0021).
+- **Vercel 함수**는 EPUB 파싱, 빌드, SVG 정화만 맡고, epubcheck 검증은 Vercel Sandbox 에 시킨다(ADR-0025). 결과는 Convex 에 적는다(ADR-0021).
 
 ### 1.1 경계를 이렇게 둔 이유
 
@@ -607,7 +607,7 @@ ADR-0011 의 요약.
 | 계정 단위 남용 | 활성 프로젝트, 동시 가져오기, 하루 내보내기, 총 파일 바이트, 하루 epubcheck 실행에 작가 단위 상한(`docs/REQUIREMENTS.md` §7). epubcheck 는 프로젝트별·작가별 상한을 함께 걸어 프로젝트를 많이 만들어 우회할 수 없음. |
 | ProseMirror JSON DoS | §9.3 의 상한과 프로토타입 키 제거. |
 | 로그 주입·원고 개인정보 | 프로젝트 `title`, 챕터 `title`, `metadata.author`, 원래 파일 이름은 구조화 로그 전에 CR/LF 제거. 챕터 `doc` 내용은 민감 개인정보로 분류해 로그, Sentry breadcrumb, 오류 추적 페이로드에 절대 넣지 않음. |
-| 공급망 | `epubcheck.jar`, `fast-xml-parser`, `DOMPurify`, `@vercel/blob`, `convex`, `@convex-dev/auth`, ProseMirror 패키지는 lockfile 로 고정. Renovate 는 보안 업데이트만 자동 머지, 메이저 업그레이드는 PR 리뷰. `epubcheck` jar 의 sha256 을 레포에 커밋하고 빌드 때 검증. |
+| 공급망 | `epubcheck.jar`, `fast-xml-parser`, `DOMPurify`, `@vercel/blob`, `convex`, `@convex-dev/auth`, ProseMirror 패키지는 lockfile 로 고정. Renovate 는 보안 업데이트만 자동 머지, 메이저 업그레이드는 PR 리뷰. `epubcheck` jar 와 JRE 의 sha256 을 레포에 커밋하고 Sandbox 스냅샷을 만들 때 검증(ADR-0025). |
 
 ---
 
@@ -746,7 +746,7 @@ MVP 가 안고 가는 부채다. 어느 것도 MVP 를 막지 않지만 출시 �
 | 23 | `chapter-ops` 도메인 층 | ADR-0004 |
 | 24 | `validation_results` 서버 내부 전용 | ADR-0012 |
 | 25 | `project_version` 멱등 + 밀어내기 | ADR-0011 |
-| 26 | epubcheck 격리 함수 | ADR-0012 |
+| 26 | epubcheck 격리 함수 | ADR-0012 → ADR-0025(Sandbox) |
 | 27 | 미리보기 = 별도 Vercel 프로젝트, 별도 eTLD+1 | ADR-0013 |
 | 28 | 계정 단위 한도 | REQUIREMENTS §7, ADR-0012 |
 | 29 | 공유 `canonicalizeXHTML()`, 정규형 일치 | ADR-0004, §12.1 |
