@@ -13,6 +13,9 @@ const PROJECT_RUNS_PER_DAY = 50;
 const OWNER_RUNS_PER_DAY = 50;
 
 const STORED_ISSUES = 500;
+/** 글자는 UTF-8 로 3바이트까지다. 500개가 모두 이 길이여도 문서 한도 1 MiB 안에 든다. */
+const MESSAGE_LENGTH = 500;
+const PATH_LENGTH = 150;
 
 type Issue = Infer<typeof validationIssueValidator>;
 
@@ -23,6 +26,18 @@ const SEVERITY_RANK: Record<Issue["severity"], number> = {
   info: 3,
   usage: 4,
 };
+
+/** 문구와 경로에는 EPUB 에 적힌 글자가 그대로 들어와 얼마든지 길 수 있다. */
+const shorten = ({ path, ...issue }: Issue): Issue => ({
+  ...issue,
+  message: cut(issue.message, MESSAGE_LENGTH),
+  ...(path === undefined ? {} : { path: cut(path, PATH_LENGTH) }),
+});
+
+/** 이모지 가운데를 자르면 남는 반쪽. Convex 는 이것이 든 문자열을 받지 않는다. */
+const HALF_CHARACTER = /[\uD800-\uDBFF]$/u;
+
+const cut = (text: string, length: number) => text.slice(0, length).replace(HALF_CHARACTER, "");
 
 /** 오늘(UTC)의 실행 한 번을 프로젝트와 작가 앞으로 센다. 한도에 걸리면 아무것도 세지 않고 `false` 다. */
 export const claimRun = internalMutation({
@@ -93,7 +108,8 @@ export const storeResult = internalMutation({
   handler: async ({ db }, { sha256, issues, omittedIssues }) => {
     const kept = issues
       .toSorted((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])
-      .slice(0, STORED_ISSUES);
+      .slice(0, STORED_ISSUES)
+      .map(shorten);
     const result = {
       sha256,
       issues: kept,

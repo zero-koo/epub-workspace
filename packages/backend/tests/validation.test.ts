@@ -11,10 +11,13 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime("2026-12-26T12:00:00Z");
+  // CI 는 UTC 라서 현지 날짜를 써도 드러나지 않는다.
+  vi.stubEnv("TZ", "Asia/Seoul");
 });
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
 });
 
 const claim = (t: Backend, projectId: Id<"projects">) =>
@@ -198,6 +201,32 @@ describe("검증 캐시", () => {
     await store(t, "aaa", issuesOf("error", 502), 10);
 
     expect(await read(t, "aaa")).toMatchObject({ omittedIssues: 12 });
+  });
+
+  it("문구와 경로가 아주 길어도 잘라서 500개를 저장한다", async () => {
+    const { t } = await twoAuthors();
+    const long = { message: "가".repeat(5000), path: "나".repeat(5000), line: 1, column: 1 };
+    await store(
+      t,
+      "aaa",
+      issuesOf("error", 500).map((issue) => ({ ...issue, ...long })),
+    );
+
+    const cached = await read(t, "aaa");
+    expect(cached?.issues).toHaveLength(500);
+    expect(cached?.issues[0]).toMatchObject({
+      message: "가".repeat(500),
+      path: "나".repeat(150),
+    });
+  });
+
+  it("이모지 가운데가 잘려도 저장한다", async () => {
+    const { t } = await twoAuthors();
+    await store(t, "aaa", [
+      { severity: "error", code: "RSC-005", message: `${"a".repeat(499)}😀` },
+    ]);
+
+    expect((await read(t, "aaa"))?.issues[0]?.message).toBe("a".repeat(499));
   });
 
   it("같은 해시를 다시 저장하면 새 결과 하나만 남고 30일을 다시 센다", async () => {
