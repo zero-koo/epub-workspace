@@ -3,10 +3,18 @@
  * 디코드하지 않는다.
  */
 
+import { type Infer, v } from "convex/values";
+import { literals } from "convex-helpers/validators";
+
 /** `pixels` 가 `null` 이면 형식은 맞지만 크기가 앞부분에 없거나 0 이다. */
-export type Sniffed =
-  | { contentType: "image/png" | "image/jpeg" | "image/webp" | "image/gif"; pixels: number | null }
-  | { contentType: "font/woff2" };
+export const sniffedValidator = v.union(
+  v.object({
+    contentType: literals("image/png", "image/jpeg", "image/webp", "image/gif"),
+    pixels: v.union(v.number(), v.null()),
+  }),
+  v.object({ contentType: v.literal("font/woff2") }),
+);
+export type Sniffed = Infer<typeof sniffedValidator>;
 
 /** 아는 형식이 아니면 `null` 이다. */
 export function sniffImage(prefix: ArrayBuffer): Sniffed | null {

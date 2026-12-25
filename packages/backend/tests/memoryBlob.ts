@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { internalAction } from "../convex/_generated/server.js";
 import { fileHeadValidator, filePutValidator } from "../convex/files.js";
+import { sniffedValidator, sniffImage } from "../convex/lib/sniffImage.js";
 
 /** Blob 이 하는 만큼만 하는 메모리 구현. 실제로 도는 모듈과 모양이 다르면 타입 검사가 막는다. */
 export function memoryBlob() {
@@ -60,17 +61,23 @@ export function memoryBlob() {
         });
       },
     }),
-    readPrefix: internalAction({
-      args: { pathname: v.string() },
-      returns: v.union(v.bytes(), v.null()),
-      handler: (_ctx, { pathname }) => {
+    sniff: internalAction({
+      args: { pathnames: v.array(v.string()) },
+      returns: v.array(
+        v.union(v.object({ sniffed: v.union(sniffedValidator, v.null()) }), v.null()),
+      ),
+      handler: (_ctx, { pathnames }) => {
         assertUp();
-        const file = files.get(pathname);
-        // 빈 파일에는 범위를 줄 수 없어 오류로 답한다.
-        if (file?.bytes.length === 0) {
-          throw new Error("Blob 요청이 실패했다: BlobError");
-        }
-        return file === undefined ? null : new Uint8Array(file.bytes.slice(0, 1_000_000)).buffer;
+        return pathnames.map((pathname) => {
+          const file = files.get(pathname);
+          // 빈 파일에는 범위를 줄 수 없어 오류로 답한다.
+          if (file?.bytes.length === 0) {
+            throw new Error("Blob 요청이 실패했다: BlobError");
+          }
+          return file === undefined
+            ? null
+            : { sniffed: sniffImage(new Uint8Array(file.bytes.slice(0, 1_000_000)).buffer) };
+        });
       },
     }),
     del: internalAction({

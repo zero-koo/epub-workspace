@@ -90,7 +90,7 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 | `chapter-migrations` | 브라우저, Vercel, Convex | `docSchemaVersion` v1 → v2 → … 앞으로 가는 이전 사슬(ADR-0015). |
 | `xml-adapter` | 브라우저, Vercel | 두 구현. `node-xml-adapter`(`fast-xml-parser`, `ignoreDeclaration: true`, `processEntities: false`, DTD 없음)와 `browser-xml-adapter`(`DOMParser`/`XMLSerializer`). 둘 다 `{ parseXML, serializeXML, canonicalizeXHTML }` 를 내보낸다. |
 | `owner` | Convex | 소유자 module. `ownerQuery`, `ownerMutation`, `ownerAction`, `getOwned`, `getOwnedTrashedProject`, 그리고 `ownerAction` 이 부르는 단계를 선언하는 `internalOwnerQuery`, `internalOwnerMutation`(ADR-0019). 신원을 읽는 유일한 곳. |
-| `blob-store` | Convex(Node 런타임) | `@vercel/blob` 을 부르는 유일한 곳(ADR-0020). `"use node"` 파일은 다른 런타임에서 import 할 수 없으므로 모두 내부 action 이다. `signPuts`, `signGets`, `heads`, `del` 은 여러 개를 한 번에 받고, `readPrefix` 는 앞 1 MB 까지만 돌려주고, `list` 는 한 쪽씩 준다. 비즈니스 로직이 없고, 테스트는 메모리에서 도는 가짜로 바꿔 끼운다. |
+| `blob-store` | Convex(Node 런타임) | `@vercel/blob` 을 부르는 유일한 곳(ADR-0020). `"use node"` 파일은 다른 런타임에서 import 할 수 없으므로 모두 내부 action 이다. `signPuts`, `signGets`, `heads`, `sniff`, `del` 은 여러 개를 한 번에 받고, `list` 는 한 쪽씩 준다. `sniff` 는 앞 1 MB 를 읽어 형식과 화소 수만 돌려준다. 그 값을 받아들일지는 부르는 쪽이 정한다. 비즈니스 로직이 없고, 테스트는 메모리에서 도는 가짜로 바꿔 끼운다. |
 | `files` | Convex | `files` 행의 상태 전이와 작가별 사용량. 다른 모듈은 `files` 를 직접 고치지 않는다. `reserveFiles`, `registerFiles`, `deleteFiles` 는 부르는 쪽의 mutation 안에서 도는 도우미다(§5.3). `claimDeletions`, `settleDeletions` 는 파일 지우기 작업만 쓴다. |
 | `assets` | Convex | 편집기의 이미지, 표지, 폰트(§8). 종류별 형식과 크기를 확인해 올리기 주소를 주고, 올라온 파일을 확인해 에셋으로 만들고, 읽기 주소를 준다. 형식과 화소 수는 순수 함수 `lib/sniffImage` 가 앞 1 MB 로 알아낸다. |
 | `log` | Convex | 로그를 남기는 유일한 곳. 정해진 이름과 숫자만 받는다(§13). |
@@ -458,6 +458,7 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 ```
 
 - **여러 파일은 한 번에 예약하고 한 번에 등록한다.** 예약은 언제나, 등록은 실제 크기가 신고보다 작을 때 `ownerUsage` 의 한 행을 고친다. 파일마다 따로 동시에 부르면 서로 부딪히고, Convex 가 스스로 다시 해도 이기지 못한 것이 실패한다(ADR-0020 「찾은 문제」). 화면은 파일이 하나 올라올 때마다 등록하지 않고 모아서 등록한다. 다시 부를 때는 `file-not-uploaded` 인 파일만 보낸다. 다른 이유로 실패한 파일은 정리가 행을 지우고 나면 묶음 전체를 `not-found` 로 만든다.
+- **앞 1 MB 는 `blob-store` 의 Node action 하나가 읽고 형식과 화소 수만 돌려준다.** 등록 action 은 기본 런타임이라 메모리가 64 MB 다([Actions](https://docs.convex.dev/functions/actions)). 로컬 백엔드에서 앞 1 MB 를 60개까지 함께 들면 되고 70개에서 메모리 부족으로 끝났다. 파일마다 Node action 을 부르면 등록 한 번이 S16 배포 전체의 동시 한도 64개([Limits](https://docs.convex.dev/production/state/limits)) 가운데 50개를 쓴다. Node action 의 메모리는 512 MB 다.
 - **한 번에 50개까지다.** 넘으면 `too-many-files` 다. 주소 50개를 서명하는 데 1초쯤 걸리는 것을 실제 배포에서 쟀다. 묶음의 주소는 모두 10분 뒤에 함께 죽는다. 10 MB 이미지 50개를 그 안에 올리려면 회선이 7 Mbps 쯤이어야 하고, 더 늘리면 느린 회선이 만료에 걸린다.
 - 확인은 정해진 위치의 바이트만 읽는 순수 함수다. 이미지를 디코드하지 않는다.
 - 화소 수는 형식의 헤더에 적힌 값이다. GIF 는 화면 크기를 읽으므로 프레임이 그보다 커도 알지 못한다.

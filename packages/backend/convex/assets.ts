@@ -17,7 +17,7 @@ import {
   registerFiles,
   reserveFiles,
 } from "./files.js";
-import { sniffImage } from "./lib/sniffImage.js";
+import type { Sniffed } from "./lib/sniffImage.js";
 import {
   getOwned,
   internalOwnerMutation,
@@ -142,7 +142,6 @@ const rejectionValidator = literals(
   "image-size-unknown",
   "image-too-many-pixels",
 );
-type Rejection = Infer<typeof rejectionValidator>;
 
 const unavailableValidator = literals("file-not-uploaded", "file-not-reserved");
 
@@ -151,6 +150,8 @@ const registrationValidator = v.union(
   v.object({ error: v.union(rejectionValidator, unavailableValidator) }),
 );
 type Registration = Infer<typeof registrationValidator>;
+
+type FileHead = Infer<typeof fileHeadValidator>;
 
 /** 파일 하나를 확인한 결과. `rejected` 만 파일을 지운다. */
 const checkedValidator = v.union(
@@ -180,58 +181,73 @@ export const register = ownerAction({
       throw new ConvexError({ code: "file-repeated" });
     }
     const uploads = await ctx.runQuery(internal.assets.uploadsToRegister, { projectId, fileIds });
-    const files = uploads.flatMap((upload) => (upload.state === "reserved" ? [upload.file] : []));
-    const heads = await ctx.runAction(internal.blobStore.heads, {
-      pathnames: files.map(({ pathname }) => pathname),
-    });
-    const headOf = new Map(paired(files, heads).map(({ item, answer }) => [item._id, answer]));
-    const checked = await Promise.all(
-      uploads.map(async (upload) => ({
-        fileId: upload.fileId,
-        checked:
-          upload.state === "reserved"
-            ? await checkFile(ctx, upload.file, headOf.get(upload.fileId) ?? null)
-            : upload.checked,
-      })),
+    const checked = await checkFiles(
+      ctx,
+      uploads.flatMap((upload) => (upload.state === "reserved" ? [upload.file] : [])),
     );
-    return await ctx.runMutation(internal.assets.finishRegister, { projectId, files: checked });
+    return await ctx.runMutation(internal.assets.finishRegister, {
+      projectId,
+      files: uploads.map((upload) => {
+        const result = upload.state === "reserved" ? checked.get(upload.fileId) : upload.checked;
+        if (result === undefined) {
+          throw new Error("확인하지 않은 파일이 있다");
+        }
+        return { fileId: upload.fileId, checked: result };
+      }),
+    });
   },
 });
 
-async function checkFile(
+/** 크기를 먼저 보고, 크기가 맞는 파일만 앞부분을 읽는다. */
+async function checkFiles(
   ctx: OwnerActionCtx,
-  { pathname, byteSize, contentType }: Doc<"files">,
-  head: Infer<typeof fileHeadValidator> | null,
-): Promise<Checked> {
-  if (head === null) {
-    return { state: "unavailable", error: "file-not-uploaded" };
+  files: readonly Doc<"files">[],
+): Promise<Map<Id<"files">, Checked>> {
+  const checked = new Map<Id<"files">, Checked>();
+  const heads = await ctx.runAction(internal.blobStore.heads, {
+    pathnames: files.map(({ pathname }) => pathname),
+  });
+  const sized: { file: Doc<"files">; head: FileHead }[] = [];
+  for (const { item: file, answer: head } of paired(files, heads)) {
+    if (head === null) {
+      checked.set(file._id, { state: "unavailable", error: "file-not-uploaded" });
+    } else if (head.byteSize === 0) {
+      checked.set(file._id, { state: "rejected", error: "file-empty" });
+    } else if (head.byteSize > file.byteSize) {
+      checked.set(file._id, { state: "rejected", error: "file-too-large" });
+    } else {
+      sized.push({ file, head });
+    }
   }
-  if (head.byteSize === 0) {
-    return { state: "rejected", error: "file-empty" };
+  const sniffs = await ctx.runAction(internal.blobStore.sniff, {
+    pathnames: sized.map(({ file }) => file.pathname),
+  });
+  for (const { item, answer } of paired(sized, sniffs)) {
+    checked.set(item.file._id, checkContent(item, answer));
   }
-  if (head.byteSize > byteSize) {
-    return { state: "rejected", error: "file-too-large" };
-  }
-  const prefix = await ctx.runAction(internal.blobStore.readPrefix, { pathname });
-  if (prefix === null) {
-    return { state: "unavailable", error: "file-not-uploaded" };
-  }
-  const error = checkContent(prefix, contentType);
-  return error === null ? { state: "passed", head } : { state: "rejected", error };
+  return checked;
 }
 
-function checkContent(prefix: ArrayBuffer, contentType: string): Rejection | null {
-  const sniffed = sniffImage(prefix);
-  if (sniffed?.contentType !== contentType) {
-    return "file-type-mismatch";
+function checkContent(
+  { file, head }: { file: Doc<"files">; head: FileHead },
+  answer: { sniffed: Sniffed | null } | null,
+): Checked {
+  if (answer === null) {
+    return { state: "unavailable", error: "file-not-uploaded" };
   }
-  if (sniffed.contentType === "font/woff2") {
-    return null;
+  const { sniffed } = answer;
+  if (sniffed?.contentType !== file.contentType) {
+    return { state: "rejected", error: "file-type-mismatch" };
   }
-  if (sniffed.pixels === null) {
-    return "image-size-unknown";
+  if (sniffed.contentType !== "font/woff2") {
+    if (sniffed.pixels === null) {
+      return { state: "rejected", error: "image-size-unknown" };
+    }
+    if (sniffed.pixels > MAX_PIXELS) {
+      return { state: "rejected", error: "image-too-many-pixels" };
+    }
   }
-  return sniffed.pixels > MAX_PIXELS ? "image-too-many-pixels" : null;
+  return { state: "passed", head };
 }
 
 type Upload = { fileId: Id<"files"> } & (
@@ -326,7 +342,7 @@ export const finishRegister = internalOwnerMutation({
 });
 
 type Decision =
-  | { next: "register"; file: Doc<"files">; head: Infer<typeof fileHeadValidator> }
+  | { next: "register"; file: Doc<"files">; head: FileHead }
   | { next: "discard"; fileId: Id<"files">; answer: Registration }
   | { next: "nothing"; answer: Registration };
 
