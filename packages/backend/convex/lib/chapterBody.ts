@@ -14,11 +14,11 @@ const LONE_SURROGATE = /\p{Surrogate}/u;
 const WORD = /\S+/gu;
 
 /**
- * 저장할 수 없는 본문이면 예외를 던지고, 저장할 수 있으면 단어 수를 센다. 예외에는 원고를 담지 않는다.
+ * 저장할 수 없는 본문이면 예외를 던지고, 저장할 수 있으면 단어 수와 이미지의 `src` 를 준다. 예외에는 원고를 담지 않는다.
  *
- * 노드와 마크의 모양은 보지 않는다. 그 검사는 Phase 2 의 `validateShape` 가 한다(docs/ARCHITECTURE.md §9.3).
+ * 노드와 마크의 모양은 보지 않는다. `src` 가 문자열이 아닌 이미지도 지나간다. 그 검사는 Phase 2 의 `validateShape` 가 한다(docs/ARCHITECTURE.md §9.3).
  */
-export function checkBody(doc: string): { wordCount: number } {
+export function checkBody(doc: string): { wordCount: number; imageSources: ReadonlySet<string> } {
   if (new TextEncoder().encode(doc).length > MAX_BYTES) {
     throw new ConvexError({ code: "body-too-large" });
   }
@@ -26,11 +26,11 @@ export function checkBody(doc: string): { wordCount: number } {
   if (hasLoneSurrogate(root)) {
     throw new ConvexError({ code: "lone-surrogate" });
   }
-  const { characters, text } = readText(root);
+  const { characters, text, imageSources } = readNodes(root);
   if (characters > MAX_CHARACTERS) {
     throw new ConvexError({ code: "text-too-long" });
   }
-  return { wordCount: text.match(WORD)?.length ?? 0 };
+  return { wordCount: text.match(WORD)?.length ?? 0, imageSources };
 }
 
 function parseJson(doc: string): unknown {
@@ -61,18 +61,33 @@ function hasLoneSurrogate(root: unknown): boolean {
   return false;
 }
 
-/** 글자 수와, 텍스트 노드가 아닌 노드마다 띄어 쓴 텍스트. 마크가 단어를 쪼개도 한 단어로 남는다. */
-function readText(root: unknown): { characters: number; text: string } {
+interface LooseNode {
+  type?: unknown;
+  text?: unknown;
+  attrs?: { src?: unknown } | null;
+  content?: unknown;
+}
+
+/** 글자 수, 이미지의 `src`, 텍스트 노드가 아닌 노드마다 띄어 쓴 텍스트. 마크가 단어를 쪼개도 한 단어로 남는다. */
+function readNodes(root: unknown): {
+  characters: number;
+  text: string;
+  imageSources: Set<string>;
+} {
   let characters = 0;
   let text = "";
+  const imageSources = new Set<string>();
   const pending = [root];
   while (pending.length > 0) {
-    const node = pending.pop() as { text?: unknown; content?: unknown } | null | undefined;
+    const node = pending.pop() as LooseNode | null | undefined;
     if (typeof node?.text === "string") {
       characters += Array.from(node.text).length;
       text += node.text;
     } else {
       text += " ";
+    }
+    if (node?.type === "image" && typeof node.attrs?.src === "string") {
+      imageSources.add(node.attrs.src);
     }
     if (Array.isArray(node?.content)) {
       for (const child of node.content.toReversed()) {
@@ -80,5 +95,5 @@ function readText(root: unknown): { characters: number; text: string } {
       }
     }
   }
-  return { characters, text };
+  return { characters, text, imageSources };
 }

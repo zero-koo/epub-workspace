@@ -335,7 +335,7 @@ Convex 예약 작업이 하루에 한 번씩 돈다. 파일, 자동 저장, 멈�
 |---|---|---|
 | 휴지통 | `deletedAt` 이 30일 지난 프로젝트를 `purging` 으로 바꾼다 | 상태+삭제 시각 |
 | 영구 삭제 | `purging` 프로젝트의 파일을 모두 `deleting` 으로 바꾸고 딸린 행을 지운다. 프로젝트 행은 `files` 행이 하나도 없을 때 지운다. `purging` 이 되면 바로 돌고, 하루 한 번 남은 것을 이어서 지운다 | 상태 |
-| 고아 이미지 | `orphanedAt` 이 30일 지난 표지·본문 이미지의 에셋을 지우고 파일을 `deleting` 으로 바꾼다 | orphanedAt |
+| 고아 이미지 | `orphanedAt` 이 30일 지난 표지·본문 이미지의 에셋을 지우고 파일을 `deleting` 으로 바꾼다. 같은 mutation 에서 참조가 없는지 다시 보고, 있으면 지우지 않고 `orphanedAt` 을 없앤다 | orphanedAt |
 | 버려진 업로드 | 올리기 주소가 만료되고 1시간이 지난 `reserved` 파일을 `deleting` 으로 바꾸고, 기다리던 가져오기를 `failed` 로 바꾼다 | state.kind+uploadExpiresAt |
 | 파일 지우기 | 시각이 된 `deleting` 파일을 Blob 에서 지우고 행을 없앤다. 실패하면 간격을 1분부터 하루까지 늘려 다시 한다 | state.kind+state.nextAttemptAt |
 | 자동 저장 | 단계별 보존(§9.4)을 벗어난 `autosave` 버전과 본문을 지운다 | 출처+supersededAt 을 커서로 |
@@ -530,8 +530,9 @@ ProseMirror 변경 → 로컬 대기 문서 → 디바운스 800 ms 또는 마�
 **B 단계, 참조 검사 — `chapter-ops.validateReferences(doc, projectId)`(DB 조회).** `validateShape` 뒤에 돈다.
 
 - 모든 `image.src` 를 `normalizeId` 로 `assets` 의 id 인지 확인하고, 같은 프로젝트의 `image` 나 `cover` 인지 대조한다. 고아 참조는 거절.
+- 서로 다른 이미지는 본문 하나에 500장까지다. 앞 본문의 500장을 다른 500장으로 바꾸는 수동 저장이 조회 약 2 000번, 쓰기 약 2 000줄이다(2026-12-26 로컬 Convex 백엔드에서 잰 값). 트랜잭션 한도는 조회 4 096번, 쓰기 16 000줄이다([Limits](https://docs.convex.dev/production/state/limits)). 가져오기가 챕터 여러 개를 한 mutation 에 쓸 때는 이미지 수를 합쳐 이 한도에 맞춘다.
 - 가져오기에서는 에셋을 먼저 등록하고 챕터를 쓰는 `jobMutation` 안에서 돈다(§7.2).
-- `chapter.save` 에서는 저장 mutation 안에서 쓰기 전에 돈다. 실패하면 아무것도 쓰지 않고 고아 참조 목록을 구조화된 오류로 돌려준다.
+- `chapter.save` 에서는 저장 mutation 안에서 쓰기 전에 돈다. 실패하면 아무것도 쓰지 않고 고아 참조 목록을 구조화된 오류(`image-not-found`, `ids`)로 돌려준다. 남의 것, 다른 프로젝트의 것, 없는 것을 구별하지 않는다.
 
 Convex 에 저장된 모든 본문은 두 단계를 통과했다.
 
