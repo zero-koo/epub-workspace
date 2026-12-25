@@ -27,12 +27,13 @@ interface Import {
 
 const IDENTITY_FILE = "owner.ts";
 const BLOB_FILE = "blobStore.ts";
-const AUDIT_LOG_FILES = ["audit.ts", "schema.ts"];
+const AUDIT_LOG_FILE = "audit.ts";
 
 const PUBLIC_BUILDERS = /^(?:query|mutation|action|httpAction)(?:Generic)?$|^\*$/u;
 const BUILDER_MODULE = /^convex\/server$|(?:^|\/)_generated\/server(?:\.[jt]s)?$/u;
 const IDENTITY_READERS = /^(?:getUserIdentity|getAuthUserId)$/u;
 const BLOB_PACKAGE = /^@vercel\/blob(?:\/|$)/u;
+const ROW_CHANGERS = /^(?:patch|replace|delete)$/u;
 const EXTENSION = /\.\w+$/u;
 const JS_EXTENSION = /\.js$/u;
 /** `components.auth` 와 `internal.auth` 는 신원이 아니라 함수의 이름이다. */
@@ -117,8 +118,11 @@ function auditFile(file: BackendFile, exceptions: AuditExceptions): string[] {
   if (path !== BLOB_FILE && facts.imports.some(({ from }) => BLOB_PACKAGE.test(from))) {
     violations.push(`${path}: ${BLOB_FILE} 밖에서 @vercel/blob 을 가져옴`);
   }
-  if (!AUDIT_LOG_FILES.includes(path) && facts.namesAuditLog) {
-    violations.push(`${path}: audit.ts 밖에서 auditLog 를 다룸`);
+  if (path !== AUDIT_LOG_FILE && path !== "schema.ts" && facts.namesAuditLog) {
+    violations.push(`${path}: ${AUDIT_LOG_FILE} 밖에서 auditLog 를 다룸`);
+  }
+  if (path === AUDIT_LOG_FILE && facts.changesRows) {
+    violations.push(`${path}: 추가만 하는 auditLog 를 고치거나 지움`);
   }
   return violations;
 }
@@ -141,6 +145,7 @@ function readSource({ path, source }: Pick<BackendFile, "path" | "source">) {
   const exportedCalls: { name: string; callee: string }[] = [];
   let readsIdentity = false;
   let namesAuditLog = false;
+  let changesRows = false;
 
   const importsWhole = (from: string) => imports.push({ from, name: "*", local: "" });
 
@@ -193,11 +198,15 @@ function readSource({ path, source }: Pick<BackendFile, "path" | "source">) {
       readsIdentity ||= node.properties.some(
         (property) => property.type === "Property" && nameOf(property.key) === "auth",
       );
+      changesRows ||= node.properties.some(
+        (property) => property.type === "Property" && ROW_CHANGERS.test(nameOf(property.key)),
+      );
     },
     MemberExpression({ object, property }) {
       readsIdentity ||=
         nameOf(property) === "auth" &&
         !(object.type === "Identifier" && FUNCTION_REFERENCES.includes(object.name));
+      changesRows ||= ROW_CHANGERS.test(nameOf(property));
     },
     Identifier({ name }) {
       readsIdentity ||= IDENTITY_READERS.test(name);
@@ -210,7 +219,7 @@ function readSource({ path, source }: Pick<BackendFile, "path" | "source">) {
     },
   }).visit(program);
 
-  return { imports, exportedCalls, readsIdentity, namesAuditLog };
+  return { imports, exportedCalls, readsIdentity, namesAuditLog, changesRows };
 }
 
 /** 이름이나 고정된 글자. 실행해야 아는 것은 빈 글자다. */
