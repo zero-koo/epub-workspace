@@ -30,8 +30,11 @@ import type { DataModel } from "./dataModel.js";
 type Env = {
   readonly CONVEX_CLOUD_URL: string;
   readonly CONVEX_SITE_URL: string;
+  readonly AUTH_GOOGLE_CLIENT_ID: string | undefined;
+  readonly AUTH_GOOGLE_CLIENT_SECRET: string | undefined;
   readonly BLOB_READ_WRITE_TOKEN: string | undefined;
   readonly FILE_DELETION_PAUSED: string | undefined;
+  readonly SITE_URL: string | undefined;
 };
 
 /**

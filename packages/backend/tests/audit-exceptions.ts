@@ -7,4 +7,13 @@
 export const wrapperFiles: readonly string[] = ["owner.ts"];
 
 /** 래퍼를 거치지 않는 공개 함수. `파일:이름` 으로 적고, 옆에 이유를 적는다. */
-export const unwrappedFunctions: readonly string[] = [];
+export const unwrappedFunctions: readonly string[] = [
+  // Convex Auth 가 만든 함수. 로그인하기 전이나 토큰이 끝난 뒤에 돈다(ADR-0022).
+  "auth:startSignInWithGoogle",
+  "auth:completeSignInWithGoogle",
+  "auth:refreshSession",
+  "auth:signOut",
+  "auth:isAuthenticated",
+  // 로그아웃일 때 예외 대신 `null` 을 돌려준다.
+  "users:me",
+];
