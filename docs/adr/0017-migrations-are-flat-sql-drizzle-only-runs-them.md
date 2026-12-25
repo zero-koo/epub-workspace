@@ -1,6 +1,6 @@
 # ADR-0017 — 마이그레이션은 평범한 SQL 파일이고 Drizzle 은 실행기로만 쓴다
 
-- **상태**: 수용됨
+- **상태**: 대체됨(ADR-0018)
 - **날짜**: 2026-06-05
 - **관련**: `docs/ARCHITECTURE.md` §5 · Phase 1 계획(`git show ebdf459:docs/superpowers/plans/2026-06-05-epub-editor-phase-1-foundation.md`)
 
