@@ -33,6 +33,7 @@ export async function seedBook(
     const metadata = { subjects: [], contributors: [] };
     const book = { title: "첫 책", language: "ko", metadata };
     const projects = await db.insert("projects", { ...book, ownerId, lifecycle });
+    await db.insert("projectRevisions", { projectId: projects, projectVersion: 1, updatedAt: 0 });
     const chapters = await db.insert("chapters", {
       projectId: projects,
       position: 1024,
