@@ -86,16 +86,17 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 | `chapter-codec` | 브라우저, Vercel, Convex | ProseMirror JSON ↔ EPUB XHTML. 브라우저 미리보기와 서버 내보내기가 함께 쓴다. 순수하며 `{ parseXML, serializeXML }` 어댑터를 주입받는다. 왕복 테스트용 정규화기 `normalize(doc)` 와 순수 모양 검사 `validateShape(doc)` 를 내보낸다. Convex 는 `validateShape` 만 쓴다. |
 | `chapter-migrations` | 브라우저, Vercel, Convex | `docSchemaVersion` v1 → v2 → … 앞으로 가는 이전 사슬(ADR-0015). |
 | `xml-adapter` | 브라우저, Vercel | 두 구현. `node-xml-adapter`(`fast-xml-parser`, `ignoreDeclaration: true`, `processEntities: false`, DTD 없음)와 `browser-xml-adapter`(`DOMParser`/`XMLSerializer`). 둘 다 `{ parseXML, serializeXML, canonicalizeXHTML }` 를 내보낸다. |
-| `owner` | Convex | 소유자 module. `ownerQuery`, `ownerMutation`, `ownerAction`, `getOwned`(ADR-0019). 신원을 읽는 유일한 곳. |
+| `owner` | Convex | 소유자 module. `ownerQuery`, `ownerMutation`, `ownerAction`, `getOwned`, `getOwnedTrashedProject`, 그리고 `ownerAction` 이 부르는 단계를 선언하는 `internalOwnerQuery`, `internalOwnerMutation`(ADR-0019). 신원을 읽는 유일한 곳. |
 | `blob-store` | Convex(Node 런타임) | `@vercel/blob` 을 부르는 유일한 곳(ADR-0020). `"use node"` 파일은 다른 런타임에서 import 할 수 없으므로 모두 내부 action 이다. `signPuts`, `signGets`, `heads`, `del` 은 여러 개를 한 번에 받고, `readPrefix` 는 앞 1 MB 까지만 돌려주고, `list` 는 한 쪽씩 준다. 비즈니스 로직이 없고, 테스트는 메모리에서 도는 가짜로 바꿔 끼운다. |
 | `files` | Convex | `files` 행의 상태 전이(예약, 등록, 지우기)와 작가별 사용량. 다른 모듈은 `files` 를 직접 고치지 않는다. |
 | `jobs` | Convex | 작업 토큰, `jobQuery`, `jobMutation`, `jobAction`, 작업 시작과 마감(ADR-0021). |
 | `chapter-ops` | Convex | 간격을 둔 위치로 순서 바꾸기, 초안 표시, 현재로 복원과 새 챕터로 복원, 분할 시 각주 무결성, `assets` 를 조회하는 `validateReferences(doc, projectId)`. |
+| `audit` | Convex | 감사 로그(`auditLog`)에 쓰는 유일한 곳(epub-workspace#9). |
 | `crons` | Convex | 정리 작업(§5.7). |
 
 워크스페이스는 pnpm 모노레포다. Convex 함수는 `packages/backend`, EPUB 모듈은 Phase 2 에서 만드는 `packages/*`, 편집기는 `apps/editor`, 작업자 함수는 `apps/worker` 에 둔다. 작업자는 배포 키도 Blob 연결도 없는 별도 Vercel 프로젝트다(ADR-0021). 도메인 타입은 Convex 가 `schema.ts` 에서 만든 `Doc<…>` 과 `Id<…>` 를 쓴다. 따로 관리하는 타입 패키지는 두지 않는다.
 
-지금 커밋된 `packages/shared-types`, `packages/project-store`, `packages/asset-store` 는 Postgres 설계의 뼈대다. 무엇을 버리고 바꿀지는 §16 에 있다.
+Postgres 설계의 뼈대였던 `packages/shared-types`, `packages/project-store`, `packages/asset-store` 는 지웠다. 무엇을 버리고 바꿨는지는 §16 에 있다.
 
 ---
 
@@ -235,6 +236,7 @@ auditLog                                       -- 추가만 하는 운영 감사
 ```
 
 - **배열과 크기.** Convex 배열은 8 192개, 문서는 1 MiB 까지다. `exports.chapters` 는 챕터 1 000개에 약 150 KB 다(추정). `issues` 와 `warnings` 는 500개까지만 저장하고 넘친 수를 `omittedIssues` 와 `omittedWarnings` 에 적는다.
+- **배열에 든 것의 모양.** `contributors` 는 `{ name, role }`, `issues` 는 `{ severity, code, message, path?, line?, column? }`, `warnings` 는 `{ code, message, chapterId?, location? }` 다. 에셋을 건너뛴 경고처럼 챕터가 없는 것도 있다.
 - **유일해야 하는 것**(챕터 위치, `fileId`, 하루 카운터, 진행 중인 가져오기의 해시)은 mutation 이 인덱스로 확인한다. mutation 은 직렬화 가능한 트랜잭션이라 두 요청이 경합하면 한쪽이 다시 돈다.
 - **`projectVersion`** 은 챕터와 메타데이터를 고치는 모든 mutation 이 도우미 하나를 거쳐 올린다. 트리거는 없다. `projects` 가 아니라 `projectRevisions` 에 두는 이유는 `getOwned` 가 프로젝트 행을 읽기 때문이다. 같은 행에 있으면 저장할 때마다 그 프로젝트의 모든 구독이 다시 돈다.
 

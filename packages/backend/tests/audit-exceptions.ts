@@ -1,0 +1,10 @@
+/** 감사 테스트가 이름으로 봐주는 것(ADR-0019). 규칙마다 정해진 파일은 audit.ts 에 있다. */
+
+/**
+ * 공개 함수를 만드는 래퍼를 선언하는 파일. 이 파일만 `_generated/server` 의 `query`, `mutation`, `action`,
+ * `httpAction` 을 가져온다. 경로는 `convex/` 에서 센다.
+ */
+export const wrapperFiles: readonly string[] = ["owner.ts"];
+
+/** 래퍼를 거치지 않는 공개 함수. `파일:이름` 으로 적고, 옆에 이유를 적는다. */
+export const unwrappedFunctions: readonly string[] = [];

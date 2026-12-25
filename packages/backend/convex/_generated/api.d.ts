@@ -1,0 +1,71 @@
+/* eslint-disable */
+/**
+ * Generated `api` utility.
+ *
+ * THIS CODE IS AUTOMATICALLY GENERATED.
+ *
+ * To regenerate, run `npx convex dev`.
+ * @module
+ */
+
+import type * as cleanup_abandoned from "../cleanup/abandoned.js";
+import type * as cleanup_autosaves from "../cleanup/autosaves.js";
+import type * as cleanup_chapters from "../cleanup/chapters.js";
+import type * as cleanup_drift from "../cleanup/drift.js";
+import type * as cleanup_files from "../cleanup/files.js";
+import type * as cleanup_jobs from "../cleanup/jobs.js";
+import type * as cleanup_orphans from "../cleanup/orphans.js";
+import type * as cleanup_purge from "../cleanup/purge.js";
+import type * as cleanup_trash from "../cleanup/trash.js";
+import type * as cleanup_validation from "../cleanup/validation.js";
+import type * as crons from "../crons.js";
+import type * as owner from "../owner.js";
+
+import type {
+  ApiFromModules,
+  FilterApi,
+  FunctionReference,
+} from "convex/server";
+
+declare const fullApi: ApiFromModules<{
+  "cleanup/abandoned": typeof cleanup_abandoned;
+  "cleanup/autosaves": typeof cleanup_autosaves;
+  "cleanup/chapters": typeof cleanup_chapters;
+  "cleanup/drift": typeof cleanup_drift;
+  "cleanup/files": typeof cleanup_files;
+  "cleanup/jobs": typeof cleanup_jobs;
+  "cleanup/orphans": typeof cleanup_orphans;
+  "cleanup/purge": typeof cleanup_purge;
+  "cleanup/trash": typeof cleanup_trash;
+  "cleanup/validation": typeof cleanup_validation;
+  crons: typeof crons;
+  owner: typeof owner;
+}>;
+
+/**
+ * A utility for referencing Convex functions in your app's public API.
+ *
+ * Usage:
+ * ```js
+ * const myFunctionReference = api.myModule.myFunction;
+ * ```
+ */
+export declare const api: FilterApi<
+  typeof fullApi,
+  FunctionReference<any, "public">
+>;
+
+/**
+ * A utility for referencing Convex functions in your app's internal API.
+ *
+ * Usage:
+ * ```js
+ * const myFunctionReference = internal.myModule.myFunction;
+ * ```
+ */
+export declare const internal: FilterApi<
+  typeof fullApi,
+  FunctionReference<any, "internal">
+>;
+
+export declare const components: {};
