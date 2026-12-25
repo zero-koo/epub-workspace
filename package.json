@@ -8,11 +8,15 @@
   },
   "scripts": {
     "build": "pnpm -r run build",
-    "test": "pnpm -r run test",
-    "typecheck": "pnpm -r run typecheck",
-    "lint": "pnpm -r run lint"
+    "test": "vitest run --dir .githooks --testTimeout=30000 && pnpm -r run test",
+    "typecheck": "tsc -p tsconfig.tools.json && pnpm -r run typecheck",
+    "format": "biome check --write --linter-enabled=false",
+    "format:check": "biome check --linter-enabled=false",
+    "lint": "node biome/strict.mjs lint",
+    "prepare": "node .githooks/install.mjs"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.11",
     "@types/node": "24.0.0",
     "@vercel/config": "^0.5.1",
     "tsx": "4.19.2",

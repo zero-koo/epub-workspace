@@ -1,1 +1,1 @@
-export const __placeholder = true;
+export const placeholder = true;
