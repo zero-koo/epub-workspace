@@ -1,3 +1,4 @@
+import { getDocumentSize } from "convex/values";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../convex/_generated/api.js";
 import type { Doc, Id } from "../convex/_generated/dataModel.js";
@@ -280,6 +281,101 @@ describe("projects.save", () => {
     await expect(saveCover()).rejects.toMatchObject(notFound);
     await t.run(async ({ db }) => await db.delete("assets", coverAssetId));
     await expect(saveCover()).rejects.toMatchObject(notFound);
+  });
+});
+
+describe("글자 상한", () => {
+  // 글자는 코드 포인트로 센다. 이 글자는 UTF-16 으로 둘이다.
+  const text = (length: number) => "𠮷".repeat(length);
+  const empty = { subjects: [], contributors: [] };
+  const items = <Item>(count: number, item: Item) => new Array<Item>(count).fill(item);
+  const largest = {
+    title: text(500),
+    language: text(35),
+    metadata: {
+      author: text(500),
+      publisher: text(500),
+      isbn: text(50),
+      description: text(5000),
+      subjects: items(50, text(100)),
+      contributors: items(50, { name: text(100), role: text(50) }),
+    },
+  };
+
+  it("모든 필드가 상한이어도 저장하고, 그런 책 200개를 한 트랜잭션에서 읽을 수 있다", async () => {
+    const { t, author } = await twoAuthors();
+    const { title, language } = largest;
+    const projectId = await author.as.mutation(api.projects.create, { title, language });
+    await author.as.mutation(api.projects.save, { projectId, ...largest });
+
+    const project = await author.as.query(api.projects.get, { projectId });
+    expect(project).toMatchObject(largest);
+    expect(await revisionsOf(t, projectId)).toMatchObject([{ projectVersion: 2 }]);
+    // 이 책에 없는 표지와 원본의 id, 버린 시각은 200바이트가 안 된다.
+    expect((getDocumentSize(project) + 200) * 200).toBeLessThan(16 * 1024 * 1024);
+  });
+
+  it.each([
+    { field: "title", max: 500, edit: { title: text(501) } },
+    { field: "language", max: 35, edit: { language: text(36) } },
+    { field: "author", max: 500, edit: { metadata: { ...empty, author: text(501) } } },
+    { field: "publisher", max: 500, edit: { metadata: { ...empty, publisher: text(501) } } },
+    { field: "isbn", max: 50, edit: { metadata: { ...empty, isbn: text(51) } } },
+    { field: "description", max: 5000, edit: { metadata: { ...empty, description: text(5001) } } },
+    { field: "subjects", max: 100, edit: { metadata: { ...empty, subjects: ["a", text(101)] } } },
+    {
+      field: "contributors.name",
+      max: 100,
+      edit: { metadata: { ...empty, contributors: [{ name: text(101), role: "ill" }] } },
+    },
+    {
+      field: "contributors.role",
+      max: 50,
+      edit: { metadata: { ...empty, contributors: [{ name: "가", role: text(51) }] } },
+    },
+  ])("save 는 $max 자를 넘는 $field 를 거절하고 아무것도 고치지 않는다", async (sample) => {
+    const { t, author } = await twoAuthors();
+    const { projects: projectId } = await seedBook(t, author.id);
+    const read = async () => ({
+      project: await author.as.query(api.projects.get, { projectId }),
+      revisions: await revisionsOf(t, projectId),
+    });
+    const before = await read();
+
+    const { field, max, edit } = sample;
+    await expect(
+      author.as.mutation(api.projects.save, { projectId, ...edit }),
+    ).rejects.toMatchObject({ data: { code: "field-too-long", field, max } });
+
+    expect(await read()).toEqual(before);
+  });
+
+  it.each([
+    { field: "subjects", metadata: { ...empty, subjects: items(51, "a") } },
+    {
+      field: "contributors",
+      metadata: { ...empty, contributors: items(51, { name: "가", role: "ill" }) },
+    },
+  ])("save 는 50개를 넘는 $field 를 거절한다", async ({ field, metadata }) => {
+    const { t, author } = await twoAuthors();
+    const { projects: projectId } = await seedBook(t, author.id);
+
+    await expect(
+      author.as.mutation(api.projects.save, { projectId, metadata }),
+    ).rejects.toMatchObject({ data: { code: "too-many-items", field, max: 50 } });
+  });
+
+  it.each([
+    { field: "title", max: 500, book: { ...draft, title: text(501) } },
+    { field: "language", max: 35, book: { ...draft, language: text(36) } },
+  ])("create 는 $max 자를 넘는 $field 를 거절하고 만들지 않는다", async ({ field, max, book }) => {
+    const { author } = await twoAuthors();
+
+    await expect(author.as.mutation(api.projects.create, book)).rejects.toMatchObject({
+      data: { code: "field-too-long", field, max },
+    });
+
+    expect(await author.as.query(api.projects.list, {})).toEqual([]);
   });
 });
 

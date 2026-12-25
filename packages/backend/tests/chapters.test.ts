@@ -1,5 +1,6 @@
 // biome-ignore-all lint/performance/noAwaitInLoops: 저장은 앞 저장의 버전을 이어받아 차례로 해야 한다
 
+import { getDocumentSize } from "convex/values";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api.js";
 import type { Doc, Id } from "../convex/_generated/dataModel.js";
@@ -80,6 +81,36 @@ describe("chapters.create", () => {
     expect(JSON.parse(doc)).toEqual({ type: "doc", content: [{ type: "paragraph" }] });
     expect(rest).toEqual({ docSchemaVersion: 1, version: 1 });
     expect(await projectVersionOf(t, projectId)).toBe(before + 1);
+  });
+});
+
+describe("챕터 제목", () => {
+  it("300자까지 받고, 그런 챕터 8 192개를 한 트랜잭션에서 읽을 수 있다", async () => {
+    const { author, projectId, chapterId } = await setUp();
+    const title = "𠮷".repeat(300);
+
+    await author.as.mutation(api.chapters.rename, { chapterId, title });
+    await author.as.mutation(api.chapters.create, { projectId, title });
+
+    const chapters = await author.as.query(api.chapters.list, { projectId });
+    expect(chapters.map((chapter) => chapter.title)).toEqual([title, title]);
+    expect(getDocumentSize(chapters[0]!) * 8192).toBeLessThan(16 * 1024 * 1024);
+  });
+
+  it("넘으면 create 와 rename 이 거절하고 아무것도 쓰지 않는다", async () => {
+    const { t, author, projectId, chapterId } = await setUp();
+    const title = "𠮷".repeat(301);
+    const tooLong = { data: { code: "field-too-long", field: "title", max: 300 } };
+    const before = await stateOf(t, projectId);
+
+    await expect(
+      author.as.mutation(api.chapters.create, { projectId, title }),
+    ).rejects.toMatchObject(tooLong);
+    await expect(
+      author.as.mutation(api.chapters.rename, { chapterId, title }),
+    ).rejects.toMatchObject(tooLong);
+
+    expect(await stateOf(t, projectId)).toEqual(before);
   });
 });
 

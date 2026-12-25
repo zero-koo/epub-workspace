@@ -1,6 +1,7 @@
 import { ConvexError, compareValues, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel.js";
 import { setImageRefs } from "./lib/assetRefs.js";
+import { checkBook } from "./lib/bookFields.js";
 import { assertBelowProjectLimit } from "./lib/projectLimit.js";
 import { bumpProjectVersion, startProjectRevision } from "./lib/projectRevision.js";
 import { getOwned, type OwnerMutationCtx, ownerMutation, ownerQuery } from "./owner.js";
@@ -12,6 +13,7 @@ const LIST_SIZE = 200;
 export const create = ownerMutation({
   args: { title: v.string(), language: v.string() },
   handler: async (ctx, { title, language }): Promise<Id<"projects">> => {
+    checkBook({ title, language });
     await assertBelowProjectLimit(ctx);
     const projectId = await ctx.db.insert("projects", {
       ownerId: ctx.owner._id,
@@ -55,6 +57,7 @@ export const save = ownerMutation({
   },
   handler: async (ctx, { projectId, coverAssetId, ...fields }): Promise<null> => {
     const project = await getOwned(ctx, "projects", projectId);
+    checkBook(fields);
     const cover = coverAssetId ? [await getCover(ctx, projectId, coverAssetId)] : [];
     const edits = {
       ...fields,
