@@ -20,6 +20,7 @@ import type * as cleanup_trash from "../cleanup/trash.js";
 import type * as cleanup_validation from "../cleanup/validation.js";
 import type * as crons from "../crons.js";
 import type * as owner from "../owner.js";
+import type * as validation from "../validation.js";
 
 import type {
   ApiFromModules,
@@ -40,6 +41,7 @@ declare const fullApi: ApiFromModules<{
   "cleanup/validation": typeof cleanup_validation;
   crons: typeof crons;
   owner: typeof owner;
+  validation: typeof validation;
 }>;
 
 /**
