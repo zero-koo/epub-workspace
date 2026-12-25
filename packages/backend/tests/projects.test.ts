@@ -99,7 +99,10 @@ describe("projects.create", () => {
       metadata: { subjects: [], contributors: [] },
       lifecycle: { state: "active" },
     });
-    expect(await revisionsOf(t, projectId)).toMatchObject([{ projectVersion: 1 }]);
+    const [revision, ...rest] = await revisionsOf(t, projectId);
+    expect(rest).toEqual([]);
+    expect(revision!.projectVersion).toBe(1);
+    expect(revision!.updatedAt).toBeGreaterThanOrEqual(NOW);
   });
 
   it("활성 프로젝트가 20이면 거절하고 아무것도 만들지 않는다", async () => {

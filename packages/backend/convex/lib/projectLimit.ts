@@ -3,7 +3,7 @@ import type { Doc } from "../_generated/dataModel.js";
 import type { OwnerMutationCtx } from "../owner.js";
 
 /** 작가 한 명의 활성 프로젝트 한도(docs/REQUIREMENTS.md §7.1). */
-export const PROJECT_LIMIT = 20;
+const PROJECT_LIMIT = 20;
 
 type ImportStatus = Doc<"imports">["progress"]["status"];
 
@@ -15,9 +15,9 @@ const RUNNING_IMPORT_STATUSES = [
 ] as const satisfies readonly ImportStatus[];
 
 /**
- * 한도가 찼으면 예외를 던진다. 활성 프로젝트를 늘리거나 가져오기를 시작하는 mutation 이 행을 쓰기 전에 부른다.
+ * 한도가 찼으면 예외를 던진다. 새로 만들기, 되살리기, 가져오기 시작이 행을 쓰기 전에 부른다.
  *
- * `importing` 프로젝트는 세지 않는다. 그 가져오기를 이미 셌다.
+ * `importing` 프로젝트는 세지 않는다. 그 가져오기를 이미 셌다. 그래서 가져오기를 드러낼 때는 부르지 않는다.
  */
 export async function assertBelowProjectLimit({
   db,

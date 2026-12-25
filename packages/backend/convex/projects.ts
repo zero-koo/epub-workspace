@@ -1,5 +1,3 @@
-/** 프로젝트를 만들고 읽고 고친다. 휴지통은 `trash.ts` 가 맡는다. */
-
 import { ConvexError, compareValues, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel.js";
 import { assertBelowProjectLimit } from "./lib/projectLimit.js";
