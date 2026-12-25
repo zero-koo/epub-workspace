@@ -21,14 +21,14 @@
        │ 작업 시작(작업 토큰)    │ 결과 기록 · 주소 요청       │ 서명 주소로 읽기 · 쓰기
 ┌──────▼───────────────────────┴───────────────────────────┴─────────────────┐
 │  Vercel 작업자 함수 (Node.js 24 LTS, 싱가포르)                               │
-│  가져오기 파싱 · 내보내기 빌드 · SVG 정화     epubcheck 러너(격리, 실험 중)   │
+│  가져오기 파싱 · 내보내기 빌드 · SVG 정화     epubcheck 는 Sandbox 에서 격리  │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 
 - **브라우저**는 편집기, 챕터 사이드바, 메타데이터 폼, 샌드박스 iframe 미리보기를 맡는다. 미리보기는 로컬에서 도는 JSON→XHTML 직렬화기로 렌더한다. 타이핑 지연에 서버 왕복이 없다.
 - **Convex**는 데이터, 권한, 저장, 작업 상태, 예약 작업을 맡는다(ADR-0018~0023). 파일의 목록과 상태도 가지며 Blob 자격 증명을 가진 유일한 곳이다.
 - **Vercel Blob**은 파일의 바이트만 가진다. 누가 읽고 쓸지는 Convex 가 파일마다 서명한 주소로 정한다(ADR-0020).
-- **Vercel 함수**는 EPUB 파싱, 빌드, SVG 정화, epubcheck 검증만 맡는다. 결과는 Convex 에 적는다(ADR-0021).
+- **Vercel 함수**는 EPUB 파싱, 빌드, SVG 정화만 맡고, epubcheck 검증은 Vercel Sandbox 에 시킨다(ADR-0025). 결과는 Convex 에 적는다(ADR-0021).
 
 ### 1.1 경계를 이렇게 둔 이유
 
@@ -85,7 +85,7 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 | `opf-writer` | Vercel | `{ metadata, spine, manifest }` → OPF3 XML. |
 | `nav-writer` | Vercel | 목차 → `nav.xhtml`(랜드마크 포함). |
 | `epub-zip` | Vercel | 파일 사전 → `.epub` Buffer. `mimetype` 이 첫 항목, STORED, extra field 없음, 나머지는 DEFLATE. ZIP 배치 불변식을 소유한다. |
-| `epub-validate` | 격리 러너 | 고정 버전 epubcheck jar 를 `.epub` 에 돌려 구조화된 이슈를 돌려준다. 자격 증명이 없는 곳에서 돈다(ADR-0012). |
+| `epub-validate` | 격리 러너 | 고정 버전 epubcheck jar 를 `.epub` 에 돌려 구조화된 이슈를 돌려준다. 자격 증명도 외부 네트워크도 없는 Vercel Sandbox 에서 돈다(ADR-0012, ADR-0025). |
 | `chapter-codec` | 브라우저, Vercel, Convex | ProseMirror JSON ↔ EPUB XHTML. 브라우저 미리보기와 서버 내보내기가 함께 쓴다. 순수하며 `{ parseXML, serializeXML }` 어댑터를 주입받는다. 왕복 테스트용 정규화기 `normalize(doc)` 와 순수 모양 검사 `validateShape(doc)` 를 내보낸다. Convex 는 `validateShape` 만 쓴다. |
 | `chapter-migrations` | 브라우저, Vercel, Convex | `docSchemaVersion` v1 → v2 → … 앞으로 가는 이전 사슬(ADR-0015). |
 | `xml-adapter` | 브라우저, Vercel | 두 구현. `node-xml-adapter`(`fast-xml-parser`, `ignoreDeclaration: true`, `processEntities: false`, DTD 없음)와 `browser-xml-adapter`(`DOMParser`/`XMLSerializer`). 둘 다 `{ parseXML, serializeXML, canonicalizeXHTML }` 를 내보낸다. |
@@ -600,14 +600,14 @@ ADR-0011 의 요약.
 | 파일 권한 | 저장소가 비공개라 서명 없는 주소로는 읽지 못함. 소유를 확인한 뒤 파일 하나의 15분 주소만 돌려줌. 15분 주소는 MVP 에서 bearer 토큰으로 받아들임(`docs/REQUIREMENTS.md` §6). |
 | 파일 직접 업로드 | 올리기 주소가 경로, 형식, 크기, 만료, 덮어쓰기 금지를 묶고 Blob 이 집행함. 등록할 때 크기, ETag, 매직 바이트를 다시 확인함. 신고한 크기는 주소를 내줄 때부터 한도에 셈. 등록되지 않은 파일은 약 2시간 안에 정리(ADR-0020, ADR-0023). |
 | Blob 자격 증명 유출 | 저장소 전체를 여는 토큰은 Convex 환경 변수에만 있음. 편집기와 작업자 Vercel 프로젝트는 저장소에 연결하지 않음. 부르는 곳은 `blob-store` 하나이고 감사 테스트가 지킴. 개발과 운영은 저장소가 다름. 교체 절차는 런북에 적음(ADR-0020). |
-| 작업자 권한 | 작업마다 토큰 하나. 해시만 저장하고, 그 작업의 프로젝트에만 듣고, 마감이나 종료 뒤에는 아무것도 읽거나 쓰지 못함. 작업자 주소는 공유 비밀로 막음. 작업자는 배포 키도 Blob 연결도 없는 별도 Vercel 프로젝트이고, 파일은 작업마다 받은 서명 주소로만 읽고 씀(ADR-0021). |
+| 작업자 권한 | 작업마다 토큰 하나. 해시만 저장하고, 그 작업의 프로젝트에만 듣고, 마감이나 종료 뒤에는 아무것도 읽거나 쓰지 못함. 작업자 주소는 공유 비밀로 막음. 작업자는 배포 키도 Blob 연결도 없는 별도 Vercel 프로젝트이고, 파일은 작업마다 받은 서명 주소로만 읽고 씀(ADR-0021). 검증을 위해 자기 프로젝트의 Sandbox 를 만들고 열 수 있음(ADR-0025). |
 | 서버 측 ProseMirror 문서 검사 | 매 저장과 가져오기의 챕터 저장에 `validateShape`, 그 뒤 `validateReferences`(§9.3). 노드·마크 허용 목록, `link.href` 스킴 허용 목록, `image.src` 는 같은 프로젝트 에셋의 id, 1 MB / 깊이 32 / 25만 자 상한, 프로토타입 오염 안전 파싱. |
 | 편집기 에셋 업로드 검사 | 매직 바이트 판별, 형식 허용 목록, 종류별 크기 상한, 래스터 50 MP 상한, SVG DOMPurify(§8.1). 편집기와 다른 사이트에서 서빙(§8.2). |
-| epubcheck JVM 격리 | 러너는 데이터 자격 증명도 파일 주소도 없고 외부 네트워크를 끔. 작업자가 파일을 넣어 주고 이슈만 받음(ADR-0012). 실행할 곳은 실험으로 정함(§14 D12). |
+| epubcheck JVM 격리 | 러너는 데이터 자격 증명도 파일 주소도 없고 외부 네트워크를 끔. 작업자가 파일을 넣어 주고 이슈만 받음(ADR-0012). 검증마다 새 Vercel Sandbox 를 `deny-all` 로 만들고 버림. 작업자는 돌아온 이슈의 크기와 모양을 검사함(ADR-0025). |
 | 계정 단위 남용 | 활성 프로젝트, 동시 가져오기, 하루 내보내기, 총 파일 바이트, 하루 epubcheck 실행에 작가 단위 상한(`docs/REQUIREMENTS.md` §7). epubcheck 는 프로젝트별·작가별 상한을 함께 걸어 프로젝트를 많이 만들어 우회할 수 없음. |
 | ProseMirror JSON DoS | §9.3 의 상한과 프로토타입 키 제거. |
 | 로그 주입·원고 개인정보 | 프로젝트 `title`, 챕터 `title`, `metadata.author`, 원래 파일 이름은 구조화 로그 전에 CR/LF 제거. 챕터 `doc` 내용은 민감 개인정보로 분류해 로그, Sentry breadcrumb, 오류 추적 페이로드에 절대 넣지 않음. |
-| 공급망 | `epubcheck.jar`, `fast-xml-parser`, `DOMPurify`, `@vercel/blob`, `convex`, `@convex-dev/auth`, ProseMirror 패키지는 lockfile 로 고정. Renovate 는 보안 업데이트만 자동 머지, 메이저 업그레이드는 PR 리뷰. `epubcheck` jar 의 sha256 을 레포에 커밋하고 빌드 때 검증. |
+| 공급망 | `epubcheck.jar`, `fast-xml-parser`, `DOMPurify`, `@vercel/blob`, `convex`, `@convex-dev/auth`, ProseMirror 패키지는 lockfile 로 고정. Renovate 는 보안 업데이트만 자동 머지, 메이저 업그레이드는 PR 리뷰. `epubcheck` jar 와 JRE 의 sha256 을 레포에 커밋하고 Sandbox 스냅샷을 만들 때 검증(ADR-0025). |
 
 ---
 
@@ -703,7 +703,7 @@ MVP 가 안고 가는 부채다. 어느 것도 MVP 를 막지 않지만 출시 �
 | D9 | Apple Books / Calibre / Google Play Books 에서 "깨끗이 열림" 수용 스크립트. | 목표에 있지만 통과·실패 스크립트가 없었다. | 해결됨(정책). 스크립트와 `RELEASE_CHECKLIST.md` 는 아직 작성 전. |
 | D10 | 삭제 요청 권리 준수. | 버전 기록, 원본 `.epub`, 내보내기, 백업을 보관한다. "내 계정 삭제" 흐름은 설계되지 않았다. | 첫 개인정보 요청. 30일 소프트 삭제 정책은 해결됨(ADR-0023). 흐름 설계는 Auth 하위 프로젝트가 들어올 때. |
 | D11 | 공급망 감시. | lockfile 고정과 Renovate 는 있다. | 우리에게 영향을 주는 첫 epubcheck CVE. 업그레이드 주기는 해결됨(분기 검토). JVM CVE 대응 런북은 아직 없음. |
-| D12 | epubcheck 를 돌릴 곳. | Vercel 의 Node 함수에는 JVM 이 없다. JRE 를 함께 묶는 방법, 컨테이너 런타임(베타), 외부 네트워크를 끌 수 있는 Vercel Sandbox 가 후보다. | 실험 티켓이 정한다. Sandbox 를 먼저 본다. 멈춘 검증의 처리는 해결됨(§10.2 5단계, ADR-0021 5번). |
+| D12 | epubcheck 를 돌릴 곳. | 해결됨. Vercel Sandbox 다(ADR-0025). 멈춘 검증의 처리도 해결됨(§10.2 5단계, ADR-0021 5번). | Sandbox 의 만들기 실패나 한도 때문에 `'failed-to-run'` 이 느는 경우. |
 | D13 | 순서 바꾸기와 저장의 경합. | 해결됨. 순서 바꾸기는 mutation 하나이고 트랜잭션이 경합을 다시 돌린다. 위치 간격이 다 차면 같은 mutation 이 번호를 다시 매긴다. | 챕터가 수천 개일 때 번호를 다시 매기는 비용. |
 | D14 | 대규모 스키마 이전 순서. | v1→v5 상승 뒤 1000 챕터 프로젝트는 첫 읽기에 모두 이전하거나(게으름) 배포 때 백그라운드로 이전해야 한다(미리). 내보내기 p95 목표는 미리 이전을 암시하지만 명시하지 않았다. | 상승 뒤 첫 성능 회귀. v2 설계 때 둘 중 하나를 고른다. |
 | D15 | 버전 기록의 데이터베이스 증가. | 단계별 보존은 개수를 묶지 바이트를 묶지 않는다. 25 KB × 보존 약 25개 × 1 000 챕터 = 프로젝트 하나에 약 625 MB 다(계산값). 정리 전에 쌓이는 자동 저장도 있다. 25 KB 챕터를 쉬지 않고 쓰면 한 시간에 약 11 MB, 1 MB 챕터면 약 450 MB 다. Starter 요금은 GB 당 월 $0.22 다. 작가당 5 GB 한도는 파일만 센다. | 첫 저장 비용 급증. 작가별 본문 바이트 한도를 그때 더한다. |
@@ -746,7 +746,7 @@ MVP 가 안고 가는 부채다. 어느 것도 MVP 를 막지 않지만 출시 �
 | 23 | `chapter-ops` 도메인 층 | ADR-0004 |
 | 24 | `validation_results` 서버 내부 전용 | ADR-0012 |
 | 25 | `project_version` 멱등 + 밀어내기 | ADR-0011 |
-| 26 | epubcheck 격리 함수 | ADR-0012 |
+| 26 | epubcheck 격리 함수 | ADR-0012 → ADR-0025(Sandbox) |
 | 27 | 미리보기 = 별도 Vercel 프로젝트, 별도 eTLD+1 | ADR-0013 |
 | 28 | 계정 단위 한도 | REQUIREMENTS §7, ADR-0012 |
 | 29 | 공유 `canonicalizeXHTML()`, 정규형 일치 | ADR-0004, §12.1 |
