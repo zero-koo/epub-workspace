@@ -88,7 +88,7 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 | `epub-validate` | 격리 러너 | 고정 버전 epubcheck jar 를 `.epub` 에 돌려 구조화된 이슈를 돌려준다. 자격 증명도 외부 네트워크도 없는 Vercel Sandbox 에서 돈다(ADR-0012, ADR-0025). |
 | `chapter-codec` | 브라우저, Vercel, Convex | ProseMirror JSON ↔ EPUB XHTML. 브라우저 미리보기와 서버 내보내기가 함께 쓴다. 순수하며 `{ parseXML, serializeXML }` 어댑터를 주입받는다. `packages/chapter` 에 있고, 이 패키지가 문서 타입(§5.4), 왕복 테스트용 정규화기 `normalize(doc)`, 순수 모양 검사 `validateShape(value)`(§9.3)도 내보낸다. Convex 는 모양 검사만 쓴다. |
 | `chapter-migrations` | 브라우저, Vercel, Convex | `docSchemaVersion` v1 → v2 → … 앞으로 가는 이전 사슬(ADR-0015). `packages/chapter` 에 있다. |
-| `xml-adapter` | 브라우저, Vercel | 두 구현. `node-xml-adapter`(`fast-xml-parser`, `ignoreDeclaration: true`, `processEntities: false`, DTD 없음)와 `browser-xml-adapter`(`DOMParser`/`XMLSerializer`). 둘 다 `{ parseXML, serializeXML, canonicalizeXHTML }` 를 내보낸다. |
+| `xml-adapter` | 브라우저, Vercel | `packages/xml`. 두 구현 `node-xml-adapter`(`@rgrove/parse-xml`)와 `browser-xml-adapter`(`DOMParser`). 둘 다 `{ parseXML, serializeXML, canonicalizeXHTML }` 를 내보낸다. 다른 것은 파서뿐이다. DOCTYPE 과 이름 엔티티 처리, 이름공간 풀이, 쓰기는 같은 코드를 쓴다(ADR-0026). |
 | `owner` | Convex | 소유자 module. `ownerQuery`, `ownerMutation`, `ownerAction`, `getOwned`, `getOwnedTrashedProject`, 그리고 `ownerAction` 이 부르는 단계를 선언하는 `internalOwnerQuery`, `internalOwnerMutation`(ADR-0019). 신원을 읽는 유일한 곳. |
 | `blob-store` | Convex(Node 런타임) | `@vercel/blob` 을 부르는 유일한 곳(ADR-0020). `"use node"` 파일은 다른 런타임에서 import 할 수 없으므로 모두 내부 action 이다. `signPuts`, `signGets`, `heads`, `sniff`, `del` 은 여러 개를 한 번에 받고, `list` 는 한 쪽씩 준다. `sniff` 는 앞 1 MB 를 읽어 형식과 화소 수만 돌려준다. 그 값을 받아들일지는 부르는 쪽이 정한다. 비즈니스 로직이 없고, 테스트는 메모리에서 도는 가짜로 바꿔 끼운다. |
 | `files` | Convex | `files` 행의 상태 전이와 작가별 사용량. 다른 모듈은 `files` 를 직접 고치지 않는다. `reserveFiles`, `registerFiles`, `deleteFiles` 는 부르는 쪽의 mutation 안에서 도는 도우미다(§5.3). `claimDeletions`, `settleDeletions` 는 파일 지우기 작업만 쓴다. |
@@ -444,7 +444,7 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 | # | 단계 | 동작 | 실패 모드 |
 |---|---|---|---|
 | 1 | **아카이브 스트림 열기** | 원본을 서명 주소로 읽으며 sha256 을 계산하고, ETag 가 등록한 값과 같은지 보고, 해시를 `jobMutation` 으로 적는다(§7.4). 그 다음 스트림으로 압축을 풀며 세 상한 집행. 압축 해제 합계 ≤ 200 MB, 항목별 압축률 ≤ 100배, 항목 수 ≤ 10 000. 정규화한 경로가 아카이브 루트를 벗어나는 항목 거절. `mimetype` 항목과 `container.xml` 검사. | 하드 실패(ETag 불일치, ZIP 폭탄, 경로 탈출, 잘못된 container). |
-| 2 | **패키지 읽기** | OPF 를 `fast-xml-parser`(`ignoreDeclaration: true`, `processEntities: false`, DTD 없음)로 파싱. `META-INF/encryption.xml` 에 난독화가 아닌 알고리즘이 있으면 "DRM-protected, cannot import" 하드 실패(ADR-0016). `remote-resources` 속성을 가진 매니페스트 항목 거절. EPUB 2 → 3 변환(§7.3). | 하드 실패. |
+| 2 | **패키지 읽기** | OPF 를 `node-xml-adapter` 로 파싱. `META-INF/encryption.xml` 에 난독화가 아닌 알고리즘이 있으면 "DRM-protected, cannot import" 하드 실패(ADR-0016). `remote-resources` 속성을 가진 매니페스트 항목 거절. EPUB 2 → 3 변환(§7.3). | 하드 실패. |
 | 3 | **챕터 변환** | 스파인의 XHTML 마다 `chapter-codec`(`node-xml-adapter`)으로 ProseMirror JSON 변환. 손실 노드는 `paragraph` 로 낮추고 경고. 미디어 오버레이, 고정 레이아웃 메타데이터, 스크립트 내용은 경고와 함께 제거. 변환 뒤 챕터마다 `validateShape(doc)`. | 챕터별 소프트 실패. |
 | 4 | **에셋 저장** | 프로젝트를 `importing` 으로 만든다. `encryption.xml` 이 선언하면 IDPF·Adobe 폰트 난독화 해제. SVG 는 DOMPurify `USE_PROFILES: { svg: true, svgFilters: true }` 로 정화. `jobAction` 에서 한 번에 100개까지 올리기 주소를 받아 Blob 에 올린다. 등록도 `jobAction` 이다. `head()` 로 확인한 뒤 mutation 이 파일을 `stored` 로 바꾸며 `assets` 행을 만든다. 지원하지 않는 MIME 은 건너뛰고 경고. | 에셋별 소프트 실패. |
 | 5 | **챕터 저장** | 챕터를 여러 `jobMutation` 으로 나눠 쓴다. 한 번에 약 2 MB 까지. 버전의 출처는 `import` 다. mutation 마다 `validateShape` 와 `validateReferences` 를 다시 돌고, 현재 본문과 `import` 버전 두 곳의 이미지 참조를 함께 적는다. | 하드 실패. |
@@ -646,7 +646,7 @@ ADR-0011 의 요약.
 |---|---|
 | ZIP 폭탄·압축 해제 증폭 | 스트림 압축 해제. 압축 해제 합계 > 200 MB, 또는 항목 압축률 > 100배, 또는 항목 > 10 000 이면 거절. 헤더에 적힌 크기가 아니라 실제로 나온 바이트로 세고, 적힌 크기나 CRC 와 다르면 거절한다. 여러 항목이 같은 바이트를 가리켜 압축된 크기의 합이 파일보다 크면 거절한다. 안에 든 ZIP 은 풀지 않는다. 폭탄은 테스트가 메모리에서 만든다. |
 | ZIP 항목 경로 탈출 | 경로에 `..` 나 역슬래시가 있거나 절대 경로면 거절. 정규화한 경로가 겹쳐도 거절. 한글은 NFC 로 맞춰 견준다. |
-| XXE·billion laughs·외부 엔티티 | 모든 XML 을 `fast-xml-parser`(`ignoreDeclaration: true`, `processEntities: false`)로 파싱. DTD 미지원. 악성 `<!DOCTYPE>` 입력은 예외를 던져야 함(단위 테스트). |
+| XXE·billion laughs·외부 엔티티 | 모든 XML 을 `xml-adapter` 로 파싱. 파서가 보기 전에 DOCTYPE 을 검사함. 내부 서브셋이 있거나 모르는 DTD 를 가리키면 예외, `<!DOCTYPE html>` 과 XHTML·NCX·OEB 의 공개 DTD 는 읽지 않고 버림(ADR-0026). 어느 경우에도 요청하지 않는 것을 로컬 서버로 테스트함. |
 | SVG 를 통한 XSS | 저장 전 모든 SVG 를 DOMPurify `USE_PROFILES: { svg: true, svgFilters: true }` 로 정화. 편집기 업로드는 작업자가 정화하고 정화본만 에셋이 됨(§8.1). 래스터화는 편집증 모드용 선택지. |
 | 미리보기 iframe XSS | 미리보기는 별도 Vercel 프로젝트, 별도 eTLD+1(`preview.<eTLD+1>`). iframe `sandbox` 에 `allow-scripts` 없음. 편집기의 세션 토큰은 편집기 출처에 있어 미리보기에서 읽을 수 없음. CSP 는 ADR-0013 참고. `img-src`/`font-src` 는 이 배포의 에셋 출처 하나로 좁혀(§8.2) `validateShape` 를 우회한 문서의 추적 픽셀도 막음. |
 | 매니페스트 원격 URL(SSRF) | 가져오기 2단계에서 거절. 서버는 외부 URL 을 가져오지 않음. |
@@ -662,7 +662,7 @@ ADR-0011 의 요약.
 | 계정 단위 남용 | 활성 프로젝트, 동시 가져오기, 하루 내보내기, 총 파일 바이트, 하루 epubcheck 실행에 작가 단위 상한(`docs/REQUIREMENTS.md` §7). epubcheck 는 프로젝트별·작가별 상한을 함께 걸어 프로젝트를 많이 만들어 우회할 수 없음. |
 | ProseMirror JSON DoS | §9.3 의 상한과 프로토타입 키 제거. |
 | 로그 주입·원고 개인정보 | 프로젝트 `title`, 챕터 `title`, `metadata.author`, 원래 파일 이름은 구조화 로그 전에 CR/LF 제거. 챕터 `doc` 내용은 민감 개인정보로 분류해 로그, Sentry breadcrumb, 오류 추적 페이로드에 절대 넣지 않음. |
-| 공급망 | `epubcheck.jar`, `fast-xml-parser`, `yauzl`, `yazl`, `DOMPurify`, `@vercel/blob`, `convex`, `@convex-dev/auth`, ProseMirror 패키지는 lockfile 로 고정. Renovate 는 보안 업데이트만 자동 머지, 메이저 업그레이드는 PR 리뷰. `epubcheck` 와 JRE 의 sha256 을 레포에 커밋하고, 받을 때와 돌리기 전, Sandbox 스냅샷을 만들 때 검증(ADR-0025). |
+| 공급망 | `epubcheck.jar`, `@rgrove/parse-xml`, `yauzl`, `yazl`, `DOMPurify`, `@vercel/blob`, `convex`, `@convex-dev/auth`, ProseMirror 패키지는 lockfile 로 고정. Renovate 는 보안 업데이트만 자동 머지, 메이저 업그레이드는 PR 리뷰. `epubcheck` 와 JRE 의 sha256 을 레포에 커밋하고, 받을 때와 돌리기 전, Sandbox 스냅샷을 만들 때 검증(ADR-0025). |
 
 ---
 
