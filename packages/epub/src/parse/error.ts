@@ -11,6 +11,8 @@ export type EpubErrorCode =
   | "document-too-large"
   /** 챕터를 모두 더한 본문이 상한(docs/REQUIREMENTS.md §7.2)을 넘는다. */
   | "text-too-large"
+  /** 챕터가 모두 상한(docs/REQUIREMENTS.md §7.2)을 넘는다. 문서를 나누면 읽을 수 있다. */
+  | "chapters-too-large"
   /** 읽을 수 있는 챕터가 하나도 없다. */
   | "no-chapters";
 

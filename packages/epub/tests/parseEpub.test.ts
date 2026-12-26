@@ -205,6 +205,18 @@ describe("챕터가 되지 않는 스파인 문서", () => {
     expect((await cover(body)).book.chapters).toHaveLength(2);
   });
 
+  it("OPF 의 표지와 다른 그림을 보여 주는 표지 페이지는 챕터로 남긴다", async () => {
+    const parsed = await cover('<img src="full.png" alt=""/>', {
+      manifest:
+        item("a.png", "image/png", 'properties="cover-image"') + item("full.png", "image/png"),
+      files: { "OEBPS/a.png": PNG, "OEBPS/full.png": PNG },
+    });
+    expect(parsed.book.coverId).toBe("OEBPS/a.png");
+    expect(parsed.book.chapters[0]?.doc.content).toMatchObject([
+      { type: "image", attrs: { src: "OEBPS/full.png" } },
+    ]);
+  });
+
   it("표지라고 적히지 않은 이미지 쪽은 챕터로 남긴다", async () => {
     const parsed = await cover('<img src="a.png" alt=""/>', { guide: "" });
     expect(parsed.book.chapters).toHaveLength(2);
@@ -464,8 +476,14 @@ describe("세로쓰기", () => {
     ["접두사와 html", styled("html{color:red;-webkit-writing-mode:vertical-lr}")],
     ["@media 안의 여러 선택자", styled(`@media all { p, html > body { ${vertical} } }`)],
     ["style 속성", styled("", `style="${vertical}"`)],
-    ["뒤의 규칙", styled(`body { writing-mode: horizontal-tb } * { ${vertical} }`)],
+    ["뒤의 규칙", styled(`body { writing-mode: horizontal-tb } body { ${vertical} }`)],
     ["@import 한 스타일시트의 클래스", linked('class="vrtl"')],
+    ["html 의 클래스로 고른 body", styled(`.vrtl > body { ${vertical} }`, 'class="vrtl"')],
+    [
+      "더 구체적인 선택자",
+      styled(`html.v { ${vertical} } html { writing-mode: horizontal-tb }`, 'class="v"'),
+    ],
+    ["print 블록 뒤의 규칙", styled(`@media print { p { color: red } } body { ${vertical} }`)],
     [
       "primary-writing-mode",
       { metadata: '<meta name="primary-writing-mode" content="vertical-rl"/>' },
@@ -480,6 +498,28 @@ describe("세로쓰기", () => {
     [
       "주석과 글자 속",
       styled(`/* body { ${vertical} } */ p::after { content: "} body { ${vertical} }" }`),
+    ],
+    ["고르지 않은 조상의 클래스", styled(`.vrtl body { ${vertical} }`, 'class="hltr"')],
+    ["조상이 될 수 없는 요소", styled(`div > body, html body * { ${vertical} }`)],
+    [
+      "더 구체적인 가로",
+      styled(`html.h { writing-mode: horizontal-tb } html { ${vertical} }`, 'class="h"'),
+    ],
+    ["인쇄용 블록", styled(`@media print { p { color: red } body { ${vertical} } }`)],
+    [
+      "인쇄용 style",
+      {
+        chapters: {
+          "c1.xhtml": page("<p>본문</p>", `<style media="print">body { ${vertical} }</style>`),
+        },
+      },
+    ],
+    [
+      "인쇄용 @import",
+      {
+        ...styled("@import url(v.css) print;"),
+        files: { "OEBPS/v.css": `body { ${vertical} }` },
+      },
     ],
     ["뒤에서 가로로 바꿈", styled(`html { ${vertical} } body { writing-mode: horizontal-tb }`)],
   ])("가로쓰기 책은 읽는다: %s", async (_, parts) => {
@@ -564,6 +604,10 @@ describe("챕터 하나의 실패", () => {
       "EpubError no-chapters",
     );
     expect(await refusal(await epub({ chapters: {} }))).toBe("EpubError no-chapters");
+    const tooLong = page(`<p>${randomBytes(130_000).toString("hex")}</p>`);
+    expect(await refusal(await epub({ chapters: { "c1.xhtml": tooLong } }))).toBe(
+      "EpubError chapters-too-large",
+    );
   });
 });
 
@@ -788,6 +832,28 @@ describe("인코딩과 이름", () => {
     expect(parsed.warnings).toEqual([{ code: "text-damaged", chapter: 0, count: 1 }]);
   });
 
+  it.each(["iso-8859-1", "windows-1252", "us-ascii"])(
+    "%s 라고 적은 UTF-8 은 바이트가 깨져 있어도 UTF-8 로 읽는다",
+    async (encoding) => {
+      const [before, after] =
+        `<?xml version="1.0" encoding="${encoding}"?>${page("<p>가나다라|마</p>")}`.split("|") as [
+          string,
+          string,
+        ];
+      const source = Buffer.concat([bytes(before), Buffer.from([0xeb]), bytes(after)]);
+      const parsed = await read({ chapters: { "c1.xhtml": source } });
+      expect(textsOf(parsed)).toEqual(["가나다라\u{FFFD}마"]);
+      expect(parsed.warnings).toEqual([{ code: "text-damaged", chapter: 0, count: 1 }]);
+    },
+  );
+
+  it("진짜 iso-8859-1 은 선언대로 읽는다", async () => {
+    const source = `<?xml version="1.0" encoding="iso-8859-1"?>${page("<p>café à la carte</p>")}`;
+    const parsed = await read({ chapters: { "c1.xhtml": Buffer.from(source, "latin1") } });
+    expect(textsOf(parsed)).toEqual(["café à la carte"]);
+    expect(parsed.warnings).toEqual([]);
+  });
+
   it("CR, LF, CRLF 를 섞은 파일을 같게 읽는다", async () => {
     const lines = (separator: string) =>
       read({
@@ -890,5 +956,50 @@ describe("크기를 두 배로 늘리면 제곱으로 느려지는 입력", () =
       files,
     });
     expect(await cpuTimeOf(() => parseEpub(archive))).toBeLessThan(3000);
+  });
+
+  it("긴 선택자와 주소가 든 스타일시트를 챕터마다 걸어도 금방 읽는다", async () => {
+    const sheets = Array.from({ length: 50 }, (_, index) => `${index}.css`);
+    const css = `@import "${"a".repeat(250_000)}";body${".a".repeat(125_000)}.b{writing-mode:vertical-rl}/*${incompressible.slice(0, 20_000)}*/`;
+    const head = sheets.map((name) => `<link rel="stylesheet" href="${name}"/>`).join("");
+    const chapters = Object.fromEntries(
+      Array.from({ length: 300 }, (_, index) => [
+        `${index}.xhtml`,
+        page("<p>본문</p>", head).replace("<body>", '<body class="a">'),
+      ]),
+    );
+    const archive = await epub({
+      chapters,
+      files: Object.fromEntries(sheets.map((name) => [`OEBPS/${name}`, css])),
+    });
+    expect(await cpuTimeOf(() => parseEpub(archive))).toBeLessThan(3000);
+  });
+
+  it("폰트 하나를 NFC 와 NFD 로 다르게 적은 매니페스트가 폰트를 거듭 복사하지 않는다", async () => {
+    const identifier = "urn:uuid:0a1b2c3d-1111-2222-3333-444455556666";
+    const names = Array.from({ length: 64 }, (_, bits) =>
+      Array.from("가나다라마바", (letter, index) =>
+        Math.floor(bits / 2 ** index) % 2 === 0 ? letter : letter.normalize("NFD"),
+      ).join(""),
+    );
+    const key = Buffer.from(identifier.slice("urn:uuid:".length).replaceAll("-", ""), "hex");
+    const font = Buffer.from(randomBytes(1_000_000));
+    font.write("wOF2", "latin1");
+    for (let index = 0; index < 1024; index += 1) {
+      // biome-ignore lint/suspicious/noBitwiseOperators: 난독화가 XOR 다.
+      font[index] = (font[index] ?? 0) ^ (key[index % key.length] ?? 0);
+    }
+    const archive = await epub({
+      metadata: `<dc:title>책</dc:title><dc:identifier id="uid">${identifier}</dc:identifier>`,
+      manifest: names.map((name) => item(name, "font/woff2")).join(""),
+      files: {
+        "OEBPS/가나다라마바": font,
+        "META-INF/encryption.xml": `<e><EncryptedData><EncryptionMethod Algorithm="http://ns.adobe.com/pdf/enc#RC"/><CipherReference URI="${encodeURI("OEBPS/가나다라마바")}"/></EncryptedData></e>`,
+      },
+    });
+    const before = process.memoryUsage().arrayBuffers;
+    const parsed = await parseEpub(archive);
+    expect(parsed.book.assets).toHaveLength(1);
+    expect(process.memoryUsage().arrayBuffers - before).toBeLessThan(20_000_000);
   });
 });

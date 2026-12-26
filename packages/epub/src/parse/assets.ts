@@ -37,15 +37,26 @@ const SILENT: ReadonlySet<string> = new Set([
 
 /** 매니페스트에서 이미지와 폰트를 꺼낸다. 챕터는 스파인에서 따로 읽는다. */
 export function readAssets(archive: Archive, opf: OpfContents, obfuscated: ObfuscatedFiles) {
-  const readingOrder = new Set([...opf.spine, opf.toc?.path]);
-  // 같은 파일을 되풀이해 적은 매니페스트가 폰트를 그만큼 복사하게 두지 않는다.
-  const manifest = [...new Map(opf.manifest.map((item) => [item.path, item])).values()];
+  // 같은 파일을 되풀이해 적은 매니페스트가 폰트를 그만큼 복사하게 두지 않는다. NFC 와 NFD 로 다르게 적은 것도 같은 파일이다.
+  const storedPath = (path: string) => archive.find(path)?.path ?? path;
+  const readingOrder = new Set([...opf.spine, opf.toc?.path ?? ""].map(storedPath));
+  const manifest = [
+    ...new Map(
+      opf.manifest.map(({ path, mediaType }) => {
+        const stored = storedPath(path);
+        return [stored, { path: stored, mediaType }] as const;
+      }),
+    ).values(),
+  ];
   const documents = manifest.filter(({ mediaType }) => DOCUMENTS.has(mediaType));
   const others = manifest.filter(
     ({ mediaType }) => !(DOCUMENTS.has(mediaType) || SILENT.has(mediaType)),
   );
 
-  const readAsset = ({ path, mediaType }: ManifestItem): BookAsset | undefined => {
+  const readAsset = ({
+    path,
+    mediaType,
+  }: Pick<ManifestItem, "path" | "mediaType">): BookAsset | undefined => {
     const file = archive.find(path);
     if (!file) {
       return;

@@ -54,23 +54,20 @@ export async function parseEpub(bytes: Uint8Array): Promise<ParsedEpub> {
   };
   const documents = readDocuments(spine.files, context);
 
-  const coverPath = opf.coverPath === undefined ? undefined : archive.find(opf.coverPath)?.path;
+  const coverPath = archive.find(opf.coverPath ?? "")?.path;
+  const coverImage = coverPath !== undefined && assets.has(coverPath) ? coverPath : undefined;
   const coverPage = findCoverPage(
     documents,
     [toc.coverPage, opf.coverPage].map((path) => path !== undefined && archive.find(path)),
-    coverPath,
+    coverImage,
   );
   const chapters = documents.filter((document) => document !== coverPage);
-  if (chapters.every(({ isFailed }) => isFailed)) {
-    throw new EpubError("no-chapters");
-  }
+  rejectUnreadable(chapters);
 
   const numbers = new Map(chapters.map(({ file }, index) => [file.path, index]));
   const bookToc = toBookToc(toc.entries, numbers);
   const titles = chapterTitles(bookToc);
-  const coverId = [coverPath, coverPage && onlyImageOf(coverPage.doc)].find(
-    (path) => path !== undefined && assets.has(path),
-  );
+  const coverId = coverImage ?? (coverPage && onlyImageOf(coverPage.doc));
   return {
     book: {
       title: opf.title ?? "",
@@ -106,6 +103,18 @@ function readLanguage(written: string | undefined): string | undefined {
   }
 }
 
+/** 읽은 챕터가 하나도 없으면 책을 거절한다. 크기 때문이면 작가가 문서를 나눠 다시 올릴 수 있어 따로 알린다. */
+function rejectUnreadable(chapters: readonly SpineDocument[]): void {
+  if (chapters.some(({ isFailed }) => !isFailed)) {
+    return;
+  }
+  const isTooLarge = ({ warnings }: SpineDocument) =>
+    warnings.some(({ code }) => code === "chapter-too-large");
+  throw new EpubError(
+    chapters.length > 0 && chapters.every(isTooLarge) ? "chapters-too-large" : "no-chapters",
+  );
+}
+
 /** 본문 전체의 상한(docs/REQUIREMENTS.md §7.2). 빈 태그만 채운 챕터 수천 개는 압축을 푼 크기의 60배로 메모리를 쓴다. */
 const MAX_TEXT_LENGTH = 100_000_000;
 
@@ -124,19 +133,20 @@ function readDocuments(files: readonly ArchiveFile[], context: BookContext): Spi
 /**
  * 표지 이미지만 있는 페이지. 표지는 `coverId` 로 남으므로 챕터로 만들지 않는다. 만들면 내보내고 다시 가져올 때마다 챕터가 는다.
  *
- * 표지라고 적지 않은 책도 많다(Project Gutenberg). 그런 책은 첫 문서에 표지 이미지만 있을 때 표지 페이지로 본다.
+ * 표지라고 적지 않은 책도 많다(Project Gutenberg). 그런 책은 첫 문서에 표지 이미지만 있을 때 표지 페이지로 본다. OPF 의 표지와
+ * 다른 그림을 보여 주는 페이지는 빼면 그 그림이 사라지므로 챕터로 남긴다.
  */
 function findCoverPage(
   documents: readonly SpineDocument[],
   declared: readonly (ArchiveFile | false | undefined)[],
-  coverPath: string | undefined,
+  coverImage: string | undefined,
 ): SpineDocument | undefined {
-  const [first] = documents;
-  const isUndeclared = first && coverPath !== undefined && onlyImageOf(first.doc) === coverPath;
-  return (
-    documents.find(({ file, doc }) => declared.includes(file) && onlyImageOf(doc) !== undefined) ??
-    (isUndeclared ? first : undefined)
-  );
+  return documents.find(({ file, doc }, index) => {
+    const image = onlyImageOf(doc);
+    return coverImage === undefined
+      ? image !== undefined && declared.includes(file)
+      : image === coverImage && (index === 0 || declared.includes(file));
+  });
 }
 
 /** 스파인의 파일. 목차 문서는 챕터가 아니고, 같은 파일을 두 번 적은 것은 한 번만 읽는다. */

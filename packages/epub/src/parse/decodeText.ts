@@ -20,8 +20,12 @@ export function decodeText(bytes: Uint8Array): DecodedText {
   if (declared === undefined) {
     return text;
   }
-  // 몇 바이트만 깨진 책은 어느 쪽으로도 온전히 읽히지 않는다. 덜 깨지는 쪽이 원래 인코딩이다.
   const other = decode(declared, bytes);
+  if (!MULTI_BYTE.test(declared)) {
+    // 한 바이트 인코딩은 무엇이든 읽어서 깨진 수로 견줄 수 없다. UTF-8 이 아닌 글은 여러 바이트 글자로 거의 읽히지 않는다.
+    return countOf(WIDE, text.text) > damageOf(text.text) ? text : other;
+  }
+  // 몇 바이트만 깨진 책은 어느 쪽으로도 온전히 읽히지 않는다. 덜 깨지는 쪽이 원래 인코딩이다.
   return damageOf(other.text) < damageOf(text.text) ? other : text;
 }
 
@@ -33,7 +37,13 @@ function decode(encoding: string, bytes: Uint8Array): DecodedText {
   }
 }
 
-const damageOf = (text: string) => text.split("\u{FFFD}").length - 1;
+const MULTI_BYTE = /^(?:utf-8|euc-|gb|big5|shift_jis|iso-2022-)/u;
+const DAMAGE = /\u{FFFD}/gu;
+/** 온전히 읽힌 여러 바이트 글자. */
+const WIDE = /[^\p{ASCII}\u{FFFD}]/gu;
+
+const countOf = (pattern: RegExp, text: string) => text.match(pattern)?.length ?? 0;
+const damageOf = (text: string) => countOf(DAMAGE, text);
 
 const LESS_THAN = 0x3c;
 
