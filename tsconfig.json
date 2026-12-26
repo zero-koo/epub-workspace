@@ -1,4 +1,8 @@
 {
   "files": [],
-  "references": [{ "path": "./packages/backend" }, { "path": "./packages/chapter" }]
+  "references": [
+    { "path": "./packages/backend" },
+    { "path": "./packages/chapter" },
+    { "path": "./packages/epub" }
+  ]
 }
