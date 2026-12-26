@@ -527,3 +527,16 @@ it("경고할 것이 없으면 경고가 없다", () => {
   expect(codesOf('<div class="a"><p>가<small>나</small></p><hr/></div>')).toStrictEqual([]);
   expect(readChapter(page("<p>가</p>"), FILE).warnings).toStrictEqual([]);
 });
+
+it("imageSrc 로 주소를 바꾸고, 책에 없는 이미지는 대체 텍스트로 남기며 알린다", () => {
+  const { doc, warnings } = readChapter(
+    page('<p>가</p><img src="a.png" alt="그림"/><p><img src="none.png" alt="없음"/></p>'),
+    { ...FILE, imageSrc: (address) => (address === "a.png" ? "OEBPS/a.png" : undefined) },
+  );
+  expect(doc.content).toEqual([
+    paragraph(text("가")),
+    { type: "image", attrs: { src: "OEBPS/a.png", alt: "그림" } },
+    paragraph(text("없음")),
+  ]);
+  expect(warnings).toStrictEqual([{ code: "image-removed", path: [2], count: 1 }]);
+});

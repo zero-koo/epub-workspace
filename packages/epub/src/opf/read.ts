@@ -10,6 +10,7 @@ const SPACES = /[ \t\r\n]+/u;
 const LINE_BREAK = /[\r\n]/u;
 const ISBN_PREFIX = /^(?:urn:)?isbn[: ]/iu;
 const ISBN_SCHEME = /isbn/iu;
+const VERTICAL = /^\s*vertical/iu;
 /** ONIX 코드 목록 5 의 ISBN-10 과 ISBN-13. */
 const ONIX_ISBN = new Set(["02", "15"]);
 
@@ -26,6 +27,18 @@ export interface OpfContents extends PackageFiles {
   /** 매니페스트에 없는 항목을 가리켜 스파인에서 뺀 수. */
   omittedSpineItems: number;
   toc?: { format: "nav" | "ncx"; path: string };
+  /** `guide` 가 표지라고 가리키는 문서의 경로. 표지 이미지가 아니다. */
+  coverPage?: string;
+  /** 쪽 배치가 고정된 스파인 문서의 경로. 책 전체에 적은 것도 문서마다 푼다. */
+  fixedLayout: string[];
+  /** 낭독(미디어 오버레이)이 딸린 스파인 문서의 경로. */
+  mediaOverlays: string[];
+  /** `scripted` 라고 적힌 스파인 문서의 경로. */
+  scripted: string[];
+  /** 쪽을 오른쪽에서 왼쪽으로 넘긴다. 세로쓰기뿐 아니라 아랍어 책과 일본 만화도 그렇다. */
+  isRightToLeft: boolean;
+  /** 책 전체가 세로쓰기라고 적혀 있다. 대부분의 세로쓰기 책은 이것 없이 스타일시트에만 적는다. */
+  isVertical: boolean;
 }
 
 /**
@@ -43,12 +56,23 @@ export function readOpf(source: string, opfPath: string): OpfContents {
   const items = childElements(opfChild(root, "manifest"))
     .filter((element) => isOpf(element, "item"))
     .map((element) => readItem(element, opfPath));
-  const { contents, coverItemId } = readMetadata(root);
+  const { contents, coverItemId, isFixedLayout } = readMetadata(root);
+  const coverPage = readGuideCover(root, opfPath);
   return {
     ...contents,
     manifest: items.map(({ path, mediaType }) => ({ path, mediaType })),
-    ...readReferences(spine, items, coverItemId),
+    ...readReferences(spine, items, { coverItemId, isFixedLayout }),
+    ...(coverPage !== undefined && { coverPage }),
   };
+}
+
+function readGuideCover(root: XmlElement, opfPath: string): string | undefined {
+  const reference = childElements(root)
+    .filter((element) => isOpf(element, "guide"))
+    .flatMap(childElements)
+    .find((element) => attributeOf(element, "type")?.toLowerCase() === "cover");
+  const target = reference && resolveHref(opfPath, attributeOf(reference, "href") ?? "");
+  return target?.kind === "file" ? target.path : undefined;
 }
 
 const isOpf = (element: XmlElement, name: string) => element.ns === NS.opf && element.name === name;
@@ -72,10 +96,11 @@ function required(element: XmlElement, name: string): string {
 interface Item extends ManifestItem {
   id: string;
   properties: ReadonlySet<string>;
+  hasMediaOverlay: boolean;
 }
 
 function readItem(element: XmlElement, opfPath: string): Item {
-  const properties = new Set(attributeOf(element, "properties")?.split(SPACES));
+  const properties = propertiesOf(element);
   const target = resolveHref(opfPath, required(element, "href"));
   if (target.kind === "remote" || properties.has("remote-resources")) {
     throw new OpfError("remote-resource");
@@ -88,14 +113,18 @@ function readItem(element: XmlElement, opfPath: string): Item {
     path: target.path,
     mediaType: trimSpace(required(element, "media-type")).toLowerCase(),
     properties,
+    hasMediaOverlay: attributeOf(element, "media-overlay") !== undefined,
   };
 }
+
+const propertiesOf = (element: XmlElement): ReadonlySet<string> =>
+  new Set(attributeOf(element, "properties")?.split(SPACES));
 
 function readReferences(
   spine: XmlElement,
   items: readonly Item[],
-  coverItemId: string | undefined,
-): Pick<OpfContents, "spine" | "omittedSpineItems" | "coverPath" | "toc"> {
+  { coverItemId, isFixedLayout }: { coverItemId: string | undefined; isFixedLayout: boolean },
+): Omit<OpfContents, keyof ReturnType<typeof readMetadata>["contents"] | "manifest" | "coverPage"> {
   const byId = new Map(items.map((item) => [item.id, item]));
   const lookUp = (id: string | undefined) => (id === undefined ? undefined : byId.get(id));
 
@@ -109,16 +138,30 @@ function readReferences(
     items.find(({ mediaType }) => mediaType === "application/x-dtbncx+xml");
   const itemrefs = childElements(spine)
     .filter((element) => isOpf(element, "itemref"))
-    .map((element) => lookUp(required(element, "idref")));
-  const found = itemrefs.filter((item) => item !== undefined);
+    .map((element) => ({
+      item: lookUp(required(element, "idref")),
+      isFixed: isFixedItem(propertiesOf(element), isFixedLayout),
+    }));
+  const found = itemrefs.flatMap(({ item, isFixed }) => (item ? [{ ...item, isFixed }] : []));
+  const pathsWhere = (matches: (item: (typeof found)[number]) => boolean) =>
+    found.filter(matches).map(({ path }) => path);
   return {
-    spine: found.map(({ path }) => path),
+    spine: pathsWhere(() => true),
+    fixedLayout: pathsWhere(({ isFixed }) => isFixed),
+    mediaOverlays: pathsWhere(({ hasMediaOverlay }) => hasMediaOverlay),
+    scripted: pathsWhere(({ properties }) => properties.has("scripted")),
+    isRightToLeft: attributeOf(spine, "page-progression-direction") === "rtl",
     omittedSpineItems: itemrefs.length - found.length,
     ...(cover && { coverPath: cover.path }),
     ...(nav && { toc: { format: "nav", path: nav.path } }),
     ...(!nav && ncx && { toc: { format: "ncx", path: ncx.path } }),
   };
 }
+
+/** 스파인 항목에 적은 것이 책 전체에 적은 것을 이긴다. */
+const isFixedItem = (properties: ReadonlySet<string>, isFixedLayout: boolean) =>
+  properties.has("rendition:layout-pre-paginated") ||
+  (isFixedLayout && !properties.has("rendition:layout-reflowable"));
 
 /** Dublin Core 요소 하나와 그것을 `refines` 로 꾸민 값. */
 interface Entry {
@@ -184,7 +227,11 @@ function readMetadata(root: XmlElement) {
   const metas = elements.filter((element) => isOpf(element, "meta"));
   const all = groupEntries(elements, metas);
   const uniqueId = attributeOf(root, "unique-identifier");
-  const cover = metas.find((meta) => attributeOf(meta, "name") === "cover");
+  const named = (name: string) => {
+    const meta = metas.find((element) => attributeOf(element, "name") === name);
+    return meta && attributeOf(meta, "content");
+  };
+  const layout = metas.find((meta) => attributeOf(meta, "property") === "rendition:layout");
   return {
     contents: {
       ...present({
@@ -195,8 +242,12 @@ function readMetadata(root: XmlElement) {
       }),
       identifiers: all("identifier").map(({ value }) => value),
       metadata: readBookMetadata(all),
+      isVertical: VERTICAL.test(named("primary-writing-mode") ?? ""),
     },
-    coverItemId: cover && attributeOf(cover, "content"),
+    coverItemId: named("cover"),
+    // 뒤의 것은 EPUB 2 시절 Kindle 의 표기다.
+    isFixedLayout:
+      (layout && trimSpace(textOf(layout))) === "pre-paginated" || named("fixed-layout") === "true",
   };
 }
 

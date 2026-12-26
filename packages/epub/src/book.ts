@@ -51,4 +51,6 @@ export interface BookAsset {
    * 내보내기도 함께 멈춘다. 던진 오류는 내보내기의 스트림에서 그대로 나온다.
    */
   data: EpubFile["data"];
+  /** 가져온 그대로의 SVG 라 스크립트가 있을 수 있다. 저장하거나 보여 주기 전에 정화한다(docs/ARCHITECTURE.md §11). */
+  isUnsanitizedSvg?: true;
 }

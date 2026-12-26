@@ -11,7 +11,7 @@ export type ImportWarningCode =
   | "script-removed"
   /** 소리, 영상, 끼워 넣은 문서를 뺐다. 대신 보이는 글은 남긴다. */
   | "media-removed"
-  /** 책 밖의 이미지나 주소가 없는 이미지를 뺐다. 대체 텍스트는 본문에 남긴다. */
+  /** 책 밖의 이미지, 책에 없는 이미지, 주소가 없는 이미지를 뺐다. 대체 텍스트는 본문에 남긴다. */
   | "image-removed"
   /** SVG 나 MathML 로 그린 것을 뺐다. 그 안의 글과 이미지는 남긴다. */
   | "drawing-removed"
@@ -44,6 +44,7 @@ export interface Chapter extends FootnoteIndex {
   readonly footnotes: Map<string, FootnoteBlock>;
   readonly warnings: Map<ImportWarningCode, { count: number; block?: Placeable }>;
   readonly fileName: string;
+  readonly imageSrc: (address: string) => string | undefined;
   /** 지금까지 만난 각주 표시의 수. */
   references: number;
   /** 글자 조각마다 되풀이해 적은 주소와 읽기의 길이. */

@@ -111,6 +111,15 @@ function linkEntries(raw: readonly RawEntry[], from: string, spine: readonly Spi
   return { entries: raw.flatMap((entry) => link(entry, 1)), warnings };
 }
 
+/** 랜드마크가 표지라고 가리키는 문서의 경로. NCX 에는 랜드마크가 없다. */
+export function readCoverPage({ path, xml }: TocSource): string | undefined {
+  const root = parse(xml);
+  const landmarks = root && findElement([root], (element) => isNav(element, "landmarks"));
+  const cover = landmarks && findElement([landmarks], (element) => hasType(element, "cover"));
+  const target = cover && resolveHref(path, attributeOf(cover, "href") ?? "");
+  return target?.kind === "file" ? target.path : undefined;
+}
+
 function readEntries(xml: string): RawEntry[] {
   const root = parse(xml);
   if (root === undefined) {
@@ -150,15 +159,17 @@ function readNavPoints(parent: XmlElement): RawEntry[] {
 }
 
 function readTocNav(root: XmlElement): RawEntry[] {
-  const nav = findElement([root], isTocNav);
+  const nav = findElement([root], (element) => isNav(element, "toc"));
   return nav ? childrenNamed(nav, "ol").flatMap(readList) : [];
 }
 
 const TOKEN_SEPARATOR = /\s+/u;
 
-const isTocNav = (element: XmlElement) =>
-  element.name === "nav" &&
-  (attributeOf(element, "type", NS.epub) ?? "").split(TOKEN_SEPARATOR).includes("toc");
+const hasType = (element: XmlElement, type: string) =>
+  (attributeOf(element, "type", NS.epub) ?? "").split(TOKEN_SEPARATOR).includes(type);
+
+const isNav = (element: XmlElement, type: string) =>
+  element.name === "nav" && hasType(element, type);
 
 function readList(list: XmlElement): RawEntry[] {
   return childrenNamed(list, "li").map((item) => {

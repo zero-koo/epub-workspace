@@ -78,7 +78,7 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 
 | 모듈 | 도는 곳 | 책임 |
 |---|---|---|
-| `epub-parse` | Vercel | `.epub` 바이트 → `Book`(순수). 파싱 파이프라인을 조율하고 `opf-reader`, `nav-reader`, `chapter-codec` 에 맡긴다. |
+| `epub-parse` | Vercel | `.epub` 바이트 → `Book` 과 가져오기 경고(순수). `packages/epub` 의 `parseEpub`. 파싱 파이프라인을 조율하고 `epub-zip`, `opf-reader`, `nav-reader`, `chapter-codec` 에 맡긴다. 책을 거절할 때는 `ZipError`, `XmlError`, `OpfError`, `EpubError` 가운데 하나를 던진다. 규칙은 §7.2 에 있다. |
 | `opf-reader` | Vercel | OPF XML → `{ title, language, metadata, manifest, spine, coverPath, toc }` 와 식별자(순수). OPF2 의 표기를 OPF3 의 뜻으로 읽는다. `href` 를 아카이브 안 경로로 풀어 주고, 원격 리소스와 아카이브 밖의 경로를 구별되는 `OpfError` 로 거절한다. 매니페스트에 없는 스파인 항목은 빼고 그 수를 준다. 저자 칸이 하나라 첫 저자만 두고 나머지 `dc:creator` 는 역할과 함께 기여자로 옮긴다. |
 | `nav-reader` | Vercel | NCX 또는 `nav.xhtml` → 순서 있는 목차. 없거나 깨졌거나 쓸 항목이 없으면 스파인과 챕터 제목으로 만든다. 스파인에 없는 곳을 가리키는 항목은 경고하고, 하위 항목이 있으면 묶는 제목으로 남긴다. |
 | `epub-build` | Vercel | `Book` → `.epub` 바이트 스트림(순수). 빌드 파이프라인을 조율하고 `chapter-codec`, `opf-writer`, `nav-writer`, `epub-zip` 에 맡긴다. 규칙은 §10.2 에 있다. |
@@ -417,7 +417,7 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 
 ### 7.1 비동기 파이프라인
 
-가져오기는 항상 비동기다(ADR-0021). 압축 업로드 상한은 **80 MB**, 파싱 중에는 압축 해제 상한(200 MB / 100배 / 항목 10 000개)이 걸린다.
+가져오기는 항상 비동기다(ADR-0021). 압축 업로드 상한은 **80 MB**, 파싱 중에는 압축 해제 상한(200 MB / 1 MB 를 넘는 항목은 100배 / 항목 10 000개)이 걸린다.
 
 ```text
 브라우저                     Convex                                   Vercel 작업자
@@ -445,8 +445,8 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 
 | # | 단계 | 동작 | 실패 모드 |
 |---|---|---|---|
-| 1 | **아카이브 스트림 열기** | 원본을 서명 주소로 읽으며 sha256 을 계산하고, ETag 가 등록한 값과 같은지 보고, 해시를 `jobMutation` 으로 적는다(§7.4). 그 다음 스트림으로 압축을 풀며 세 상한 집행. 압축 해제 합계 ≤ 200 MB, 항목별 압축률 ≤ 100배, 항목 수 ≤ 10 000. 정규화한 경로가 아카이브 루트를 벗어나는 항목 거절. `mimetype` 항목과 `container.xml` 검사. | 하드 실패(ETag 불일치, ZIP 폭탄, 경로 탈출, 잘못된 container). |
-| 2 | **패키지 읽기** | OPF 를 `node-xml-adapter` 로 파싱. `META-INF/encryption.xml` 에 난독화가 아닌 알고리즘이 있으면 "DRM-protected, cannot import" 하드 실패(ADR-0016). `remote-resources` 속성을 가진 매니페스트 항목 거절. EPUB 2 → 3 변환(§7.3). | 하드 실패. |
+| 1 | **아카이브 스트림 열기** | 원본을 서명 주소로 읽으며 sha256 을 계산하고, ETag 가 등록한 값과 같은지 보고, 해시를 `jobMutation` 으로 적는다(§7.4). 그 다음 스트림으로 압축을 풀며 세 상한 집행. 압축 해제 합계 ≤ 200 MB, 항목별 압축률 ≤ 100배(1 MB 이하로 풀리는 항목은 보지 않음), 항목 수 ≤ 10 000. 정규화한 경로가 아카이브 루트를 벗어나는 항목 거절. `mimetype` 항목과 `container.xml` 검사. | 하드 실패(ETag 불일치, ZIP 폭탄, 경로 탈출, 잘못된 container). |
+| 2 | **패키지 읽기** | OPF 를 `node-xml-adapter` 로 파싱. `META-INF/encryption.xml` 에 난독화가 아닌 알고리즘이 있으면 "DRM-protected, cannot import" 하드 실패(ADR-0016). `remote-resources` 속성을 가진 매니페스트 항목 거절. 세로쓰기 거절. EPUB 2 → 3 변환(§7.3). | 하드 실패. |
 | 3 | **챕터 변환** | 스파인의 XHTML 마다 `chapter-codec`(`node-xml-adapter`)으로 ProseMirror JSON 변환. 손실 노드는 `paragraph` 로 낮추고 경고. 미디어 오버레이, 고정 레이아웃 메타데이터, 스크립트 내용은 경고와 함께 제거. 변환 뒤 챕터마다 `validateShape(doc)`. | 챕터별 소프트 실패. |
 | 4 | **에셋 저장** | 프로젝트를 `importing` 으로 만든다. `encryption.xml` 이 선언하면 IDPF·Adobe 폰트 난독화 해제. SVG 는 DOMPurify `USE_PROFILES: { svg: true, svgFilters: true }` 로 정화. `jobAction` 에서 한 번에 100개까지 올리기 주소를 받아 Blob 에 올린다. 등록도 `jobAction` 이다. `head()` 로 확인한 뒤 mutation 이 파일을 `stored` 로 바꾸며 `assets` 행을 만든다. 지원하지 않는 MIME 은 건너뛰고 경고. | 에셋별 소프트 실패. |
 | 5 | **챕터 저장** | 챕터를 여러 `jobMutation` 으로 나눠 쓴다. 한 번에 약 2 MB 까지. 버전의 출처는 `import` 다. mutation 마다 `validateShape` 와 `validateReferences` 를 다시 돌고, 현재 본문과 `import` 버전 두 곳의 이미지 참조를 함께 적는다. | 하드 실패. |
@@ -459,7 +459,7 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 *쓰기*
 
 - **페이지의 제목, 언어, 스타일시트는 부르는 쪽이 준다.** 챕터 문서에는 없는 값이다. 코덱은 받은 것을 `<title>`, `lang`, `<link>` 로 적는다. `epub-build` 와 미리보기가 같은 스타일시트를 넘겨야 화면이 같다. 챕터 제목은 `<title>` 에만 들어가고 본문에는 나오지 않는다. 빈 `<title>` 은 epubcheck 오류라 제목이 비었으면 `-` 를 적는다.
-- **`image.src` 는 부르는 쪽이 준 함수로 바꾼다.** 내보내기는 아카이브 안의 상대 경로, 미리보기는 서명된 주소다.
+- **`image.src` 는 부르는 쪽이 준 함수로 바꾼다.** 내보내기는 아카이브 안의 상대 경로, 미리보기는 서명된 주소다. 읽을 때도 같다. 가져오기는 아카이브 안 경로를 주고, 책에 없는 이미지는 빼고 대체 텍스트를 남긴다.
 - **각주**는 `<a epub:type="noteref">` 와 `<aside epub:type="footnote">`, **루비**는 `<ruby>` 와 `<rt>`, **이미지**는 `<figure>` 와 `<figcaption>` 이다. 루비는 언제나 가장 바깥 마크다. 일부에만 굵게가 붙어도 `<ruby>` 하나로 남는다.
 - **화면에 보이는 줄과 공백을 지킨다.** HTML 은 줄 끝의 `<br/>` 하나를 그리지 않는다. 그래서 빈 문단은 `<p><br/></p>` 이고, 줄바꿈으로 끝나는 문단에는 `<br/>` 을 하나 더 적는다. 이어진 공백처럼 HTML 이 합치는 공백이 있는 문단에만 `style="white-space: pre-wrap"` 을 붙인다.
 - **링크 주소.** `new URL()` 은 `?a[]=1`, `100%`, `https:e.com` 을 받아들이지만 epubcheck 는 오류로 본다. 쓸 수 없는 글자는 퍼센트로 바꿔 적고, 그래도 주소가 아니면 링크를 빼고 글자를 남긴다.
@@ -475,6 +475,20 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 - **책 안을 가리키는 링크**는 스키마에 없어 글자만 남긴다.
 - **유니코드 정규형은 바꾸지 않는다.** 비교할 때만 어댑터의 `canonicalizeXHTML` 이 NFC 로 맞춘다.
 - 결과는 언제나 `validateShape` 를 통과한다. XML 이 깨졌으면 `XmlError`, 상한을 넘으면 `ChapterError` 다. 어느 쪽이든 그 챕터만 소프트 실패한다. 긴 주소 하나가 글자 조각 수천 개에 붙어 커지는 입력은 읽는 도중에 `body-too-large` 로 멈춘다.
+
+**책을 읽는 규칙**(`packages/epub` 의 `parseEpub`). 위 표의 1~4단계에서 저장과 네트워크를 뺀 부분이다.
+
+- **글자의 인코딩**은 선언보다 바이트를 먼저 믿는다. UTF-8 로 읽히면 `euc-kr` 이라고 적혀 있어도 UTF-8 이다. 아니면 선언대로 읽는다. 다만 `iso-8859-1` 같은 한 바이트 인코딩은 무엇이든 읽어 버리므로, UTF-8 의 여러 바이트 글자가 깨진 바이트보다 많으면 UTF-8 로 본다. 그래도 깨진 바이트가 있으면 그 글자만 `U+FFFD` 로 바꾸고, 챕터면 `text-damaged` 를 알린다.
+- **파일을 찾을 때** 이름을 NFC 로 맞춘다. 에셋의 `id` 와 `image.src` 는 아카이브에 적힌 그대로의 경로다.
+- **스파인에 있어도 챕터가 되지 않는 문서**가 둘이다. OPF 의 목차 문서, 그리고 이미지 하나 말고 글자가 없는 표지 페이지다. 표지 페이지는 랜드마크나 `guide` 가 가리키는 것이고, 그런 표시가 없으면 첫 문서에 OPF 의 표지 이미지만 있을 때다(Project Gutenberg 의 책이 그렇다). 그 이미지는 `coverId` 로 남는다. OPF 의 표지와 다른 그림을 보여 주는 페이지는 빼면 그 그림이 사라지므로 챕터로 남긴다. 이것을 빼지 않으면 내보내고 다시 가져올 때마다 챕터가 는다.
+- **읽지 못한 챕터**는 빈 문단 하나짜리 챕터로 제자리에 둔다. 빼면 작가가 어느 화가 없어졌는지 알 수 없고 목차가 어긋난다. 경고는 `chapter-broken` 이나 `chapter-too-large` 다. 읽은 챕터가 하나도 없으면 책을 `no-chapters` 로, 모두 상한을 넘은 탓이면 `chapters-too-large` 로 거절한다. 책에 파일이 없는 스파인 항목은 채울 것이 없어 빼고 센다.
+- **챕터 제목**은 목차에서 그 챕터를 처음 가리킨 항목, 없으면 `<title>`, 없으면 본문의 첫 제목이다. 셋 다 없으면 빈 글자다.
+- **목차**의 조각(`#…`)은 버리고 챕터 번호로 가리킨다. 목차가 없거나 깨졌으면 `Book.toc` 도 없다. 내보낼 때 챕터 제목으로 만든다.
+- **세로쓰기**는 `html` 이나 `body` 에 걸린 `writing-mode`, 또는 OPF 의 `primary-writing-mode` 로 안다. 챕터 하나라도 세로쓰기면 책을 거절한다. 스타일시트에서 글자만 찾지 않는다. 가로쓰기 책도 세로쓰기 규칙을 함께 넣고 클래스로 고르는 경우가 많다. 선택자의 구체성과 `body` 를 감싼 `html` 의 조건까지 견준다. `alternate stylesheet`, 인쇄용이나 Kindle 전용 `media`, 걸리는지 알 수 없는 선택자(속성, 형제)는 보지 않는다. `!important` 도 따지지 않는다. 본문 안쪽 요소에만 건 세로쓰기는 알아보지 못한다.
+- **폰트**는 매니페스트에 적힌 형식 대신 첫 네 바이트로 알아본다. 난독화를 풀 열쇠가 맞는지도 이것으로 확인한다. 편집기가 받는 WOFF2 만 주고 TTF, OTF, WOFF 와 풀리지 않은 폰트는 빼고 경고한다. 남기면 내보내기가 `unsupported-asset` 으로 실패한다. 본문의 글꼴은 가져오지 않으므로(클래스 서식을 읽지 않는다) 화면이 달라지지는 않는다.
+- **언어**가 없거나 태그의 모양이 아니면 `und`(정해지지 않음)로 두고 `language-unknown` 을 알린다. `ko_KR` 은 `ko-KR` 로 고친다. **제목**이 없으면 빈 글자다. 내보내기 전에 작가가 채운다.
+- **SVG** 는 정화하지 않고 `isUnsanitizedSvg` 를 붙여 준다.
+- **경고**는 `{ code, chapter?, path?, count }` 이고 챕터와 코드마다 한 건이다. 책 전체의 일에는 `chapter` 가 없다. 500건까지 주고 나머지는 센다. 원고를 잃은 경고가 앞에 온다. 책 전체가 고정 레이아웃이면 챕터마다 알리지 않고 한 번만 알린다.
 
 ### 7.3 EPUB 2 → 3 내부 승격
 
@@ -683,7 +697,8 @@ ADR-0011 의 요약.
 
 | 위협 | 완화 |
 |---|---|
-| ZIP 폭탄·압축 해제 증폭 | 스트림 압축 해제. 압축 해제 합계 > 200 MB, 또는 항목 압축률 > 100배, 또는 항목 > 10 000 이면 거절. 헤더에 적힌 크기가 아니라 실제로 나온 바이트로 세고, 적힌 크기나 CRC 와 다르면 거절한다. 여러 항목이 같은 바이트를 가리켜 압축된 크기의 합이 파일보다 크면 거절한다. 안에 든 ZIP 은 풀지 않는다. 폭탄은 테스트가 메모리에서 만든다. |
+| ZIP 폭탄·압축 해제 증폭 | 스트림 압축 해제. 압축 해제 합계 > 200 MB, 또는 1 MB 를 넘게 풀리는 항목의 압축률 > 100배, 또는 항목 > 10 000 이면 거절. 헤더에 적힌 크기가 아니라 실제로 나온 바이트로 세고, 적힌 크기나 CRC 와 다르면 거절한다. 여러 항목이 같은 바이트를 가리켜 압축된 크기의 합이 파일보다 크면 거절한다. 안에 든 ZIP 은 풀지 않는다. 폭탄은 테스트가 메모리에서 만든다. |
+| 글 파일의 메모리 증폭 | XML 트리와 챕터 문서는 원본보다 수백 배 커질 수 있음. 글 파일 하나 3 MB, 본문 합계 1억 자를 넘으면 멈춤(`docs/REQUIREMENTS.md` §7.2). 상한까지 채운 책을 Node 26 의 힙을 1 GB 로 묶고 읽어 메모리 부족 없이 거절하는 것을 확인함(2026-12-26, 로컬) |
 | ZIP 항목 경로 탈출 | 경로에 `..` 나 역슬래시가 있거나 절대 경로면 거절. 정규화한 경로가 겹쳐도 거절. 한글은 NFC 로 맞춰 견준다. |
 | XXE·billion laughs·외부 엔티티 | 모든 XML 을 `xml-adapter` 로 파싱. 파서가 보기 전에 DOCTYPE 을 검사함. 내부 서브셋이 있거나 모르는 DTD 를 가리키면 예외, `<!DOCTYPE html>` 과 XHTML·NCX·OEB 의 공개 DTD 는 읽지 않고 버림(ADR-0026). 어느 경우에도 요청하지 않는 것을 로컬 서버로 테스트함. |
 | SVG 를 통한 XSS | 저장 전 모든 SVG 를 DOMPurify `USE_PROFILES: { svg: true, svgFilters: true }` 로 정화. 편집기 업로드는 작업자가 정화하고 정화본만 에셋이 됨(§8.1). 래스터화는 편집증 모드용 선택지. |
@@ -746,7 +761,7 @@ ADR-0011 의 요약.
 - `crlf-mixed.epub` — CR/LF/CRLF 가 섞인 XHTML
 - `nfc-vs-nfd-hangul.epub` — NFC 와 NFD 한글 혼합(macOS 에서 내보낸 EPUB 은 NFD 가 잦다)
 - `mojibake-declared.epub` — `<?xml encoding="euc-kr"?>` 로 선언했지만 실제는 UTF-8 바이트
-- `vertical-writing.epub` — 비목표. 파서가 "vertical writing not supported" 경고와 함께 깔끔히 거절하는지 단언
+- `vertical-writing.epub` — 비목표. 파서가 `EpubError`(`vertical-writing`)로 깔끔히 거절하는지 단언
 
 **실물(퍼블릭 도메인)**
 

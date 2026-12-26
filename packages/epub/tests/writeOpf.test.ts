@@ -67,6 +67,11 @@ function expected({ identifier, modifiedAt: _, navPath, ...contents }: OpfInput)
     uniqueIdentifier: identifier,
     identifiers: [identifier, ...(isbn === undefined ? [] : [`urn:isbn:${isbn}`])],
     omittedSpineItems: 0,
+    fixedLayout: [],
+    mediaOverlays: [],
+    scripted: [],
+    isRightToLeft: false,
+    isVertical: false,
     toc: { format: "nav", path: navPath },
   };
 }
