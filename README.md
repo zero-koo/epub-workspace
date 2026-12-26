@@ -8,7 +8,8 @@ Online EPUB editor — Editor Core sub-project.
 2. Install pnpm 10+: `npm i -g pnpm`
 3. Install deps: `pnpm install`
 4. Push to a local Convex backend, no account needed. In `packages/backend`: `CONVEX_AGENT_MODE=anonymous pnpm exec convex dev --once`. Leave out `--once` to keep it running and push on every change.
-5. Run tests at the repo root: `pnpm test`
+5. Download the pinned epubcheck and Java runtime that the tests need: `pnpm --filter @epub/epub-validate toolchain`. They go into `packages/epub-validate/.toolchain/`, and nothing is installed on your system.
+6. Run tests at the repo root: `pnpm test`
 
 Step 4 writes `packages/backend/.env.local` and regenerates `packages/backend/convex/_generated/`, which is committed. If `_generated/` conflicts in a merge, run step 4 again instead of resolving it by hand.
 
@@ -43,6 +44,7 @@ To try the build without deploying, run `VERCEL_ENV=preview sh packages/backend/
 ## Project layout
 
 - `packages/backend` — Convex functions, schema and scheduled cleanup
+- `packages/epub-validate` — runs epubcheck on an `.epub` file and returns its issues
 - `apps/editor` — TanStack Start frontend (Phase 4)
 
 ## Docs

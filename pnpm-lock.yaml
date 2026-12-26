@@ -58,6 +58,18 @@ importers:
         specifier: 4.1.12
         version: 4.1.12(@edge-runtime/vm@5.0.0)(@types/node@24.0.0)(vite@8.4.6(@types/node@24.0.0)(esbuild@0.27.0)(tsx@4.19.2))
 
+  packages/epub-validate:
+    devDependencies:
+      '@types/node':
+        specifier: 24.0.0
+        version: 24.0.0
+      typescript:
+        specifier: 7.1.2
+        version: 7.1.2
+      vitest:
+        specifier: 4.1.12
+        version: 4.1.12(@edge-runtime/vm@5.0.0)(@types/node@24.0.0)(vite@8.4.6(@types/node@24.0.0)(esbuild@0.27.0)(tsx@4.19.2))
+
 packages:
 
   '@biomejs/biome@2.6.11':

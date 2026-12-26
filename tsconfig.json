@@ -1,4 +1,4 @@
 {
   "files": [],
-  "references": [{ "path": "./packages/backend" }]
+  "references": [{ "path": "./packages/backend" }, { "path": "./packages/epub-validate" }]
 }

@@ -11,7 +11,7 @@ epubcheck 는 신뢰할 수 없는 EPUB 을 여는 JVM 도구다. ADR-0012 는 �
 ## 결정
 
 1. **검증마다 Sandbox 를 새로 만들고 끝나면 버린다.** `region: "sin1"`, `networkPolicy: "deny-all"`, `persistent: false`, 2 vCPU(4 GB)다. 환경 변수는 넣지 않는다. 다른 작가의 파일과 VM 을 함께 쓰지 않는다.
-2. **JRE 와 epubcheck 는 스냅샷에 미리 담는다.** 만드는 스크립트가 jar 와 JRE 의 sha256 을 확인한다. 스냅샷은 만료 없이 두고, 버전을 올리면 새로 만들어 id 를 바꾼 뒤 옛것을 지운다.
+2. **JRE 와 epubcheck 는 스냅샷에 미리 담는다.** 만드는 스크립트가 jar 와 JRE 의 sha256 을 확인한다. 스냅샷은 만료 없이 두고, 버전을 올리면 새로 만들어 id 를 바꾼 뒤 옛것을 지운다. jar 와 JRE 는 레포에 커밋하지 않는다. 버전과 sha256 만 `packages/epub-validate/src/toolchain.ts` 에 두고 공식 배포처에서 받는다. epubcheck 는 jar 40개에 33 MB 이고 JRE 는 플랫폼마다 42~62 MB 라, 커밋하면 버전을 올릴 때마다 모든 clone 이 그만큼 커진다. 로컬과 CI 의 테스트도 같은 것을 쓴다.
 3. **작업자가 Sandbox 의 포트로 파일을 PUT 한다.** Sandbox 안의 작은 서버가 한 번만 쓰는 무작위 토큰을 확인하고, 파일 하나를 받으면 끝난다. 작업자는 JVM 을 켜기 전에 `update({ ports: [] })` 로 포트를 닫고, 닫지 못하면 검증하지 않고 실패로 다룬다. SDK 의 `writeFiles` 는 쓰지 않는다.
 4. **시간 제한은 두 겹이다.** 명령에 `timeoutMs: 60_000` 을, Sandbox 자체에 `timeout: 90_000` 을 건다. 앞의 것은 멈춘 검증을, 뒤의 것은 작업자가 죽어 남은 Sandbox 를 멈춘다. 한 번 더 시도해도 함수의 300초 안에 든다.
 5. **이슈만 추려 받고, 받은 것도 믿지 않는다.** epubcheck 의 JSON 보고서는 파일마다 항목이 있어 큰 책에서 656 KB 이고 읽는 데 4.7초가 걸렸다. Sandbox 안에서 이슈 목록만 남겨 읽는다. 러너가 뚫리면 출력은 공격자의 것이다. 작업자는 크기를 제한해 읽고 모양을 검사한 뒤 쓴다.
