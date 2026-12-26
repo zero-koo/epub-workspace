@@ -28,7 +28,8 @@ const MAX_ISSUES = 500;
 const MESSAGE_LENGTH = 500;
 const PATH_LENGTH = 150;
 
-const CODE = /^[A-Z]{2,4}-\d{3}[a-z]?$/u;
+/** 대부분 `RSC-005` 꼴이고 `HTM_058` 처럼 밑줄을 쓰는 것이 23개 있다. */
+const CODE = /^[A-Z]{2,4}[-_]\d{3}[a-z]?$/u;
 /** 짝을 잃은 서로게이트. Convex 는 이것이 든 문자열을 받지 않는다. */
 const HALF_CHARACTERS = /\p{Surrogate}/gu;
 

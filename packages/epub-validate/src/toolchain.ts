@@ -87,7 +87,7 @@ const INSTALL = "`pnpm --filter @epub/epub-validate toolchain` 을 돌린다. �
 
 declare const checked: unique symbol;
 
-/** sha256 을 확인한 epubcheck 와 JRE. `openToolchain` 만 만든다. */
+/** sha256 을 확인한 epubcheck 와 JRE. `openToolchain` 으로 얻는다. */
 export interface Toolchain {
   readonly java: string;
   readonly jar: string;
@@ -120,7 +120,10 @@ export async function installToolchain(home = HOME): Promise<void> {
     await Promise.all([EPUBCHECK, jreForThisComputer()].map((wanted) => unpack(wanted, staging)));
     await openToolchain(staging);
     await rm(home, { recursive: true, force: true });
-    await rename(staging, home);
+    await rename(staging, home).catch(async (error: unknown) => {
+      // 동시에 돈 다른 설치가 먼저 끝냈으면 그것을 쓴다.
+      await openToolchain(home).catch(() => Promise.reject(error));
+    });
   } finally {
     await rm(staging, { recursive: true, force: true });
   }

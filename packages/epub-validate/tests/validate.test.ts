@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -16,6 +16,8 @@ import { writeEpub } from "./sampleEpub.js";
 
 const run = promisify(execFile);
 
+const EMPTY_REPORT = '{"messages":[],"checker":{"path":"a"}}';
+
 let toolchain: Toolchain;
 let folder: string;
 
@@ -26,13 +28,14 @@ beforeAll(async () => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
 });
 
 afterAll(async () => {
   await rm(folder, { recursive: true, force: true });
 });
 
-const validate = async (name: string, body: string, head?: string) => {
+const validate = async (name: string, body: string | Buffer, head?: string) => {
   const path = join(folder, name);
   await writeEpub(path, body, head);
   return validateEpub(toolchain, path);
@@ -59,10 +62,10 @@ const firstProcessOn = async (path: string): Promise<number> =>
   (await processesOn(path))[0] ?? (await firstProcessOn(path));
 
 describe("validateEpub", () => {
-  it("올바른 EPUB 은 이슈가 없고 알려진 경고 검사를 통과한다", async () => {
-    const outcome = await validate("minimal.epub", "<p>본문</p>");
+  it("올바른 EPUB 은 이슈가 없고 알려진 경고 검사를 통과한다. 경로가 한글이어도 같다", async () => {
+    const outcome = await validate("첫-책.epub", "<p>본문</p>");
     expect(outcome).toEqual({ status: "checked", issues: [], omittedIssues: 0 });
-    assertNoUnexpectedIssues("minimal.epub", outcome, await readKnownWarnings());
+    assertNoUnexpectedIssues("첫-책.epub", outcome, await readKnownWarnings());
   });
 
   it("깨뜨린 EPUB 은 규칙 id, 심각도, 위치를 가진 이슈를 준다", async () => {
@@ -79,6 +82,17 @@ describe("validateEpub", () => {
         { severity: "error", code: "RSC-007", message: text, ...place },
       ]),
       omittedIssues: 0,
+    });
+  });
+
+  it("id 에 밑줄이 든 규칙도 이슈로 준다", async () => {
+    // UTF-16 으로 적은 챕터는 HTM_058 이다.
+    const outcome = await validate("utf16.epub", Buffer.from("\uFEFF<html/>", "utf16le"));
+    expect(outcome).toMatchObject({
+      status: "checked",
+      issues: expect.arrayContaining([
+        expect.objectContaining({ severity: "error", code: "HTM_058", path: "OEBPS/c1.xhtml" }),
+      ]),
     });
   });
 
@@ -104,6 +118,11 @@ describe("validateEpub", () => {
 
     await writeFile(table, `${header}| RSC-017 | untitled.epub | 제목 없는 챕터 |\n`);
     assertNoUnexpectedIssues("untitled.epub", outcome, await readKnownWarnings(table));
+  });
+
+  it("목록에서 빠진 이슈가 있으면 픽스처가 떨어진다", () => {
+    const outcome = { status: "checked" as const, issues: [], omittedIssues: 1 };
+    expect(() => assertNoUnexpectedIssues("a.epub", outcome, [])).toThrow("a.epub");
   });
 
   it("없는 파일은 던진다", async () => {
@@ -135,12 +154,12 @@ describe("validateEpub", () => {
     ["보고서가 없음", "exit 1", "bad-report"],
     ["JSON 이 아님", 'echo "{" > "$8"', "bad-report"],
     ["모양이 다름", 'echo "{}" > "$8"', "bad-report"],
-    ["지나치게 큼", 'head -c 32000001 /dev/zero | tr "\\0" " " > "$8"', "bad-report"],
     [
-      "오류로 끝났는데 이슈가 없음",
-      'echo \'{"messages":[],"checker":{"path":"a"}}\' > "$8"; exit 1',
+      "지나치게 큼",
+      `(echo '${EMPTY_REPORT}'; head -c 32000000 /dev/zero | tr "\\0" " ") > "$8"`,
       "bad-report",
     ],
+    ["오류로 끝났는데 이슈가 없음", `echo '${EMPTY_REPORT}' > "$8"; exit 1`, "bad-report"],
   ])("이슈가 아니라 실행 실패다: %s", async (name, script, reason) => {
     const epub = join(folder, `${name}.epub`);
     await writeEpub(epub, "<p>본문</p>");
@@ -148,10 +167,23 @@ describe("validateEpub", () => {
     expect(outcome).toEqual({ status: "failed-to-run", reason });
   });
 
+  it("같은 빈 보고서도 작고 종료 코드가 맞으면 받는다", async () => {
+    const epub = join(folder, "empty-report.epub");
+    await writeEpub(epub, "<p>본문</p>");
+    const java = await fakeJava("empty-report.sh", `echo '${EMPTY_REPORT}' > "$8"`);
+    expect(await validateEpub(java, epub)).toMatchObject({ status: "checked", issues: [] });
+  });
+
   it("임시 폴더를 남기지 않는다", async () => {
-    const before = await readdir(tmpdir());
-    await validateEpub(await fakeJava("quick.sh", "exit 3"), join(folder, "minimal.epub"));
-    const left = (await readdir(tmpdir())).filter((name) => !before.includes(name));
-    expect(left.filter((name) => name.startsWith("epub-validate-"))).toEqual([]);
+    const temporary = join(folder, "tmp");
+    await mkdir(temporary);
+    vi.stubEnv("TMPDIR", temporary);
+    const epub = join(folder, "quick.epub");
+    await writeEpub(epub, "<p>본문</p>");
+    // 임시 폴더를 정말 여기에 만드는지도 본다.
+    const java = await fakeJava("quick.sh", `ls "${temporary}" > "${folder}/seen"; exit 3`);
+    await validateEpub(java, epub);
+    expect(await readFile(join(folder, "seen"), "utf8")).toMatch(/^epub-validate-/u);
+    expect(await readdir(temporary)).toEqual([]);
   });
 });

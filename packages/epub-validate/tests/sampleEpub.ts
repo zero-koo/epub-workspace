@@ -33,25 +33,25 @@ const chapter = (body: string, head: string) => `<html xmlns="http://www.w3.org/
 <body>${body}</body>
 </html>`;
 
-/** 챕터 하나짜리 EPUB 3 을 쓴다. */
-export async function writeEpub(path: string, body: string, head = "<title>1화</title>") {
+/** 챕터 하나짜리 EPUB 3 을 쓴다. `body` 가 버퍼면 챕터 파일 전체다. */
+export async function writeEpub(path: string, body: string | Buffer, head = "<title>1화</title>") {
   const files = [
     ["mimetype", "application/epub+zip"],
     ["META-INF/container.xml", CONTAINER],
     ["OEBPS/content.opf", PACKAGE],
     ["OEBPS/nav.xhtml", NAV],
-    ["OEBPS/c1.xhtml", chapter(body, head)],
+    ["OEBPS/c1.xhtml", typeof body === "string" ? chapter(body, head) : body],
   ] as const;
   await writeFile(path, zip(files));
 }
 
 /** 압축하지 않은 ZIP. 필드의 순서는 APPNOTE 4.3.7, 4.3.12, 4.3.16 이다. */
-function zip(files: readonly (readonly [name: string, content: string])[]): Buffer {
+function zip(files: readonly (readonly [name: string, content: string | Buffer])[]): Buffer {
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];
   let offset = 0;
   for (const [name, content] of files) {
-    const data = Buffer.from(content);
+    const data = typeof content === "string" ? Buffer.from(content) : content;
     const common = Buffer.alloc(26);
     common.writeUInt16LE(20, 0);
     common.writeUInt16LE(0x21, 8);

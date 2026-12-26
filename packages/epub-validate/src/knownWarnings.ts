@@ -8,7 +8,7 @@ import type { ValidationOutcome } from "./validate.js";
 const KNOWN_WARNINGS = join(import.meta.dirname, "../../../KNOWN_WARNINGS.md");
 
 const HEADER = "| rule_id | fixture | reason |";
-const ROW = /^\| (?<code>[A-Z]{2,4}-\d{3}[a-z]?) \| (?<fixture>[^\s|]+) \| [^\s|][^|]* \|$/u;
+const ROW = /^\| (?<code>[^\s|]+) \| (?<fixture>[^\s|]+) \| [^\s|][^|]* \|$/u;
 
 interface KnownWarning {
   code: string;
@@ -31,7 +31,7 @@ export async function readKnownWarnings(path = KNOWN_WARNINGS): Promise<KnownWar
   });
 }
 
-/** 검증이 끝나지 않았거나, 오류가 있거나, 이 픽스처에 적어 두지 않은 경고가 있으면 던진다. */
+/** 검증이 끝나지 않았거나, 목록에서 빠진 이슈나 오류가 있거나, 이 픽스처에 적어 두지 않은 경고가 있으면 던진다. */
 export function assertNoUnexpectedIssues(
   fixture: string,
   outcome: ValidationOutcome,
@@ -39,6 +39,10 @@ export function assertNoUnexpectedIssues(
 ): void {
   if (outcome.status !== "checked") {
     throw new Error(`${fixture}: 검증하지 못했다(${outcome.status})`);
+  }
+  // 무엇이 빠졌는지 알 수 없으므로 통과로 볼 수 없다.
+  if (outcome.omittedIssues > 0) {
+    throw new Error(`${fixture}: 목록에서 빠진 이슈가 ${outcome.omittedIssues}개 있다`);
   }
   const allowed = new Set(known.filter((row) => row.fixture === fixture).map(({ code }) => code));
   const unexpected = outcome.issues.filter(

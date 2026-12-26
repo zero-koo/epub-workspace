@@ -41,8 +41,8 @@ export async function validateEpub(
       "--locale",
       "ko",
     ];
-    // 환경 변수의 비밀 값은 넘기지 않고, 원고가 섞인 출력은 버린다.
-    const child = spawn(java, args, { cwd: work, env: {}, stdio: "ignore" });
+    // 환경 변수의 비밀 값은 넘기지 않고, 원고가 섞인 출력은 버린다. 로캘이 없으면 Linux 의 JVM 은 한글 경로를 읽지 못한다.
+    const child = spawn(java, args, { cwd: work, env: { LC_ALL: "C.UTF-8" }, stdio: "ignore" });
     const timer = setTimeout(() => child.kill("SIGKILL"), TIMEOUT_MS);
     const [exitCode] = await once(child, "close").finally(() => clearTimeout(timer));
     if (child.killed) {
