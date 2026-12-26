@@ -84,7 +84,7 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 | `epub-build` | Vercel | `Project → Buffer`(순수). 빌드 파이프라인을 조율하고 `opf-writer`, `nav-writer`, `epub-zip` 에 맡긴다. |
 | `opf-writer` | Vercel | `{ metadata, spine, manifest }` → OPF3 XML. |
 | `nav-writer` | Vercel | 목차 → `nav.xhtml`(랜드마크 포함). |
-| `epub-zip` | Vercel | 파일 사전 → `.epub` Buffer. `mimetype` 이 첫 항목, STORED, extra field 없음, 나머지는 DEFLATE. ZIP 배치 불변식을 소유한다. |
+| `epub-zip` | Vercel | 쓰기는 순서 있는 파일 목록 → `.epub` 바이트 스트림. 파일의 내용도 스트림으로 받아 하나씩 흘린다. `mimetype` 이 첫 항목, STORED, extra field 없음, 나머지는 DEFLATE. 같은 입력이면 바이트까지 같다. 읽기는 `.epub` 바이트 → 경로와 내용의 사전. 상한(§11)을 넘거나 경로가 위험하면 구별되는 `ZipError` 를 던진다. ZIP 배치 불변식을 소유한다. |
 | `epub-validate` | 격리 러너 | 고정 버전 epubcheck jar 를 `.epub` 에 돌려 구조화된 이슈를 돌려준다. 자격 증명도 외부 네트워크도 없는 Vercel Sandbox 에서 돈다(ADR-0012, ADR-0025). |
 | `chapter-codec` | 브라우저, Vercel, Convex | ProseMirror JSON ↔ EPUB XHTML. 브라우저 미리보기와 서버 내보내기가 함께 쓴다. 순수하며 `{ parseXML, serializeXML }` 어댑터를 주입받는다. `packages/chapter` 에 있고, 이 패키지가 문서 타입(§5.4), 왕복 테스트용 정규화기 `normalize(doc)`, 순수 모양 검사 `validateShape(value)`(§9.3)도 내보낸다. Convex 는 모양 검사만 쓴다. |
 | `chapter-migrations` | 브라우저, Vercel, Convex | `docSchemaVersion` v1 → v2 → … 앞으로 가는 이전 사슬(ADR-0015). `packages/chapter` 에 있다. |
@@ -644,8 +644,8 @@ ADR-0011 의 요약.
 
 | 위협 | 완화 |
 |---|---|
-| ZIP 폭탄·압축 해제 증폭 | 스트림 압축 해제. 압축 해제 합계 > 200 MB, 또는 항목 압축률 > 100배, 또는 항목 > 10 000 이면 거절. `42.zip` 픽스처로 테스트. |
-| ZIP 항목 경로 탈출 | 정규화한 경로에 `..` 가 있거나 아카이브 루트를 벗어나면 거절. |
+| ZIP 폭탄·압축 해제 증폭 | 스트림 압축 해제. 압축 해제 합계 > 200 MB, 또는 항목 압축률 > 100배, 또는 항목 > 10 000 이면 거절. 헤더에 적힌 크기가 아니라 실제로 나온 바이트로 세고, 적힌 크기나 CRC 와 다르면 거절한다. 여러 항목이 같은 바이트를 가리켜 압축된 크기의 합이 파일보다 크면 거절한다. 안에 든 ZIP 은 풀지 않는다. 폭탄은 테스트가 메모리에서 만든다. |
+| ZIP 항목 경로 탈출 | 경로에 `..` 나 역슬래시가 있거나 절대 경로면 거절. 정규화한 경로가 겹쳐도 거절. 한글은 NFC 로 맞춰 견준다. |
 | XXE·billion laughs·외부 엔티티 | 모든 XML 을 `fast-xml-parser`(`ignoreDeclaration: true`, `processEntities: false`)로 파싱. DTD 미지원. 악성 `<!DOCTYPE>` 입력은 예외를 던져야 함(단위 테스트). |
 | SVG 를 통한 XSS | 저장 전 모든 SVG 를 DOMPurify `USE_PROFILES: { svg: true, svgFilters: true }` 로 정화. 편집기 업로드는 작업자가 정화하고 정화본만 에셋이 됨(§8.1). 래스터화는 편집증 모드용 선택지. |
 | 미리보기 iframe XSS | 미리보기는 별도 Vercel 프로젝트, 별도 eTLD+1(`preview.<eTLD+1>`). iframe `sandbox` 에 `allow-scripts` 없음. 편집기의 세션 토큰은 편집기 출처에 있어 미리보기에서 읽을 수 없음. CSP 는 ADR-0013 참고. `img-src`/`font-src` 는 이 배포의 에셋 출처 하나로 좁혀(§8.2) `validateShape` 를 우회한 문서의 추적 픽셀도 막음. |
@@ -662,7 +662,7 @@ ADR-0011 의 요약.
 | 계정 단위 남용 | 활성 프로젝트, 동시 가져오기, 하루 내보내기, 총 파일 바이트, 하루 epubcheck 실행에 작가 단위 상한(`docs/REQUIREMENTS.md` §7). epubcheck 는 프로젝트별·작가별 상한을 함께 걸어 프로젝트를 많이 만들어 우회할 수 없음. |
 | ProseMirror JSON DoS | §9.3 의 상한과 프로토타입 키 제거. |
 | 로그 주입·원고 개인정보 | 프로젝트 `title`, 챕터 `title`, `metadata.author`, 원래 파일 이름은 구조화 로그 전에 CR/LF 제거. 챕터 `doc` 내용은 민감 개인정보로 분류해 로그, Sentry breadcrumb, 오류 추적 페이로드에 절대 넣지 않음. |
-| 공급망 | `epubcheck.jar`, `fast-xml-parser`, `DOMPurify`, `@vercel/blob`, `convex`, `@convex-dev/auth`, ProseMirror 패키지는 lockfile 로 고정. Renovate 는 보안 업데이트만 자동 머지, 메이저 업그레이드는 PR 리뷰. `epubcheck` 와 JRE 의 sha256 을 레포에 커밋하고, 받을 때와 돌리기 전, Sandbox 스냅샷을 만들 때 검증(ADR-0025). |
+| 공급망 | `epubcheck.jar`, `fast-xml-parser`, `yauzl`, `yazl`, `DOMPurify`, `@vercel/blob`, `convex`, `@convex-dev/auth`, ProseMirror 패키지는 lockfile 로 고정. Renovate 는 보안 업데이트만 자동 머지, 메이저 업그레이드는 PR 리뷰. `epubcheck` 와 JRE 의 sha256 을 레포에 커밋하고, 받을 때와 돌리기 전, Sandbox 스냅샷을 만들 때 검증(ADR-0025). |
 
 ---
 
@@ -722,7 +722,8 @@ ADR-0011 의 요약.
 
 **보안 회귀(합성)**
 
-- `edge/zip-bomb.epub`(42.zip 식 증폭), `edge/path-traversal.epub`, `edge/xxe-opf.epub`, `edge/billion-laughs.epub`, `edge/malicious-svg.epub`, `edge/drm.epub`, `edge/oversize-compressed.epub`(80 MB 바로 위), `edge/oversize-uncompressed.epub`(200 MB 바로 위), `edge/too-many-entries.epub`(10 000 항목 초과), `edge/polyglot-image.epub`(유효한 HTML 이기도 한 PNG), `edge/svg-with-script.epub`
+- `edge/xxe-opf.epub`, `edge/billion-laughs.epub`, `edge/malicious-svg.epub`, `edge/drm.epub`, `edge/oversize-compressed.epub`(80 MB 바로 위), `edge/polyglot-image.epub`(유효한 HTML 이기도 한 PNG), `edge/svg-with-script.epub`
+- ZIP 폭탄, 합계와 항목 수의 초과, 경로 탈출은 커밋하지 않는다. `packages/epub` 의 테스트가 실행할 때 메모리에서 만든다.
 
 ---
 
