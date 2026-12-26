@@ -1,11 +1,11 @@
 import {
+  XmlCdata as ParserCdata,
+  XmlComment as ParserComment,
+  XmlElement as ParserElement,
+  XmlProcessingInstruction as ParserInstruction,
+  type XmlNode as ParserNode,
+  XmlText as ParserText,
   parseXml,
-  XmlCdata,
-  XmlComment,
-  XmlElement,
-  type XmlNode,
-  XmlProcessingInstruction,
-  XmlText,
 } from "@rgrove/parse-xml";
 import { createAdapter, type XmlAdapter } from "./adapter.js";
 import { buildTree, type ParsedElement, type ParsedNode } from "./build.js";
@@ -21,7 +21,7 @@ export const nodeXmlAdapter: XmlAdapter = createAdapter((source) => {
   return buildTree(readElement(root), readNode);
 });
 
-function parseRoot(source: string): XmlElement | null {
+function parseRoot(source: string): ParserElement | null {
   try {
     return parseXml(source, { preserveComments: true, maxElementDepth: MAX_DEPTH }).root;
   } catch {
@@ -30,24 +30,24 @@ function parseRoot(source: string): XmlElement | null {
   }
 }
 
-const readElement = (element: XmlElement): ParsedElement<XmlNode> => ({
+const readElement = (element: ParserElement): ParsedElement<ParserNode> => ({
   kind: "element",
   name: element.name,
   attributes: Object.entries(element.attributes),
   children: element.children,
 });
 
-function readNode(node: XmlNode): ParsedNode<XmlNode> {
-  if (node instanceof XmlElement) {
+function readNode(node: ParserNode): ParsedNode<ParserNode> {
+  if (node instanceof ParserElement) {
     return readElement(node);
   }
-  if (node instanceof XmlText || node instanceof XmlCdata) {
+  if (node instanceof ParserText || node instanceof ParserCdata) {
     return { kind: "text", text: node.text };
   }
-  if (node instanceof XmlComment) {
+  if (node instanceof ParserComment) {
     return { kind: "comment", text: node.content };
   }
-  if (node instanceof XmlProcessingInstruction) {
+  if (node instanceof ParserInstruction) {
     return { kind: "instruction", target: node.name, data: node.content };
   }
   throw new XmlError("malformed");

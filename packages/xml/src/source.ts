@@ -1,6 +1,6 @@
 import { XHTML_ENTITIES } from "./entities.js";
 import { XmlError } from "./error.js";
-import { hasOnlyXmlChars } from "./names.js";
+import { hasOnlyXmlChars, isNcName } from "./names.js";
 
 /** 받아들이는 공개 DTD. 이름만 확인하고 버린다. 뒤에 오는 주소는 읽지도 요청하지도 않는다. */
 const KNOWN_DTDS: ReadonlySet<string> = new Set([
@@ -22,10 +22,20 @@ const BOM = /^\u{FEFF}/u;
 const DECLARATION =
   /^<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*(?:"1\.\d+"|'1\.\d+')(?:[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*(?:"[A-Za-z][\w.-]*"|'[A-Za-z][\w.-]*'))?(?:[ \t\r\n]+standalone[ \t\r\n]*=[ \t\r\n]*(?:"(?:yes|no)"|'(?:yes|no)'))?[ \t\r\n]*\?>/u;
 
+const LINE_BREAK = /\r\n?/gu;
+
+/**
+ * 뗀 선언 자리에 두는 빈 주석. 이것이 없으면 뒤에 남은 두 번째 선언이나 BOM 이 글의 맨 앞에 와서
+ * 파서가 옳은 것으로 읽는다. 루트 밖의 주석이라 트리에는 남지 않는다.
+ */
+const START_MARK = "<!---->";
+
+const INSTRUCTION_TARGET = /^<\?(?<target>[^\s?]*)(?:\s|\?>)/u;
+
 const PROLOG_MISC = /[ \t\r\n]+|<!--[\s\S]*?-->|<\?[\s\S]*?\?>/uy;
 
 const DOCTYPE =
-  /<!DOCTYPE[ \t\r\n]+[^\s<>[\]"'&]+(?:[ \t\r\n]+(?:PUBLIC[ \t\r\n]+(?<publicId>"[^"<>&]*"|'[^'<>&]*')[ \t\r\n]+(?:"[^"]*"|'[^']*')|SYSTEM[ \t\r\n]+(?<systemId>"[^"]*"|'[^']*')))?[ \t\r\n]*>/uy;
+  /<!DOCTYPE[ \t\r\n]+(?<name>[^\s<>[\]"'&]+)(?:[ \t\r\n]+(?:PUBLIC[ \t\r\n]+(?<publicId>"[^"<>&]*"|'[^'<>&]*')[ \t\r\n]+(?:"[^"]*"|'[^']*')|SYSTEM[ \t\r\n]+(?<systemId>"[^"]*"|'[^']*')))?[ \t\r\n]*>/uy;
 
 /**
  * 엔티티를 풀지 않는 구간(주석, CDATA, 처리 명령)과 `<!`, 이름 엔티티를 앞에서부터 하나씩 집는다.
@@ -47,8 +57,9 @@ export function prepareSource(source: string): string {
     throw new XmlError("malformed");
   }
   // 글로 받았으니 이미 해독이 끝났다. 선언의 `encoding` 은 뜻이 없다.
-  const body = source.replace(BOM, "").replace(DECLARATION, "");
-  return resolveEntities(dropDoctype(body));
+  // WebKit 은 CDATA 속의 CR 을 LF 로 바꾸지 않아 줄바꿈도 여기서 맞춘다.
+  const body = source.replace(BOM, "").replace(DECLARATION, "").replaceAll(LINE_BREAK, "\n");
+  return START_MARK + resolveEntities(dropDoctype(body));
 }
 
 function dropDoctype(body: string): string {
@@ -68,7 +79,11 @@ function dropDoctype(body: string): string {
   return body.slice(0, at) + body.slice(DOCTYPE.lastIndex);
 }
 
-function isKnownDoctype({ publicId, systemId }: Record<string, string | undefined>): boolean {
+function isKnownDoctype(groups: Record<string, string | undefined>): boolean {
+  const { name = "", publicId, systemId } = groups;
+  if (!isNcName(name)) {
+    return false;
+  }
   if (publicId !== undefined) {
     return KNOWN_DTDS.has(publicId.slice(1, -1).trim().replaceAll(/\s+/gu, " "));
   }
@@ -79,6 +94,10 @@ function resolveEntities(body: string): string {
   return body.replaceAll(TOKEN, (token, entity: string | undefined, at: number) => {
     if (token === "<!") {
       throw new XmlError(body.startsWith("<!DOCTYPE", at) ? "doctype" : "malformed");
+    }
+    // 이름에 콜론이 든 것처럼 파서마다 봐주는 정도가 다르다.
+    if (token.startsWith("<?") && !isNcName(INSTRUCTION_TARGET.exec(token)?.groups?.target ?? "")) {
+      throw new XmlError("malformed");
     }
     if (entity === undefined || PREDEFINED.has(entity)) {
       return token;

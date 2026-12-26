@@ -12,7 +12,9 @@ const readElement = (element: Element): ParsedElement<ChildNode> => ({
   kind: "element",
   name: element.nodeName,
   attributes: Array.from(element.attributes, ({ name, value }) => [name, value] as const),
-  children: element.childNodes,
+  // DOMParser 는 `<template>` 의 자식을 `childNodes` 가 아니라 `content` 에 넣는다.
+  children:
+    element instanceof HTMLTemplateElement ? element.content.childNodes : element.childNodes,
 });
 
 function readNode(node: ChildNode): ParsedNode<ChildNode> {

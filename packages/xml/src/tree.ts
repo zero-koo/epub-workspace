@@ -43,6 +43,12 @@ export type XmlNode = XmlElement | XmlText | XmlComment | XmlInstruction;
 /** 요소가 겹칠 수 있는 깊이. 두 파서의 재귀 한계보다 훨씬 얕게 두어 같은 입력에서 같이 멈춘다. */
 export const MAX_DEPTH = 256;
 
+/** 브라우저는 파싱에 실패하면 예외 대신 이 이름의 요소를 끼워 넣는다. 진짜와 가릴 수 없어 읽지도 쓰지도 않는다. */
+export const PARSER_ERROR = "parsererror";
+
+/** `xml:space` 가 가질 수 있는 값. */
+export const XML_SPACE: ReadonlySet<string> = new Set(["default", "preserve"]);
+
 export const NS = {
   xhtml: "http://www.w3.org/1999/xhtml",
   epub: "http://www.idpf.org/2007/ops",
@@ -51,7 +57,6 @@ export const NS = {
   dc: "http://purl.org/dc/elements/1.1/",
   dcterms: "http://purl.org/dc/terms/",
   svg: "http://www.w3.org/2000/svg",
-  mathml: "http://www.w3.org/1998/Math/MathML",
   xlink: "http://www.w3.org/1999/xlink",
   xsi: "http://www.w3.org/2001/XMLSchema-instance",
   xml: "http://www.w3.org/XML/1998/namespace",

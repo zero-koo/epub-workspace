@@ -1,6 +1,14 @@
 import { XmlError } from "./error.js";
-import { hasOnlyXmlChars, isNcName } from "./names.js";
-import { NS, type XmlAttribute, type XmlElement, type XmlNode } from "./tree.js";
+import { hasOnlyXmlChars, isNamespaceUri, isNcName } from "./names.js";
+import {
+  MAX_DEPTH,
+  NS,
+  PARSER_ERROR,
+  XML_SPACE,
+  type XmlAttribute,
+  type XmlElement,
+  type XmlNode,
+} from "./tree.js";
 
 /** 관례로 굳은 접두사. 접두사만 보고 읽는 리더 앱이 있어 지킨다. */
 const PREFIXES: ReadonlyMap<string, string> = new Map([
@@ -122,34 +130,53 @@ function write(root: XmlElement, style: Style): string {
  */
 function assignPrefixes(root: XmlElement): ReadonlyMap<string, string> {
   const used = new Set<string>();
-  const visit = ({ ns, name, attributes, children }: XmlElement) => {
-    assertName(ns, name);
-    if (PREFIXED_ELEMENTS.has(ns)) {
-      used.add(ns);
+  const visit = (element: XmlElement, depth: number) => {
+    assertReadable(element, depth);
+    if (PREFIXED_ELEMENTS.has(element.ns)) {
+      used.add(element.ns);
     }
-    for (const attribute of attributes) {
-      assertName(attribute.ns, attribute.name);
-      if (attribute.ns !== "") {
-        used.add(attribute.ns);
+    for (const { ns } of element.attributes) {
+      if (ns !== "") {
+        used.add(ns);
       }
     }
-    for (const child of children) {
+    for (const child of element.children) {
       if (child.kind === "element") {
-        visit(child);
+        visit(child, depth + 1);
       }
     }
   };
-  visit(root);
+  visit(root, 1);
 
+  const known = [...used].filter((ns) => PREFIXES.has(ns));
   const unknown = [...used].filter((ns) => !PREFIXES.has(ns)).toSorted(byCodeUnit);
-  return new Map([...used].map((ns) => [ns, PREFIXES.get(ns) ?? `ns${unknown.indexOf(ns) + 1}`]));
+  return new Map([
+    ...known.map((ns): [string, string] => [ns, PREFIXES.get(ns) ?? ""]),
+    ...unknown.map((ns, index): [string, string] => [ns, `ns${index + 1}`]),
+  ]);
 }
 
-function assertName(ns: string, name: string) {
-  if (!isNcName(name) || ns === NS.xmlns || (ns === "" && name === "xmlns")) {
+/** 쓴 것을 `parseXML` 이 되읽지 못할 요소를 막는다. */
+function assertReadable({ ns, name, attributes }: XmlElement, depth: number) {
+  const keys = new Set(attributes.map((attribute) => `${attribute.name} ${attribute.ns}`));
+  const isReadable =
+    depth <= MAX_DEPTH &&
+    name !== PARSER_ERROR &&
+    isWritableName(ns, name) &&
+    keys.size === attributes.length &&
+    attributes.every(isWritableAttribute);
+  if (!isReadable) {
     throw new XmlError("unserializable");
   }
 }
+
+const isWritableName = (ns: string, name: string) =>
+  isNcName(name) && ns !== NS.xmlns && isNamespaceUri(ns);
+
+const isWritableAttribute = ({ ns, name, value }: XmlAttribute) =>
+  isWritableName(ns, name) &&
+  !(ns === "" && name === "xmlns") &&
+  !(ns === NS.xml && name === "space" && !XML_SPACE.has(value));
 
 function assertChars(text: string) {
   if (!hasOnlyXmlChars(text)) {

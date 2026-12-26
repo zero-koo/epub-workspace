@@ -47,6 +47,7 @@ const REJECTED: readonly [title: string, doctype: () => string][] = [
   ["빈 내부 서브셋", () => "<!DOCTYPE p []>"],
   ["주석 뒤의 DOCTYPE", () => `<!-- a --><?b c?>\n<!DOCTYPE p [<!ENTITY x "a">]>`],
   ["DOCTYPE 둘", () => "<!DOCTYPE p><!DOCTYPE p>"],
+  ["이름이 아닌 DOCTYPE", () => "<!DOCTYPE 1p>"],
   ["닫지 않은 DOCTYPE", () => "<!DOCTYPE p "],
 ];
 

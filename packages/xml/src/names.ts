@@ -13,3 +13,12 @@ export const isNcName = (name: string) => NC_NAME.test(name);
 
 /** XML 1.0 이 허락하는 글자뿐인가. 제어 문자와 짝 없는 서로게이트가 걸린다. */
 export const hasOnlyXmlChars = (text: string) => !FORBIDDEN_CHAR.test(text);
+
+/**
+ * 이름공간으로 받는 URI(RFC 3986). Chrome 과 WebKit 이 URI 가 아닌 이름공간을 거절하므로 모두 거절한다.
+ * 빈 글자는 이름공간이 없다는 뜻이다.
+ */
+const NAMESPACE_URI =
+  /^(?:[A-Za-z][A-Za-z0-9+.-]*:|(?![^/?#]*:))(?:\/\/(?:[\w.~!$&'()*+,;=@-]|%[0-9A-Fa-f]{2})*(?::\d{0,5})?(?=[/?#]|$)|(?!\/\/))(?:[\w.~!$&'()*+,;=:@/?-]|%[0-9A-Fa-f]{2})*(?:#(?:[\w.~!$&'()*+,;=:@/?-]|%[0-9A-Fa-f]{2})*)?$/u;
+
+export const isNamespaceUri = (uri: string) => NAMESPACE_URI.test(uri);

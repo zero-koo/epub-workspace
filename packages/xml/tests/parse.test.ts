@@ -38,6 +38,16 @@ const TREES: readonly [title: string, source: string, expected: XmlElement][] = 
     "<p>a<![CDATA[<b>&nbsp;&]]>c<![CDATA[]]></p>",
     element("", "p", [], ["a<b>&nbsp;&c"]),
   ],
+  [
+    "CDATA 속의 CRLF 도 LF 가 된다",
+    "<p><![CDATA[a\r\nb\rc]]></p>",
+    element("", "p", [], ["a\nb\nc"]),
+  ],
+  [
+    "template 의 자식",
+    `<template xmlns="${xhtml}"><p>x</p></template>`,
+    element(xhtml, "template", [], [element(xhtml, "p", [], ["x"])]),
+  ],
   ["빈 CDATA 는 글을 만들지 않는다", "<p><![CDATA[]]></p>", element("", "p")],
   [
     "주석과 처리 명령은 자리를 지키고 그 안의 엔티티는 풀지 않는다",
@@ -148,7 +158,17 @@ const MALFORMED: readonly [title: string, source: string][] = [
   ["안쪽의 XML 선언", "<p><?xml version='1.0'?></p>"],
   ["앞에 빈칸이 있는 XML 선언", " <?xml version='1.0'?><p/>"],
   ["버전이 없는 XML 선언", "<?xml encoding='UTF-8'?><p/>"],
-  ["이름이 콜론인 처리 명령", "<p><?a:b c?></p>"],
+  ["XML 선언 둘", "<?xml version='1.0'?><?xml version='1.0'?><p/>"],
+  ["DOCTYPE 뒤의 XML 선언", "<!DOCTYPE p><?xml version='1.0'?><p/>"],
+  ["BOM 둘", "\uFEFF\uFEFF<p/>"],
+  ["DOCTYPE 뒤의 BOM", "<!DOCTYPE p>\uFEFF<p/>"],
+  ["콜론이 든 처리 명령", "<p><?a:b c?></p>"],
+  ["루트 밖에서 콜론이 든 처리 명령", "<?a:b c?><p/>"],
+  ["물음표가 든 처리 명령 이름", "<p><?a?b?></p>"],
+  ["xml:space 의 모르는 값", "<p xml:space='bad'/>"],
+  ["URI 가 아닌 기본 이름공간", "<p xmlns='a b'/>"],
+  ["URI 가 아닌 접두사 이름공간", "<p xmlns:a='::'/>"],
+  ["포트가 숫자가 아닌 이름공간", "<p xmlns='http://a:b/'/>"],
   ["모르는 <! 구간", "<p><!ELEMENT p ANY></p>"],
   ["제어 문자", "<p>\u0001</p>"],
   ["제어 문자의 숫자 참조", "<p>&#1;</p>"],
@@ -214,6 +234,16 @@ describe.each(ADAPTERS)("parseXML ($platform)", ({ adapter: { parseXML } }) => {
     }
     // 제곱으로 늘면 한 줄에 몇 분이 걸린다.
     expect(performance.now() - started).toBeLessThan(10_000);
+  });
+
+  it("이름공간 선언이 많아도 입력 길이만큼만 걸린다", () => {
+    const count = 10_000;
+    const declarations = Array.from({ length: count }, (_, i) => ` xmlns:a${i}="u"`).join("");
+    const source = `<r${declarations}>${'<b xmlns:c="v"/>'.repeat(count)}</r>`;
+    const started = performance.now();
+    expect(parseXML(source).children).toHaveLength(count);
+    // 요소마다 바깥 선언을 복사하면 10초를 넘긴다.
+    expect(performance.now() - started).toBeLessThan(3000);
   });
 });
 

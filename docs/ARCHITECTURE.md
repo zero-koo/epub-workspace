@@ -86,8 +86,8 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 | `nav-writer` | Vercel | 목차 → `nav.xhtml`(랜드마크 포함). |
 | `epub-zip` | Vercel | 파일 사전 → `.epub` Buffer. `mimetype` 이 첫 항목, STORED, extra field 없음, 나머지는 DEFLATE. ZIP 배치 불변식을 소유한다. |
 | `epub-validate` | 격리 러너 | 고정 버전 epubcheck jar 를 `.epub` 에 돌려 구조화된 이슈를 돌려준다. 자격 증명도 외부 네트워크도 없는 Vercel Sandbox 에서 돈다(ADR-0012, ADR-0025). |
-| `chapter-codec` | 브라우저, Vercel, Convex | ProseMirror JSON ↔ EPUB XHTML. 브라우저 미리보기와 서버 내보내기가 함께 쓴다. 순수하며 `{ parseXML, serializeXML }` 어댑터를 주입받는다. 왕복 테스트용 정규화기 `normalize(doc)` 와 순수 모양 검사 `validateShape(doc)` 를 내보낸다. Convex 는 `validateShape` 만 쓴다. |
-| `chapter-migrations` | 브라우저, Vercel, Convex | `docSchemaVersion` v1 → v2 → … 앞으로 가는 이전 사슬(ADR-0015). |
+| `chapter-codec` | 브라우저, Vercel, Convex | ProseMirror JSON ↔ EPUB XHTML. 브라우저 미리보기와 서버 내보내기가 함께 쓴다. 순수하며 `{ parseXML, serializeXML }` 어댑터를 주입받는다. `packages/chapter` 에 있고, 이 패키지가 문서 타입(§5.4), 왕복 테스트용 정규화기 `normalize(doc)`, 순수 모양 검사 `validateShape(value)`(§9.3)도 내보낸다. Convex 는 모양 검사만 쓴다. |
+| `chapter-migrations` | 브라우저, Vercel, Convex | `docSchemaVersion` v1 → v2 → … 앞으로 가는 이전 사슬(ADR-0015). `packages/chapter` 에 있다. |
 | `xml-adapter` | 브라우저, Vercel | `packages/xml`. 두 구현 `node-xml-adapter`(`@rgrove/parse-xml`)와 `browser-xml-adapter`(`DOMParser`). 둘 다 `{ parseXML, serializeXML, canonicalizeXHTML }` 를 내보낸다. 다른 것은 파서뿐이다. DOCTYPE 과 이름 엔티티 처리, 이름공간 풀이, 쓰기는 같은 코드를 쓴다(ADR-0026). |
 | `owner` | Convex | 소유자 module. `ownerQuery`, `ownerMutation`, `ownerAction`, `getOwned`, `getOwnedTrashedProject`, 그리고 `ownerAction` 이 부르는 단계를 선언하는 `internalOwnerQuery`, `internalOwnerMutation`(ADR-0019). 신원을 읽는 유일한 곳. |
 | `blob-store` | Convex(Node 런타임) | `@vercel/blob` 을 부르는 유일한 곳(ADR-0020). `"use node"` 파일은 다른 런타임에서 import 할 수 없으므로 모두 내부 action 이다. `signPuts`, `signGets`, `heads`, `sniff`, `del` 은 여러 개를 한 번에 받고, `list` 는 한 쪽씩 준다. `sniff` 는 앞 1 MB 를 읽어 형식과 화소 수만 돌려준다. 그 값을 받아들일지는 부르는 쪽이 정한다. 비즈니스 로직이 없고, 테스트는 메모리에서 도는 가짜로 바꿔 끼운다. |
@@ -309,9 +309,52 @@ auditLog                                       -- 추가만 하는 운영 감사
 
 ### 5.4 챕터 스키마(MVP)
 
-- **노드**: `doc`, `paragraph`, `heading`(1–3단계), `hard_break`, `horizontal_rule`(장면 전환), `blockquote`, `ordered_list`, `bullet_list`, `list_item`, `image`(`src=에셋 id`, `alt`, 선택 캡션), `footnote`(id 를 가진 인라인 마크 → 챕터 끝 `footnote_block`).
-- **마크**: `bold`, `italic`, `underline`, `strikethrough`, `ruby`(한자 위 한글 등 CJK 읽기 표기), `link`(href, 내보낼 때 정화).
-- **MVP 에서 뺀 것**: 표, 코드 블록, 임베디드 비디오·오디오, 원시 HTML, 사용자 CSS 클래스.
+문서는 ProseMirror 의 `Node.toJSON()` 이 주는 JSON 이다. 타입은 `packages/chapter` 의 `document.ts` 에 있다. 표에 없는 노드, 마크, 속성은 거절한다. 속성은 기본값이 없고 모두 적는다.
+
+| 노드 | 속성 | 자식 |
+|---|---|---|
+| `doc` | | 블록 1개 이상, 그 뒤에 `footnote_block` 0개 이상 |
+| `paragraph` | | 인라인 0개 이상 |
+| `heading` | `level` 1, 2, 3 | 인라인 0개 이상 |
+| `horizontal_rule`(장면 전환) | | 없음 |
+| `blockquote` | | 블록 1개 이상 |
+| `ordered_list` | `start` 32비트 정수 | `list_item` 1개 이상 |
+| `bullet_list` | | `list_item` 1개 이상 |
+| `list_item` | | `paragraph` 하나, 그 뒤에 블록 0개 이상 |
+| `image` | `src` 비어 있지 않은 문자열(에셋 id), `alt` 문자열 | 인라인 0개 이상(캡션) |
+| `footnote_block` | `id` | 블록 1개 이상 |
+| `hard_break` | | 없음 |
+| `text` | (`text` 키에 글자) | 없음 |
+
+블록은 `paragraph`, `heading`, `horizontal_rule`, `blockquote`, `ordered_list`, `bullet_list`, `image` 다. 인라인은 `text` 와 `hard_break` 이고 마크는 `text` 에만 붙는다.
+
+| 마크 | 속성 | 뜻 |
+|---|---|---|
+| `bold`, `italic`, `underline`, `strikethrough` | | |
+| `ruby` | `reading` 비어 있지 않은 문자열 | 덮은 글자 전체의 읽기 |
+| `link` | `href`(§9.3 의 스킴만) | |
+| `footnote` | `id` | 덮은 글자가 본문에 보이는 참조 표시(`1`, `*`)다. 같은 `id` 의 `footnote_block` 을 가리킨다 |
+
+한 글자에 같은 마크를 두 번 붙일 수 없고, `link` 와 `footnote` 를 함께 붙일 수 없다. 둘 다 `<a>` 가 되는데 `<a>` 안에는 `<a>` 를 넣을 수 없다. 편집기는 두 마크가 서로를 밀어내게 한다(ProseMirror 의 `excludes`).
+
+**이렇게 정한 이유**
+
+- **캡션은 `image` 의 자식이다.** 속성에 문자열로 두면 캡션에 루비, 링크, 각주를 쓸 수 없다. 캡션이 없는 것은 자식이 없는 것이다. 캡션을 가지므로 이미지는 블록이고 문단 안에 들어가지 않는다.
+- **루비의 읽기는 마크의 속성이다.** 본문 글자는 문서에 그대로 남아 글자 수와 검색에 잡힌다. 읽기는 세지 않는다. ProseMirror 는 같은 마크가 붙은 이웃 글자를 하나로 잇는다. 그래서 읽기가 같은 루비 둘이 맞붙으면 루비 하나로 읽는다. 그런 원본은 가져올 때 글자와 읽기를 함께 이어(`各各`, `각각`) 읽기를 잃지 않게 한다.
+- **각주 마크는 참조 표시 글자에 붙는다.** 각주가 설명하는 낱말에 붙이고 번호를 계산하는 길도 있었다. 그러면 원본의 `*` 나 `[1]` 이 사라지고, 되돌릴 때 어디부터 낱말인지 따로 적어야 한다. 대신 각주를 옮겼을 때 번호를 다시 매기는 일은 편집기가 한다.
+- **`footnote_block` 의 `id` 는 `[A-Za-z][A-Za-z0-9_-]{0,63}` 이고 문서 안에서 하나뿐이다.** 그대로 XHTML 의 `id` 로 쓴다. 가져올 때 맞지 않는 id 는 바꿔 적는다. 참조가 없는 블록은 받는다. 작가가 참조 표시만 지운 순간에도 저장돼야 한다. 한 블록을 여러 번 가리켜도 된다.
+- **각주에는 문단 말고도 블록이 모두 들어간다.** 인용이나 목록이 든 각주를 가져올 때 낮추지 않는다. 각주 안에 각주 블록은 들어가지 않는다.
+- **목록 항목은 문단으로 시작한다.** ProseMirror 의 목록 명령이 이 모양을 전제로 한다. `<li>` 가 다른 것으로 시작하면 가져올 때 빈 문단을 앞에 둔다.
+- **줄바꿈에 붙은 마크는 받아서 뺀다.** ProseMirror 는 선택 영역에 마크를 씌울 때 그 안의 줄바꿈에도 붙인다. 거절하면 평범한 편집이 저장되지 않고, 남겨 두면 글자를 지운 뒤 줄바꿈에만 남은 각주 마크가 저장을 막는다.
+- **줄바꿈은 루비를 끊는다.** 줄바꿈 양쪽의 루비는 읽기가 같아도 둘이고 읽기가 두 번 나온다. 그래서 편집기는 줄바꿈을 넘는 선택에 루비를 씌우지 않는다. 가져올 때 `<ruby>` 안의 `<br/>` 은 빼고 루비 하나로 읽는다.
+- **각주의 짝은 편집기가 맞춘다.** 각주 블록을 지우면 그것을 가리키는 마크도 지우고, 붙여 넣은 각주 블록에는 새 `id` 를 준다. 그러지 않으면 §9.3 이 저장을 거절한다.
+- **링크의 주소가 올바른지는 저장할 때 보지 않는다.** 스킴만 본다. 주소를 적는 도중에도 저장돼야 한다. 내보낼 때 URL 로 읽히지 않는 주소는 링크를 빼고 글자를 남긴다.
+
+TipTap 의 기본 확장은 이 표에 없는 속성을 더한다(`orderedList` 의 `type`, `image` 의 `title`, `link` 의 `target` 등). 이름도 다르다(`hardBreak`, `strike`). 편집기는 표와 같은 확장을 따로 정의한다. `packages/chapter/tests/tiptap.test.ts` 에 이 표와 같은 TipTap 스키마가 있고, 생성한 문서가 그 스키마에 들어갔다 나와도 그대로임을 확인한다.
+
+**뜻이 같은 문서.** `normalize` 는 뜻이 같은 두 문서를 같은 JSON 으로 만든다. 다음만 다르면 뜻이 같다. 마크가 같은 이웃 텍스트를 어디서 나눴는지, 마크와 속성의 순서, 빈 `content` 와 `marks` 를 적었는지. 공백과 글자의 유니코드 정규형은 건드리지 않는다.
+
+**MVP 에서 뺀 것**: 표, 코드 블록, 임베디드 비디오·오디오, 원시 HTML, 사용자 CSS 클래스.
 
 ### 5.5 스키마 진화
 
@@ -322,7 +365,7 @@ auditLog                                       -- 추가만 하는 운영 감사
 
 ### 5.6 문서 크기 상한과 미래의 분할
 
-- 챕터 본문 하나는 **직렬화 JSON UTF-8 1 000 000바이트, 텍스트 250 000자(약 5만 단어), 서로 다른 이미지 500장** 이 상한이다. 이미지 수는 `validateReferences` 가, 나머지는 `chapter-codec.validateShape()` 가 집행한다(§9.3). 넘으면 저장을 거절하고 UI 가 챕터를 나누라고 안내한다.
+- 챕터 본문 하나는 **직렬화 JSON UTF-8 1 000 000바이트, 텍스트 250 000자(약 5만 단어), 서로 다른 이미지 500장** 이 상한이다. 이미지 수는 `validateReferences` 가, 나머지는 `validateShape` 가 집행한다(§9.3). 넘으면 저장을 거절하고 UI 가 챕터를 나누라고 안내한다.
 - 바이트 상한은 Convex 문서 한도(1 MiB)에서 나왔다(ADR-0018). 웹소설 한 화는 20~25 KB 라 약 40배 여유가 있다.
 - 25만 자를 한글로 채우면 40자 문단에서 약 1.12 MB, 100자 문단에서 약 0.90 MB 다(계산값). 문단이 짧은 글은 바이트 상한에 먼저 닿는다.
 - 1 000 챕터 프로젝트의 현재 본문은 약 25 MB 다. 한 트랜잭션(16 MiB)으로 읽을 수 없으므로 책 전체를 다루는 코드는 언제나 나눠 읽는다.
@@ -525,18 +568,18 @@ ProseMirror 변경 → 로컬 대기 문서 → 디바운스 800 ms 또는 마�
 
 클라이언트가 보낸 본문은 믿을 수 없다. 검사는 매 저장마다 돌고, 가져오기 3단계 출력에도 같은 검사기가 돌아 모든 경로가 모인다(§15 #19). 검사는 `chapter-codec` 을 순수하게 두려고 모양 검사와 참조 검사 두 단계로 나뉜다(ADR-0004). 용어집의 검증(epubcheck)과 다르다.
 
-**A 단계, 모양 검사 — `chapter-codec.validateShape(doc)`(순수).** `chapter.save`, `project.save`, 가져오기 3단계 출력에 돈다.
+**A 단계, 모양 검사 — `packages/chapter` 의 `validateShape(value)`(순수).** `chapter.save`, `project.save`, 가져오기 3단계 출력에 돈다. 받은 글자는 `parseChapter(json)` 이 크기를 보고 푼 뒤 같은 검사를 한다. 통과하면 아는 키만 옮겨 새로 만든 문서를 돌려준다. **저장하는 것은 받은 글자가 아니라 이 문서다.** 거절하면 `ChapterError` 를 던진다. 코드와 노드의 자리(`content` 를 따라간 번호)만 있고 원고는 없다.
 
-- **스키마 집행** — §5.4 밖의 노드·마크 타입을 거절한다. 모르는 타입이 조용히 왕복하지 않는다.
+- **스키마 집행** — §5.4 밖의 노드·마크 타입, 속성, 자식을 거절한다. 모르는 타입이 조용히 왕복하지 않는다.
 - **속성 허용 목록(모양만)** — `link.href` 는 `^(https?:|mailto:)`(대소문자 무시)여야 한다. `javascript:`, `data:` 등은 거절. `image.src` 는 비어 있지 않은 문자열이어야 한다(실제 에셋인지는 B 단계).
-- **상한** — 직렬화 JSON ≤ UTF-8 1 000 000바이트, 중첩 깊이 ≤ 32, 텍스트 합계 ≤ 250 000자. 넘으면 거절하고 UI 가 챕터를 나누라고 안내.
-- **프로토타입 오염 방어(구체 계약)** — 파서는 이름이 `__proto__`, `constructor`, `prototype` 인 키를 값 타입, 컨테이너가 배열인지 객체인지와 상관없이 모든 깊이에서 무조건 제거한다. 출력 객체는 `Object.create(null)` 뿌리라 오염된 `Object.prototype` 을 상속하지 않는다. 반드시 실패해야 하는 테스트 입력:
+- **상한** — 직렬화 JSON ≤ UTF-8 1 000 000바이트, 중첩 깊이 ≤ 32, 텍스트 합계 ≤ 250 000자. 깊이는 `doc` 을 1 로 세고 텍스트 노드까지 센다. 글자는 텍스트 노드의 코드 포인트만 센다. `alt` 와 루비의 읽기는 바이트로만 걸린다. 넘으면 거절하고 UI 가 챕터를 나누라고 안내. 깊이를 먼저 보고 내려가므로 괄호로만 채운 본문도 호출 스택을 넘기지 않는다.
+- **프로토타입 오염 방어(구체 계약)** — 이름이 `__proto__`, `constructor`, `prototype` 인 키를 값 타입, 컨테이너가 배열인지 객체인지와 상관없이 모든 깊이에서 무조건 제거한다. 출력 객체는 `Object.create(null)` 뿌리라 오염된 `Object.prototype` 을 상속하지 않는다. 올바른 문서에 이 키를 넣으면 키만 빠지고 통과한다. 아래 넷은 키를 빼도 문서가 아니라서 거절해야 한다. 어느 쪽이든 `Object.prototype` 은 그대로여야 한다.
   - `{"attrs": {"__proto__": {"polluted": true}}}`
   - `{"content": [{"attrs": {"constructor": {"prototype": {"x": 1}}}}]}`
   - `[{"__proto__": [{"foo": 1}]}]`(배열 컨테이너)
   - `{"attrs": {"prototype": {"y": 2}}}`(평범한 객체의 문자열 키 prototype)
-- **유니코드** — 짝이 없는 서로게이트가 든 문자열은 거절한다. Convex 가 저장하지 못한다.
-- **루비·각주 무결성** — `footnote` 마크 id 는 같은 문서의 `footnote_block` 을 가리켜야 한다. 고아 참조는 거절.
+- **유니코드** — 짝이 없는 서로게이트가 든 문자열은 거절한다. Convex 가 저장하지 못한다. XML 1.0 이 받지 않는 제어 문자(`U+000B` 등)는 거절하지 않고 뺀다. EPUB 에 적을 방법이 없고, 다른 프로그램에서 붙여 넣은 글에 섞여 들어와도 작가 눈에 보이지 않아 저장이 막힌 까닭을 알 수 없다. 글자가 남지 않은 텍스트 노드도 없앤다.
+- **루비·각주 무결성** — `footnote` 마크 id 는 같은 문서의 `footnote_block` 을 가리켜야 한다. 고아 참조와 같은 id 를 가진 두 블록은 거절. 루비의 읽기는 비어 있을 수 없다.
 
 **B 단계, 참조 검사 — `chapter-ops.validateReferences(doc, projectId)`(DB 조회).** `validateShape` 뒤에 돈다.
 

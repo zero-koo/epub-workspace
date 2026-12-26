@@ -1,8 +1,10 @@
 import { XmlError } from "./error.js";
-import { isNcName } from "./names.js";
+import { isNamespaceUri, isNcName } from "./names.js";
 import {
   MAX_DEPTH,
   NS,
+  PARSER_ERROR,
+  XML_SPACE,
   type XmlAttribute,
   type XmlComment,
   type XmlElement,
@@ -21,13 +23,32 @@ export interface ParsedElement<Node> {
   readonly children: Iterable<Node>;
 }
 
-/** 접두사에서 이름공간 URI 로. 빈 접두사는 기본 이름공간이다. */
-type Scope = ReadonlyMap<string, string>;
+/**
+ * 한 요소가 선언한 접두사와 바깥 요소의 범위. 빈 접두사는 기본 이름공간이다.
+ * 바깥 것을 복사하지 않고 거슬러 올라가며 찾는다. 복사하면 선언이 많은 입력에서 시간이 제곱으로 는다.
+ */
+interface Scope {
+  readonly declared: ReadonlyMap<string, string>;
+  readonly outer: Scope | undefined;
+}
 
-const ROOT_SCOPE: Scope = new Map([
-  ["", ""],
-  ["xml", NS.xml],
-]);
+const ROOT_SCOPE: Scope = {
+  declared: new Map([
+    ["", ""],
+    ["xml", NS.xml],
+  ]),
+  outer: undefined,
+};
+
+function lookUp(prefix: string, from: Scope): string | undefined {
+  for (let scope: Scope | undefined = from; scope; scope = scope.outer) {
+    const ns = scope.declared.get(prefix);
+    if (ns !== undefined) {
+      return ns;
+    }
+  }
+  return undefined;
+}
 
 /**
  * 파서의 트리를 `XmlElement` 로 바꾼다.
@@ -44,9 +65,8 @@ export function buildTree<Node>(
       throw new XmlError("malformed");
     }
     const scope = declareNamespaces(element.attributes, outer);
-    const { ns, name } = resolveName(element.name, scope, scope.get("") ?? "");
-    // 브라우저는 파싱에 실패하면 예외 대신 이 이름의 요소를 끼워 넣는다. 진짜와 가릴 수 없어 둘 다 막는다.
-    if (name === "parsererror") {
+    const { ns, name } = resolveName(element.name, scope, lookUp("", scope) ?? "");
+    if (name === PARSER_ERROR) {
       throw new XmlError("malformed");
     }
     return {
@@ -74,9 +94,6 @@ export function buildTree<Node>(
         continue;
       }
       flushText();
-      if (parsed.kind === "instruction" && !isNcName(parsed.target)) {
-        throw new XmlError("malformed");
-      }
       children.push(parsed.kind === "element" ? toElement(parsed, scope, depth + 1) : parsed);
     }
     flushText();
@@ -91,15 +108,15 @@ function declareNamespaces(attributes: ParsedElement<unknown>["attributes"], out
   if (declarations.length === 0) {
     return outer;
   }
-  const scope = new Map(outer);
+  const declared = new Map<string, string>();
   for (const [name, uri] of declarations) {
     const prefix = name.slice("xmlns:".length);
     if (!isLegalDeclaration(name, prefix, uri)) {
       throw new XmlError("malformed");
     }
-    scope.set(prefix, uri);
+    declared.set(prefix, uri);
   }
-  return scope;
+  return { declared, outer };
 }
 
 const isDeclaration = (name: string) => name === "xmlns" || name.startsWith("xmlns:");
@@ -108,7 +125,7 @@ function isLegalDeclaration(name: string, prefix: string, uri: string): boolean 
   if (uri === NS.xmlns || prefix === "xmlns" || (prefix === "xml") !== (uri === NS.xml)) {
     return false;
   }
-  return name === "xmlns" || (isNcName(prefix) && uri !== "");
+  return isNamespaceUri(uri) && (name === "xmlns" || (isNcName(prefix) && uri !== ""));
 }
 
 function resolveAttributes(
@@ -121,7 +138,8 @@ function resolveAttributes(
     .map(([qualifiedName, value]) => {
       const { ns, name } = resolveName(qualifiedName, scope, "");
       const key = `${name} ${ns}`;
-      if (seen.has(key)) {
+      // Node 의 파서는 `xml:space` 의 다른 값을 거절한다. 브라우저도 같게 한다.
+      if (seen.has(key) || (qualifiedName === "xml:space" && !XML_SPACE.has(value))) {
         throw new XmlError("malformed");
       }
       seen.add(key);
@@ -132,7 +150,7 @@ function resolveAttributes(
 function resolveName(qualifiedName: string, scope: Scope, defaultNs: string) {
   const colon = qualifiedName.indexOf(":");
   const name = qualifiedName.slice(colon + 1);
-  const ns = colon === -1 ? defaultNs : scope.get(qualifiedName.slice(0, colon));
+  const ns = colon === -1 ? defaultNs : lookUp(qualifiedName.slice(0, colon), scope);
   if (colon === 0 || ns === undefined || !isNcName(name)) {
     throw new XmlError("malformed");
   }
