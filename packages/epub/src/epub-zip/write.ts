@@ -11,8 +11,11 @@ export interface EpubFile {
   data: Uint8Array | (() => AsyncIterable<Uint8Array>);
 }
 
-/** 확장 필드 없이 고정한 시각을 적는다. DOS 시각은 지역 시각이라 어느 시간대에서도 같은 바이트가 된다. */
-const ENTRY_OPTIONS = { mtime: new Date(1980, 0, 1), forceDosTimestamp: true };
+/**
+ * 확장 필드 없이 고정한 시각을 적는다. DOS 시각은 지역 시각이라 어느 시간대에서도 같은 바이트가 된다.
+ * DOS 시각의 처음인 1980년은 yazl 이 로드될 때의 시간대로 잘라 내므로 피한다.
+ */
+const ENTRY_OPTIONS = { mtime: new Date(2000, 0, 1), forceDosTimestamp: true };
 
 /** `mimetype` 을 맨 앞에 두고 `files` 를 준 순서대로 담는다. 같은 입력이면 바이트까지 같다. */
 export async function* writeEpubZip(files: readonly EpubFile[]): AsyncGenerator<Uint8Array> {

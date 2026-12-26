@@ -95,13 +95,14 @@ describe("같은 입력", () => {
 
   it("시각과 시간대가 달라도 바이트까지 같다", async () => {
     const first = await collect(book);
-    for (const [now, zone] of [
-      ["2031-07-01T12:34:56Z", "America/New_York"],
-      ["2040-01-02T00:00:00Z", "Asia/Seoul"],
+    for (const [now, zone, offset] of [
+      ["2031-07-01T12:34:56Z", "America/New_York", 240],
+      ["2040-01-02T00:00:00Z", "Asia/Seoul", -540],
+      ["2040-01-02T00:00:00Z", "Pacific/Auckland", -780],
     ] as const) {
       vi.useFakeTimers({ now: new Date(now), toFake: ["Date"] });
       vi.stubEnv("TZ", zone);
-      expect(new Date().getTimezoneOffset()).toBe(zone === "Asia/Seoul" ? -540 : 240);
+      expect(new Date().getTimezoneOffset()).toBe(offset);
       vi.resetModules();
       // biome-ignore lint/performance/noAwaitInLoops: 시각과 시간대는 프로세스에 하나뿐이다.
       const fresh = await import("../src/index.js");
