@@ -1,0 +1,24 @@
+{
+  "name": "@epub/fixtures",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "node scripts/build-fixtures.ts",
+    "check-licenses": "node scripts/check-fixture-licenses.ts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "devDependencies": {
+    "@epub/chapter": "workspace:*",
+    "@epub/epub": "workspace:*",
+    "@epub/epub-validate": "workspace:*",
+    "@types/node": "24.0.0",
+    "@types/yazl": "3.3.1",
+    "fast-check": "5.0.1",
+    "typescript": "7.1.2",
+    "vitest": "4.1.12",
+    "yazl": "3.3.1"
+  }
+}

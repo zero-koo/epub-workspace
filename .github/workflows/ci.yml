@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   check:
-    name: 린트, 타입 검사, 테스트
+    name: 린트와 타입 검사
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -25,25 +25,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # 버전은 package.json 의 packageManager 를 읽는다.
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-
-      - name: 의존성 설치
-        run: pnpm install --frozen-lockfile
-
-      # 테스트가 쓰는 고정 버전의 epubcheck 와 JRE. 캐시에서 꺼낸 것도 쓰기 전에 sha256 을 확인한다.
-      - uses: actions/cache@v6
-        with:
-          path: packages/epub-validate/.toolchain
-          key: epubcheck-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/epub-validate/src/toolchain.ts') }}
-
-      - name: epubcheck 와 JRE 설치
-        run: pnpm --filter @epub/epub-validate toolchain
+      - uses: ./.github/actions/setup
 
       - name: 린트
         run: pnpm lint
@@ -57,6 +39,50 @@ jobs:
         if: ${{ !cancelled() }}
         run: pnpm typecheck
 
+      - name: 실물 픽스처의 라이선스 목록 검사
+        if: ${{ !cancelled() }}
+        run: pnpm --filter @epub/fixtures check-licenses
+
+  # epubcheck 는 한 번에 CPU 를 몇 초씩 쓴다. 한 러너에 모으면 테스트가 서로 느려져 제한 시간에 걸린다.
+  test:
+    name: 테스트 (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: epub
+            packages: --filter=@epub/epub
+          - name: 픽스처와 epubcheck
+            packages: --filter=@epub/fixtures --filter=@epub/epub-validate
+          # 새 패키지는 저절로 여기 들어온다.
+          - name: 나머지
+            packages: --filter=!@epub/epub --filter=!@epub/fixtures --filter=!@epub/epub-validate
+            hasHooks: true
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup
+
+      # 테스트가 쓰는 고정 버전의 epubcheck 와 JRE. 캐시에서 꺼낸 것도 쓰기 전에 sha256 을 확인한다.
+      - uses: actions/cache@v6
+        if: ${{ !matrix.hasHooks }}
+        with:
+          path: packages/epub-validate/.toolchain
+          key: epubcheck-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/epub-validate/src/toolchain.ts') }}
+
+      - name: epubcheck 와 JRE 설치
+        if: ${{ !matrix.hasHooks }}
+        run: pnpm --filter @epub/epub-validate toolchain
+
+      - name: 커밋 훅 테스트
+        if: ${{ matrix.hasHooks }}
+        run: pnpm test:hooks
+
       - name: 테스트
         if: ${{ !cancelled() }}
-        run: pnpm test
+        run: pnpm -r ${{ matrix.packages }} run test

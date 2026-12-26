@@ -1,3 +1,5 @@
+// biome-ignore-all lint/correctness/noNodejsModules: EPUB 을 읽는 작업자는 Node 에서 돈다(ADR-0021).
+import { Buffer } from "node:buffer";
 import type { BookAsset } from "../book.js";
 import type { ManifestItem } from "../opf/packageFiles.js";
 import type { OpfContents } from "../opf/read.js";
@@ -14,6 +16,32 @@ const IMAGES: ReadonlyMap<string, string> = new Map([
   ),
   ["image/jpg", "image/jpeg"],
 ]);
+
+/** 형식마다 파일이 시작하는 바이트를 16진수로 적은 것. */
+const SIGNATURES: readonly (readonly [mediaType: string, start: RegExp])[] = [
+  ["image/png", /^89504e470d0a1a0a/u],
+  ["image/jpeg", /^ffd8ff/u],
+  ["image/webp", /^52494646.{8}57454250/u],
+  ["image/gif", /^474946383[79]61/u],
+];
+
+/** SVG 의 `<svg` 가 나와야 하는 범위. 앞에 XML 선언, DOCTYPE, 주석이 올 수 있다. */
+const SVG_HEAD_BYTES = 4096;
+const SVG_HEAD = /^\s*<(?:.*<)?(?:\w+:)?svg[\s>]/su;
+
+/**
+ * 매니페스트의 형식보다 바이트를 먼저 믿는다. JPEG 을 `.png` 로 적은 책이 있고, SVG 를 `.png` 로 적으면 정화를 비켜 간다.
+ * 바이트가 어느 형식도 아니면 `undefined` 다. 남기면 내보낸 책이 epubcheck 오류를 낸다. SVG 라고 적힌 것은 글이라 그대로 둔다.
+ */
+function imageType(data: Uint8Array, declared: string): string | undefined {
+  const start = Buffer.from(data.subarray(0, 12)).toString("hex");
+  const raster = SIGNATURES.find(([, signature]) => signature.test(start))?.[0];
+  if (raster !== undefined || declared === SVG) {
+    return raster ?? SVG;
+  }
+  const head = new TextDecoder().decode(data.subarray(0, SVG_HEAD_BYTES));
+  return SVG_HEAD.test(head) ? SVG : undefined;
+}
 
 const DOCUMENTS: ReadonlySet<string> = new Set([
   "application/xhtml+xml",
@@ -61,9 +89,13 @@ export function readAssets(archive: Archive, opf: OpfContents, obfuscated: Obfus
     if (!file) {
       return;
     }
-    const image = IMAGES.get(mediaType);
-    if (image !== undefined) {
+    const declared = IMAGES.get(mediaType);
+    if (declared !== undefined) {
       const { data } = file;
+      const image = imageType(data, declared);
+      if (image === undefined) {
+        return;
+      }
       return {
         id: file.path,
         data,

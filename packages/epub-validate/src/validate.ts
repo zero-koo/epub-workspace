@@ -17,10 +17,15 @@ export type ValidationOutcome =
   | { status: "timed-out" }
   | { status: "failed-to-run"; reason: "bad-exit" | "bad-report" };
 
-/** `.epub` 파일 하나를 epubcheck 로 검증한다. 60초를 넘기면 JVM 을 강제로 끝낸다. */
+/**
+ * `.epub` 파일 하나를 epubcheck 로 검증한다. 60초를 넘기면 JVM 을 강제로 끝낸다.
+ *
+ * `jvmOptions` 는 JVM 에 더 줄 옵션이다. 알맞은 값이 돌리는 곳의 CPU 수에 따라 달라 부르는 쪽이 정한다(ADR-0025).
+ */
 export async function validateEpub(
   { java, jar }: Toolchain,
   epubPath: string,
+  jvmOptions: readonly string[] = [],
 ): Promise<ValidationOutcome> {
   const epub = resolve(epubPath);
   await access(epub);
@@ -28,6 +33,7 @@ export async function validateEpub(
   try {
     const report = join(work, "report.json");
     const args = [
+      ...jvmOptions,
       "-XX:-UsePerfData",
       "-Djava.awt.headless=true",
       `-Djava.io.tmpdir=${work}`,

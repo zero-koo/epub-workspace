@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import process from "node:process";
 import { buffer } from "node:stream/consumers";
 import { deflateRawSync } from "node:zlib";
-import { validateShape } from "@epub/chapter";
+import { type Block, validateShape } from "@epub/chapter";
 import { XmlError } from "@epub/xml";
 import { describe, expect, it } from "vitest";
 import {
@@ -54,7 +54,8 @@ const warningsOf = ({ warnings }: ParsedEpub, code: BookWarningCode) =>
 /** 압축률 상한에 먼저 걸리지 않는 3 MB. */
 const incompressible = randomBytes(1_500_000).toString("hex");
 
-const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 1, 2, 3]);
 const NAV_ITEM = item("nav.xhtml", "application/xhtml+xml", 'properties="nav"');
 const NCX_ITEM = item("toc.ncx", "application/x-dtbncx+xml");
 
@@ -74,7 +75,7 @@ describe("EPUB 2 와 EPUB 3", () => {
     "text/1.xhtml": page('<p>첫째</p><p><img src="../img/%EA%B7%B8%EB%A6%BC.png" alt="그림"/></p>'),
     "text/2.xhtml": page("<p>둘째</p>"),
   };
-  const files = { "OEBPS/img/cover.jpg": PNG, "OEBPS/img/그림.png": PNG };
+  const files = { "OEBPS/img/cover.jpg": JPEG, "OEBPS/img/그림.png": PNG };
   const images = item("img/그림.png", "image/png");
   const common = `<dc:title>책</dc:title><dc:language>ko</dc:language>
     <dc:identifier id="uid">urn:uuid:1</dc:identifier><dc:identifier>urn:isbn:9788900000001</dc:identifier>`;
@@ -139,7 +140,7 @@ describe("EPUB 2 와 EPUB 3", () => {
         ],
         assets: [
           { id: "OEBPS/img/그림.png", mediaType: "image/png", data: Buffer.from(PNG) },
-          { id: "OEBPS/img/cover.jpg", mediaType: "image/jpeg", data: Buffer.from(PNG) },
+          { id: "OEBPS/img/cover.jpg", mediaType: "image/jpeg", data: Buffer.from(JPEG) },
         ],
         coverId: "OEBPS/img/cover.jpg",
         toc: [
@@ -433,7 +434,7 @@ describe("특수 내용", () => {
         item("a.css", "text/css"),
         item("a.jpg", "image/jpg"),
       ].join(""),
-      files: { "OEBPS/a.tiff": PNG, "OEBPS/a.pdf": "%PDF", "OEBPS/a.css": "", "OEBPS/a.jpg": PNG },
+      files: { "OEBPS/a.tiff": PNG, "OEBPS/a.pdf": "%PDF", "OEBPS/a.css": "", "OEBPS/a.jpg": JPEG },
     });
     expect(textsOf(parsed)).toEqual(["그림없음"]);
     expect(parsed.book.assets).toMatchObject([{ id: "OEBPS/a.jpg", mediaType: "image/jpeg" }]);
@@ -442,6 +443,60 @@ describe("특수 내용", () => {
       { code: "image-removed", chapter: 0, path: [0], count: 2 },
     ]);
   });
+
+  it("매니페스트에 틀리게 적은 이미지 형식을 바이트로 바로잡는다", async () => {
+    const starts = {
+      "a.jpg": "\u0089PNG\r\n\u001A\n",
+      "b.png": "\u00FF\u00D8\u00FF",
+      "c.png": "RIFF\n\r\0\0WEBPVP8 ",
+      "d.svg": "GIF89a",
+    };
+    const { book } = await read({
+      manifest: [
+        item("a.jpg", "image/jpeg"),
+        item("b.png", "image/png"),
+        item("c.png", "image/png"),
+        item("d.svg", "image/svg+xml"),
+      ].join(""),
+      files: Object.fromEntries(
+        Object.entries(starts).map(([name, start]) => [
+          `OEBPS/${name}`,
+          Buffer.from(start, "latin1"),
+        ]),
+      ),
+    });
+    expect(book.assets.map(({ id, data: _, ...rest }) => ({ id, ...rest }))).toEqual([
+      { id: "OEBPS/a.jpg", mediaType: "image/png" },
+      { id: "OEBPS/b.png", mediaType: "image/jpeg" },
+      { id: "OEBPS/c.png", mediaType: "image/webp" },
+      { id: "OEBPS/d.svg", mediaType: "image/gif" },
+    ]);
+  });
+
+  it.each([
+    "<svg onload='steal()'/>",
+    '\uFEFF<?xml version="1.0"?>\n<!-- 그림 --><svg:svg xmlns:svg="http://www.w3.org/2000/svg"/>',
+  ])("PNG 라고 적은 SVG 도 정화할 것으로 표시한다: %s", async (svg) => {
+    const { book } = await read({
+      manifest: item("a.png", "image/png"),
+      files: { "OEBPS/a.png": svg },
+    });
+    expect(book.assets).toMatchObject([{ mediaType: "image/svg+xml", isUnsanitizedSvg: true }]);
+  });
+
+  it.each(["", "BM 비트맵", "<html><p>svg</p></html>"])(
+    "이미지가 아닌 바이트는 빼고 알린다: 「%s」",
+    async (body) => {
+      const parsed = await read({
+        chapters: { "c1.xhtml": page('<p>글</p><img src="a.png" alt="그림"/>') },
+        manifest: item("a.png", "image/png"),
+        files: { "OEBPS/a.png": body },
+      });
+      expect(parsed.book.assets).toEqual([]);
+      expect(textsOf(parsed)).toEqual(["글그림"]);
+      expect(parsed.warnings.map(({ code }) => code)).toEqual(["asset-skipped", "image-removed"]);
+    },
+  );
 
   it("SVG 는 정화하지 않은 것이라고 표시한다", async () => {
     const { book } = await read({
@@ -700,6 +755,18 @@ describe("buildEpub 이 만든 책", () => {
       attrs: { src: once.book.assets[1]?.id },
     });
     expect(await roundTrip(once.book)).toEqual(once);
+  });
+
+  it("제목 없는 챕터는 본문에 제목이 있어도 제목이 없는 채로 돌아온다", async () => {
+    const heading: Block = {
+      type: "heading",
+      attrs: { level: 1 },
+      content: [{ type: "text", text: "장" }],
+    };
+    const book = bookOf({ chapters: [{ title: "", doc: doc(heading) }] });
+    const { book: again } = await roundTrip(book);
+    expect(again.chapters.map(({ title }) => title)).toEqual([""]);
+    expect(again.toc).toEqual([{ title: "", chapter: 0, children: [] }]);
   });
 
   it("이미지 자리에 폰트를 적은 책도 읽은 뒤 내보낼 수 있다", async () => {

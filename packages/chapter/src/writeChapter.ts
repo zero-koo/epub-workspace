@@ -26,7 +26,10 @@ export interface ChapterPage {
 }
 
 /** 빈 `<title>` 은 epubcheck 오류다. 제목 없는 챕터도 저장된다. */
-export const UNTITLED = "-";
+const UNTITLED = "-";
+
+/** 적힌 글자가 작가가 지은 제목이 아니라 빈자리를 채운 것이라는 표시. 다시 읽을 때 빈 제목으로 되돌린다. */
+export const UNTITLED_ATTRIBUTE = "data-untitled";
 
 /** 바깥부터 적는 마크의 순서. 루비가 가장 밖이라 일부에만 굵게나 링크가 있어도 `<ruby>` 하나로 남는다. */
 const MARK_LAYERS = [
@@ -46,7 +49,9 @@ export function writeChapter(
 ): string {
   const name = title.replaceAll(NOT_XML, "").trim();
   const head = [
-    element("title", {}, [text(name === "" ? UNTITLED : name)]),
+    name === ""
+      ? element("title", { [UNTITLED_ATTRIBUTE]: "" }, [text(UNTITLED)])
+      : element("title", {}, [text(name)]),
     ...stylesheets.map((href) => element("link", { rel: "stylesheet", type: "text/css", href })),
   ];
   const html = element("html", { lang: language }, [

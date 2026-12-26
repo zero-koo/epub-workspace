@@ -1,3 +1,4 @@
+import { UNTITLED_ATTRIBUTE } from "@epub/chapter";
 import { NS, type XmlAttribute, type XmlElement, type XmlNode } from "@epub/xml";
 import { nodeXmlAdapter } from "@epub/xml/node";
 import { relativeHref } from "../href.js";
@@ -38,7 +39,7 @@ const ENGLISH: typeof KOREAN = {
 const TOC_ID = "toc";
 
 /**
- * 목차 문서(`nav.xhtml`)를 쓴다. 제목이 빈 항목은 리더 앱에서 누를 수 없어 「제목 없음」으로 적는다.
+ * 목차 문서(`nav.xhtml`)를 쓴다. 제목이 빈 항목은 리더 앱에서 누를 수 없어 「제목 없음」으로 적고 `UNTITLED_ATTRIBUTE` 를 붙인다.
  *
  * 내보낼 챕터에 없는 `fragment` 는 부르는 쪽이 뗀다. 남기면 RSC-012 오류가 난다.
  */
@@ -46,9 +47,13 @@ export function writeNav({ path, language, toc, landmarks }: NavDocument): strin
   const words = KOREAN_TAG.test(language) ? KOREAN : ENGLISH;
 
   const item = ({ title, target, children }: TocEntry): XmlElement => {
-    const text = cleanTitle(title) || words.untitled;
+    const written = cleanTitle(title);
+    const label = [written || words.untitled];
+    const mark = written === "" ? { [UNTITLED_ATTRIBUTE]: "" } : {};
     return element("li", {}, [
-      target ? element("a", { href: hrefOf(path, target) }, [text]) : element("span", {}, [text]),
+      target
+        ? element("a", { ...mark, href: hrefOf(path, target) }, label)
+        : element("span", mark, label),
       ...(isNonEmpty(children) ? [list(children)] : []),
     ]);
   };
@@ -84,7 +89,8 @@ function hrefOf(from: string, { path, fragment }: TocTarget): string {
   return fragment === undefined ? href : `${href}#${encodeURIComponent(fragment)}`;
 }
 
-type AttributeName = "epub:type" | "hidden" | "href" | "id" | "lang" | "xml:lang";
+type AttributeName =
+  typeof UNTITLED_ATTRIBUTE | "epub:type" | "hidden" | "href" | "id" | "lang" | "xml:lang";
 
 function element(
   name: string,

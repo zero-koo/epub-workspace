@@ -1,32 +1,13 @@
 import { Buffer } from "node:buffer";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { chapterDocs } from "@epub/chapter/testing";
-import {
-  assertNoUnexpectedIssues,
-  openToolchain,
-  readKnownWarnings,
-  validateEpub,
-} from "@epub/epub-validate";
+import { checkFixture } from "@epub/epub-validate/testing";
 import { sample } from "fast-check";
 import { describe, expect, it } from "vitest";
 import { type Book, buildEpub } from "../src/index.js";
 import { bookOf, doc, image, OPTIONS, png, say } from "./sampleBook.js";
 
 describe("epubcheck", () => {
-  async function check(fixture: string, book: Book) {
-    const folder = await mkdtemp(join(tmpdir(), "build-test-"));
-    try {
-      const path = join(folder, fixture);
-      await writeFile(path, buildEpub(book, OPTIONS));
-      const outcome = await validateEpub(await openToolchain(), path);
-      assertNoUnexpectedIssues(fixture, outcome, await readKnownWarnings());
-      return outcome.status === "checked" ? outcome.issues.map(({ code }) => code) : [];
-    } finally {
-      await rm(folder, { recursive: true, force: true });
-    }
-  }
+  const check = (fixture: string, book: Book) => checkFixture(fixture, buildEpub(book, OPTIONS));
 
   it.each<[string, Book]>([
     ["short.epub", bookOf()],

@@ -1,4 +1,6 @@
 export type EpubErrorCode =
+  /** 파일이 압축 업로드 상한(docs/REQUIREMENTS.md §7.2)보다 크다. */
+  | "file-too-large"
   /** `mimetype` 이 없거나 EPUB 이 아니라고 적혀 있다. */
   | "not-epub"
   /** `container.xml` 이 없거나 가리키는 패키지 문서가 없다. */

@@ -41,7 +41,7 @@ import { type Ruby, toInlines } from "./inlines.js";
 import { normalize } from "./normalize.js";
 import { MAX_LIST_START, validateShape } from "./validateShape.js";
 import { collapse, isBlank } from "./whitespace.js";
-import { UNTITLED } from "./writeChapter.js";
+import { UNTITLED_ATTRIBUTE } from "./writeChapter.js";
 
 export interface ChapterFile {
   xml: Pick<XmlAdapter, "parseXML">;
@@ -53,7 +53,7 @@ export interface ChapterFile {
 
 export interface ImportedChapter {
   doc: ChapterDoc;
-  /** `<title>` 의 글. 없거나 비었으면 `undefined` 다. */
+  /** `<title>` 의 글. 없거나 비었으면 `undefined`, `writeChapter` 가 제목 없는 챕터라고 적은 것이면 빈 글자다. */
   title: string | undefined;
   warnings: ImportWarning[];
 }
@@ -151,8 +151,8 @@ const skip: Reader = () => undefined;
 const readHead: Reader = (head, context) => {
   for (const child of childElements(head)) {
     if (child.name === "title") {
-      const title = collapse(textOf(child)).trim();
-      context.chapter.title = title === "" || title === UNTITLED ? undefined : title;
+      const isUntitled = attributeOf(child, UNTITLED_ATTRIBUTE) !== undefined;
+      context.chapter.title = isUntitled ? "" : collapse(textOf(child)).trim() || undefined;
     } else if (child.name === "script") {
       warn("script-removed", context);
     }

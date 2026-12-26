@@ -417,7 +417,7 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 
 ### 7.1 비동기 파이프라인
 
-가져오기는 항상 비동기다(ADR-0021). 압축 업로드 상한은 **80 MB**, 파싱 중에는 압축 해제 상한(200 MB / 1 MB 를 넘는 항목은 100배 / 항목 10 000개)이 걸린다.
+가져오기는 항상 비동기다(ADR-0021). 압축 업로드 상한은 **80 MB**(올리기 주소가 막고, `parseEpub` 도 `file-too-large` 로 거절한다), 파싱 중에는 압축 해제 상한(200 MB / 1 MB 를 넘는 항목은 100배 / 항목 10 000개)이 걸린다.
 
 ```text
 브라우저                     Convex                                   Vercel 작업자
@@ -458,7 +458,7 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 
 *쓰기*
 
-- **페이지의 제목, 언어, 스타일시트는 부르는 쪽이 준다.** 챕터 문서에는 없는 값이다. 코덱은 받은 것을 `<title>`, `lang`, `<link>` 로 적는다. `epub-build` 와 미리보기가 같은 스타일시트를 넘겨야 화면이 같다. 챕터 제목은 `<title>` 에만 들어가고 본문에는 나오지 않는다. 빈 `<title>` 은 epubcheck 오류라 제목이 비었으면 `-` 를 적는다.
+- **페이지의 제목, 언어, 스타일시트는 부르는 쪽이 준다.** 챕터 문서에는 없는 값이다. 코덱은 받은 것을 `<title>`, `lang`, `<link>` 로 적는다. `epub-build` 와 미리보기가 같은 스타일시트를 넘겨야 화면이 같다. 챕터 제목은 `<title>` 에만 들어가고 본문에는 나오지 않는다. 빈 `<title>` 은 epubcheck 오류라 제목이 비었으면 `-` 를 적고 `data-untitled` 를 붙인다. 읽을 때는 이 표시가 있는 것만 빈 제목으로 되돌린다.
 - **`image.src` 는 부르는 쪽이 준 함수로 바꾼다.** 내보내기는 아카이브 안의 상대 경로, 미리보기는 서명된 주소다. 읽을 때도 같다. 가져오기는 아카이브 안 경로를 주고, 책에 없는 이미지는 빼고 대체 텍스트를 남긴다.
 - **각주**는 `<a epub:type="noteref">` 와 `<aside epub:type="footnote">`, **루비**는 `<ruby>` 와 `<rt>`, **이미지**는 `<figure>` 와 `<figcaption>` 이다. 루비는 언제나 가장 바깥 마크다. 일부에만 굵게가 붙어도 `<ruby>` 하나로 남는다.
 - **화면에 보이는 줄과 공백을 지킨다.** HTML 은 줄 끝의 `<br/>` 하나를 그리지 않는다. 그래서 빈 문단은 `<p><br/></p>` 이고, 줄바꿈으로 끝나는 문단에는 `<br/>` 을 하나 더 적는다. 이어진 공백처럼 HTML 이 합치는 공백이 있는 문단에만 `style="white-space: pre-wrap"` 을 붙인다.
@@ -482,11 +482,12 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 - **파일을 찾을 때** 이름을 NFC 로 맞춘다. 에셋의 `id` 와 `image.src` 는 아카이브에 적힌 그대로의 경로다.
 - **스파인에 있어도 챕터가 되지 않는 문서**가 둘이다. OPF 의 목차 문서, 그리고 이미지 하나 말고 글자가 없는 표지 페이지다. 표지 페이지는 랜드마크나 `guide` 가 가리키는 것이고, 그런 표시가 없으면 첫 문서에 OPF 의 표지 이미지만 있을 때다(Project Gutenberg 의 책이 그렇다). 그 이미지는 `coverId` 로 남는다. OPF 의 표지와 다른 그림을 보여 주는 페이지는 빼면 그 그림이 사라지므로 챕터로 남긴다. 이것을 빼지 않으면 내보내고 다시 가져올 때마다 챕터가 는다.
 - **읽지 못한 챕터**는 빈 문단 하나짜리 챕터로 제자리에 둔다. 빼면 작가가 어느 화가 없어졌는지 알 수 없고 목차가 어긋난다. 경고는 `chapter-broken` 이나 `chapter-too-large` 다. 읽은 챕터가 하나도 없으면 책을 `no-chapters` 로, 모두 상한을 넘은 탓이면 `chapters-too-large` 로 거절한다. 책에 파일이 없는 스파인 항목은 채울 것이 없어 빼고 센다.
-- **챕터 제목**은 목차에서 그 챕터를 처음 가리킨 항목, 없으면 `<title>`, 없으면 본문의 첫 제목이다. 셋 다 없으면 빈 글자다.
+- **챕터 제목**은 목차에서 그 챕터를 처음 가리킨 항목, 없으면 `<title>`, 없으면 본문의 첫 제목이다. 셋 다 없으면 빈 글자다. 우리가 내보낸 책의 「제목 없음」에는 `data-untitled` 가 붙어 있어 빈 글자로 읽는다.
 - **목차**의 조각(`#…`)은 버리고 챕터 번호로 가리킨다. 목차가 없거나 깨졌으면 `Book.toc` 도 없다. 내보낼 때 챕터 제목으로 만든다.
 - **세로쓰기**는 `html` 이나 `body` 에 걸린 `writing-mode`, 또는 OPF 의 `primary-writing-mode` 로 안다. 챕터 하나라도 세로쓰기면 책을 거절한다. 스타일시트에서 글자만 찾지 않는다. 가로쓰기 책도 세로쓰기 규칙을 함께 넣고 클래스로 고르는 경우가 많다. 선택자의 구체성과 `body` 를 감싼 `html` 의 조건까지 견준다. `alternate stylesheet`, 인쇄용이나 Kindle 전용 `media`, 걸리는지 알 수 없는 선택자(속성, 형제)는 보지 않는다. `!important` 도 따지지 않는다. 본문 안쪽 요소에만 건 세로쓰기는 알아보지 못한다.
 - **폰트**는 매니페스트에 적힌 형식 대신 첫 네 바이트로 알아본다. 난독화를 풀 열쇠가 맞는지도 이것으로 확인한다. 편집기가 받는 WOFF2 만 주고 TTF, OTF, WOFF 와 풀리지 않은 폰트는 빼고 경고한다. 남기면 내보내기가 `unsupported-asset` 으로 실패한다. 본문의 글꼴은 가져오지 않으므로(클래스 서식을 읽지 않는다) 화면이 달라지지는 않는다.
 - **언어**가 없거나 태그의 모양이 아니면 `und`(정해지지 않음)로 두고 `language-unknown` 을 알린다. `ko_KR` 은 `ko-KR` 로 고친다. **제목**이 없으면 빈 글자다. 내보내기 전에 작가가 채운다.
+- **이미지의 형식**은 매니페스트보다 첫 바이트를 먼저 믿는다. JPEG 을 `.png` 로 적은 책을 그대로 내보내면 epubcheck 오류가 나고, SVG 를 `.png` 로 적은 책은 정화를 비켜 간다. PNG, JPEG, WebP, GIF, SVG 가운데 어느 것도 아닌 바이트는 `asset-skipped` 로 알리고 뺀다.
 - **SVG** 는 정화하지 않고 `isUnsanitizedSvg` 를 붙여 준다.
 - **경고**는 `{ code, chapter?, path?, count }` 이고 챕터와 코드마다 한 건이다. 책 전체의 일에는 `chapter` 가 없다. 500건까지 주고 나머지는 센다. 원고를 잃은 경고가 앞에 온다. 책 전체가 고정 레이아웃이면 챕터마다 알리지 않고 한 번만 알린다.
 
@@ -726,9 +727,9 @@ ADR-0011 의 요약.
 
 | 층 | 도구 | 증명하는 것 |
 |---|---|---|
-| 순수 모듈(`epub-parse`, `epub-build`, `chapter-codec`, `chapter-migrations`) | Vitest + `fast-check`(속성) | 왕복 `normalize(parse(build(parse(buf)))) === normalize(parse(buf))`. `normalize()` 자체는 세 법칙으로 테스트. (1) 멱등 `normalize(normalize(x)) === normalize(x)`, (2) 의미 동치와 합동 `eq(a,b) ⇒ normalize(a) === normalize(b)`, (3) 보존 `eq(x, normalize(x))`. §5.4 스키마 위의 fast-check 생성기로 돌림. 법칙이 없으면 "왕복이 의미를 보존한다"는 말이 공허하다. |
+| 순수 모듈(`epub-parse`, `epub-build`, `chapter-codec`, `chapter-migrations`) | Vitest + `fast-check`(속성) | 왕복 `normalize(parse(build(parse(buf)))) === normalize(parse(buf))`. `normalize()` 자체는 세 법칙으로 테스트. (1) 멱등 `normalize(normalize(x)) === normalize(x)`, (2) 의미 동치와 합동 `eq(a,b) ⇒ normalize(a) === normalize(b)`, (3) 보존 `eq(x, normalize(x))`. §5.4 스키마 위의 fast-check 생성기로 돌림. 법칙이 없으면 "왕복이 의미를 보존한다"는 말이 공허하다. 책의 왕복은 `fixtures/tests/` 가 모든 픽스처와 임의의 책으로 본다. 견주지 않는 것은 `fixtures/src/comparable.ts` 에 이유와 함께 있다. 에셋의 `id`(내보낼 때 파일 이름을 새로 짓는다. 대신 본문과 표지가 가리키는 에셋의 순서를 본다), 없는 목차와 챕터 제목을 늘어놓은 목차의 차이, `Book` 에 없는 식별자와 수정 시각이다. 왕복은 처음 읽을 때 잃은 것을 보지 못하므로, 챕터 수, 제목, 목차, 표지, 경고를 책마다 `fixtures/tests/roundtrip.test.ts` 에 적어 견준다. |
 | 직렬화기 플랫폼 간 일치 | Vitest + jsdom + node | 같은 픽스처를 두 XML 어댑터와 `canonicalizeXHTML()` 에 돌려 바이트 일치. `canonicalizeXHTML()` 은 `(입력 XHTML, 기대 정규 XHTML)` 정답 쌍으로 따로 테스트(속성 순서, NFC 정규화, 자기 닫힘 형태, 엔티티 이스케이프). DOM 동치에서 `parse(canon(serialize(parse(x)))) ≡ parse(x)` 법칙. 정답 쌍이 없으면 두 어댑터가 똑같이 틀려도 통과한다. |
-| 보안 회귀 | Vitest | ZIP 폭탄, 경로 탈출, XXE OPF, billion laughs OPF, 악성 SVG, DRM EPUB 이 각각 기대한 하드 실패나 정화 출력을 냄. |
+| 보안 회귀 | Vitest | ZIP 폭탄, 경로 탈출, XXE OPF, billion laughs OPF, DRM EPUB, 80 MB 를 넘는 파일이 각각 기대한 하드 실패를 냄. 악성 SVG 의 정화 출력은 Phase 3. |
 | Convex 함수 | Vitest + `convex-test` | 함수마다 행위자 `{owner, stranger, 로그인 안 함}` 을 돌린다. `stranger` 는 "없음"과 같은 오류, 로그인 안 함은 예외. 래퍼를 쓰지 않은 함수, 신원을 읽는 두 번째 파일, 매트릭스에 빠진 공개 함수가 있으면 실패. 맨 `query` 는 린트도 잡지만(ADR-0024) 래퍼 안에서 `getOwned` 를 빠뜨린 것은 이 매트릭스만 잡는다. `@vercel/blob` 을 부르는 두 번째 파일이 있어도 실패. 정리 작업은 가짜 시각으로 확인. |
 | 파일 수명주기 | Vitest + `convex-test` + 가짜 `blob-store` | §5.3 의 「도중에 멈춘 경우」 다섯 줄을 하나씩 재현하고 정리 뒤 행과 파일이 모두 없음을 확인. 등록과 정리의 경합(어느 쪽이 먼저든 하나만 이김), 만료 전 지우기 금지, Blob 이 실패를 돌려줄 때의 재시도 간격, 한도가 예약부터 세어지고 지운 뒤 돌아옴. |
 | 플랫폼 한도 | 실제 dev 배포 | `convex-test` 는 크기와 시간 한도를 집행하지 않는다([문서](https://docs.convex.dev/testing/convex-test)). 1 MB 본문 저장과 1 000 챕터 읽기는 실제 배포에서 확인한다. Blob 의 서명, 만료, 크기 상한, 덮어쓰기 금지, 응답 헤더도 개발용 저장소에서 확인한다. `packages/backend/scripts/verify-live.ts` 가 하고, 결과는 ADR-0020 「실제 저장소에서 확인한 것」에 있다. |
@@ -736,14 +737,16 @@ ADR-0011 의 요약.
 | 종단 간 | Playwright(chromium + webkit) | (1) 빈 프로젝트 → 타이핑 → 내보내기가 Calibre 에서 열림. (2) 가져오기 → 편집 → 다시 내보내기 왕복. (3) 편집 중 탭 닫기(`context.close({force:true})`) → 다시 열기 → 복구 제안. Playwright 는 제안 배선만 보고 판단 로직은 `shouldOfferRestore` Vitest 단위 테스트가 본다(§9.2 결정표). |
 | 시각 회귀(미리보기 iframe) | Playwright + Chromatic/Percy | 픽스처 챕터마다 미리보기 렌더 스냅샷. HTML diff 로 못 잡는 직렬화기·스타일 표류를 잡음. |
 | 접근성 | 편집기와 미리보기 iframe 안의 axe-core | **편집기 화면**: CI 의 WCAG 2.1 AA 게이트(AA 위반이면 빌드 실패). `axe-allowlist.json` 항목은 PR 에 근거 필요. **미리보기 iframe**: AA 문서 규칙만(제목 순서, 이미지 alt 유무, 루비 `<rt>`/`<rb>` 의미, 언어 속성). 미리보기는 작가 내용을 렌더하므로 편집기 크롬은 범위 밖. |
-| 유효성(외부) | epubcheck CLI(고정 버전) | 버전과 sha256 은 `packages/epub-validate/src/toolchain.ts` 에 고정하고, 파일은 공식 배포처에서 받아 확인한다(ADR-0025). JRE 도 같다. 설치하지 않으면 테스트가 실패하며 설치 명령을 알려 준다. 모든 내보내기 테스트가 오류 0 을 단언. 기대 경고는 `KNOWN_WARNINGS.md` 에 `{rule_id, fixture, reason}` 으로 둠. 추가하려면 PR 근거 필요, epubcheck 업그레이드는 의도된 변경으로 결정 기록. 호출당 60 s 시간 제한. 시간을 넘기거나 보고서가 망가지면 이슈가 아니라 실행 실패다. |
+| 유효성(외부) | epubcheck CLI(고정 버전) | 버전과 sha256 은 `packages/epub-validate/src/toolchain.ts` 에 고정하고, 파일은 공식 배포처에서 받아 확인한다(ADR-0025). JRE 도 같다. 설치하지 않으면 테스트가 실패하며 설치 명령을 알려 준다. 모든 내보내기 테스트가 오류 0 을 단언. 테스트는 `checkFixture()`(`@epub/epub-validate/testing`)로 부르며, 여기서만 JVM 의 최적화 컴파일러를 끈다(`-XX:TieredStopAtLevel=1`). 한 번에 드는 CPU 시간이 8~11초에서 3초쯤으로 준다. 운영은 켠 채로 둔다(ADR-0025). 기대 경고는 `KNOWN_WARNINGS.md` 에 `{rule_id, fixture, reason}` 으로 둠. 추가하려면 PR 근거 필요, epubcheck 업그레이드는 의도된 변경으로 결정 기록. 호출당 60 s 시간 제한. 시간을 넘기거나 보고서가 망가지면 이슈가 아니라 실행 실패다. |
 | 성능 예산 | Vitest 성능 하니스 + 전용 셀프호스트 러너 | `docs/REQUIREMENTS.md` §8 의 세 p95 목표. N ≥ 30회, 가운데 80% 절사 평균 보고, 기준선은 `main` 의 7일 이동 중앙값. 게이트는 **두 조건**. `p95 > 절대 예산` **그리고** `중앙값 > 기준선의 1.2배`. 한 조건만 넘으면 CI 를 실패시키지 않음(잡음 깜빡임 방지). 걸리면 PR 에 `perf-regression` 라벨을 달고 소유자 확인이 붙을 때까지 머지 차단. |
 | 소프트 삭제 수명주기 | Vitest + `convex-test` | (a) 소프트 삭제된 프로젝트는 라이브러리 목록과 모든 함수에서 숨음. (b) 휴지통 목록에서 보임. (c) 복원하면 챕터까지 그대로 돌아옴. (d) 30일 뒤 정리 작업이 모든 행과 파일을 지움(목록 대조 검사). Blob 이 실패하는 동안에는 프로젝트 행이 남고, 되살아나면 끝까지 지움. (e) 도중에 멈춘 영구 삭제가 다음 실행에서 끝남. |
 | 리더 앱 스모크 | 릴리스 때 수동 | 샘플 내보내기가 Apple Books, Calibre, Google Play Books 에서 깨끗이 열림. 릴리스 체크리스트로 추적. |
 
 ### 12.2 픽스처 EPUB
 
-두 디렉터리를 둔다. `fixtures/synthetic/` 은 빌드 파이프라인이 만들며 빠르고 결정적이다(왕복과 보안 테스트용). `fixtures/real/` 은 Project Gutenberg, Wikisource KR 등에서 고른 퍼블릭 도메인 EPUB 이다(실세계 특이점 테스트용). 테스트는 두 세트 모두에 대해 단언한다.
+두 디렉터리를 둔다. `fixtures/synthetic/` 은 `fixtures/scripts/build-fixtures.ts` 가 만들며 빠르고 결정적이다(왕복과 보안 테스트용). `fixtures/real/` 은 Project Gutenberg 와 위키문헌에서 고른 퍼블릭 도메인 EPUB 이다(실세계 특이점 테스트용). 테스트는 두 세트 모두에 대해 단언한다.
+
+합성 픽스처는 `epub-build` 를 부르지 않고 따로 적은 코드로 만든다. 부르면 쓰기 모듈의 결함이 픽스처에도 들어가 왕복에서 보이지 않는다. ZIP 은 압축하지 않는다. DEFLATE 의 결과가 zlib 버전과 CPU 에 따라 달라 바이트가 같다고 단언할 수 없다. 큰 것(`long-series.epub`, `edge/oversize-compressed.epub`)은 커밋하지 않고 테스트가 만들며, sha256 은 다른 것과 함께 `SHA256SUMS` 에 있다.
 
 **합성 — 정상 경로**
 
@@ -765,18 +768,21 @@ ADR-0011 의 요약.
 
 **실물(퍼블릭 도메인)**
 
-- `real/gutenberg-kr-short.epub`, `real/gutenberg-en-short.epub` — 작은 Project Gutenberg EPUB(직접 고름)
-- `real/wikisource-kr-classical.epub` — 한자가 든 Wikisource 한국 고전
+- `real/gutenberg-en-short.epub`, `real/gutenberg-en-epub2.epub` — Project Gutenberg 의 EPUB 3 과 EPUB 2. 상표 조건 때문에 받은 그대로 두고 라이선스 전문을 빼지 않는다. 한국어 책은 없다. Project Gutenberg 의 한국어 항목은 저작권이 남은 사전(#5739) 하나뿐이다.
+- `real/wikisource-kr-classical.epub` — 한자와 옛한글이 든 훈민정음(1446)
+- `real/wikisource-kr-poems.epub` — 김소월의 「진달래꽃」(1925). 챕터 129개
 - 실세계 비호환을 만날 때마다 두세 개 더한다.
-- **라이선스 목록 집행.** `fixtures/real/LICENSES.yaml` 이 모든 `.epub` 의 `{ filename, source_url, license_spdx, attribution }` 을 담는다. CI(`scripts/check-fixture-licenses.ts`)가 목록에 없는 `.epub` 이나 없는 파일을 가리키는 항목이 있으면 빌드를 실패시킨다.
+- **라이선스 목록 집행.** `fixtures/real/LICENSES.json` 이 모든 `.epub` 의 `{ filename, source_url, license_spdx, attribution, sha256 }` 과 미국·한국에서 저작권이 끝난 근거, 나누는 조건, 고친 것을 담는다. YAML 파서를 새로 들이지 않으려고 JSON 으로 적는다. CI(`fixtures/scripts/check-fixture-licenses.ts`)가 목록에 없는 `.epub`, 없는 파일을 가리키는 항목, sha256 이 다른 파일이 있으면 빌드를 실패시킨다.
 
-**합성 생성기 재현성.** `fixtures/synthetic/` 의 모든 픽스처는 `scripts/build-fixtures.ts` 가 고정 시드(`FIXTURE_SEED=0xEPUB`)와 생성기 버전 상수(`FIXTURE_GENERATOR_VERSION = 1`)로 만든다. 같은 시드와 버전이면 바이트까지 같다(CI 가 단언). 버전을 올리려면 달라진 이유를 커밋에 적고 픽스처 기반 스냅샷을 모두 다시 본다.
+**합성 생성기 재현성.** `fixtures/synthetic/` 의 모든 픽스처는 `fixtures/scripts/build-fixtures.ts` 가 고정 시드(`FIXTURE_SEED = 0xe90b`. 원 스펙의 `0xEPUB` 은 16진수가 아니다)와 생성기 버전 상수(`FIXTURE_GENERATOR_VERSION = 1`)로 만든다. 같은 시드와 버전이면 바이트까지 같다(CI 가 `SHA256SUMS` 와 커밋된 파일로 단언). 버전은 책마다 패키지 문서에 적힌다. 버전을 올리려면 달라진 이유를 커밋에 적고 픽스처 기반 스냅샷을 모두 다시 본다.
 
 **시각 회귀 예산.** Chromatic/Percy 스냅샷은 `{정상 경로 픽스처} × {모바일, 데스크톱} × {첫, 가운데, 마지막 챕터}` 로 묶는다. 약 3 × 2 × 3 = 빌드당 18장. 스냅샷 diff 는 PR 에서 CODEOWNERS 승인이 필요하고, `docs/runbooks/visual-regression.md` 런북이 분류와 기준선 재생성 절차를 다룬다.
 
 **보안 회귀(합성)**
 
-- `edge/xxe-opf.epub`, `edge/billion-laughs.epub`, `edge/malicious-svg.epub`, `edge/drm.epub`, `edge/oversize-compressed.epub`(80 MB 바로 위), `edge/polyglot-image.epub`(유효한 HTML 이기도 한 PNG), `edge/svg-with-script.epub`
+- `edge/xxe-opf.epub`, `edge/billion-laughs.epub`, `edge/drm.epub`, `edge/oversize-compressed.epub`(80 MB 바로 위) — 하드 실패
+- `edge/polyglot-image.epub`(유효한 HTML 이기도 한 PNG) — 실패가 아니라 `image/png` 로만 읽힌다
+- `edge/malicious-svg.epub`, `edge/svg-with-script.epub` — SVG 정화와 함께 Phase 3 에 만든다. 지금은 `parseEpub` 이 `isUnsanitizedSvg` 만 붙인다. 정화는 파일 밖을 가리키는 주소(`<?xml-stylesheet?>`, `<image href="…">`)도 빼야 한다. 내보내면 끊어져 epubcheck 가 `RSC-007` 오류를 낸다
 - ZIP 폭탄, 합계와 항목 수의 초과, 경로 탈출은 커밋하지 않는다. `packages/epub` 의 테스트가 실행할 때 메모리에서 만든다.
 
 ---
