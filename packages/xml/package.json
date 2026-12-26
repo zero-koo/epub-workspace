@@ -1,0 +1,28 @@
+{
+  "name": "@epub/xml",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./node": "./src/node.ts",
+    "./browser": "./src/browser.ts"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@rgrove/parse-xml": "5.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "24.0.0",
+    "fast-check": "4.11.1",
+    "jsdom": "31.3.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "vitest": "4.1.12"
+  }
+}

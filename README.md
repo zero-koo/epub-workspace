@@ -43,6 +43,7 @@ To try the build without deploying, run `VERCEL_ENV=preview sh packages/backend/
 ## Project layout
 
 - `packages/backend` — Convex functions, schema and scheduled cleanup
+- `packages/xml` — XML parsing and writing with one implementation for Node and one for the browser
 - `apps/editor` — TanStack Start frontend (Phase 4)
 
 ## Docs
