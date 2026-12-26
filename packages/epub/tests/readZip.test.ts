@@ -38,15 +38,16 @@ function deflatedTo(packedSize: number, data: Buffer): Buffer | undefined {
 }
 
 describe("압축 해제 합계", () => {
-  // 10 MB 로 풀리는 항목 20개다. 아카이브는 약 3 MB 다.
-  const tenMegabytes = deflated(bulky(10_000_000));
-  const twentyTimes: RawEntry[] = Array.from({ length: 20 }, (_, index) => ({
-    name: `${index}.bin`,
-    body: tenMegabytes,
-  }));
+  // 압축한 10 MB 하나와 압축하지 않은 10 MB 열아홉 개다. 모두 압축하면 1만 조각이 넘게 풀려 CI 에서 5초를 넘긴다.
+  const tenMegabytes = bulky(10_000_000);
+  const plain = stored(tenMegabytes);
+  const twoHundredMegabytes: RawEntry[] = [
+    { name: "deflated", body: deflated(tenMegabytes) },
+    ...Array.from({ length: 19 }, (_, index) => ({ name: `${index}`, body: plain })),
+  ];
 
-  it("정확히 200 MB 는 읽는다", { timeout: 60_000 }, async () => {
-    const files = await readZip(rawZip(twentyTimes));
+  it("정확히 200 MB 는 읽는다", async () => {
+    const files = await readZip(rawZip(twoHundredMegabytes));
     let total = 0;
     for (const data of files.values()) {
       total += data.length;
@@ -58,12 +59,14 @@ describe("압축 해제 합계", () => {
     ["압축한 1바이트", deflated(text("a"))],
     ["압축하지 않은 1바이트", stored(text("a"))],
   ])("%s 가 더 있으면 거절한다", async (_, body) => {
-    expect(await refusal(rawZip([...twentyTimes, { name: "last", body }]))).toBe("too-large");
+    expect(await refusal(rawZip([...twoHundredMegabytes, { name: "last", body }]))).toBe(
+      "too-large",
+    );
   });
 
   it("200 MB 를 채운 뒤의 빈 파일은 읽는다", async () => {
     const empty = deflated(new Uint8Array());
-    const files = await readZip(rawZip([...twentyTimes, { name: "empty", body: empty }]));
+    const files = await readZip(rawZip([...twoHundredMegabytes, { name: "empty", body: empty }]));
     expect(files.get("empty")).toHaveLength(0);
   });
 });

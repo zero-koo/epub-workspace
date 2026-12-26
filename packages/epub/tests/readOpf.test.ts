@@ -1,3 +1,4 @@
+import process from "node:process";
 import { XmlError } from "@epub/xml";
 import { describe, expect, it } from "vitest";
 import { OpfError, type OpfErrorCode, readOpf } from "../src/index.js";
@@ -214,17 +215,27 @@ describe("거절", () => {
   });
 });
 
-it("공백이 길게 이어진 값도 금방 읽는다", { timeout: 2000 }, () => {
+/** `run` 이 이 스레드에서 쓴 CPU 시간(ms). 벽시계로 재면 CI 에서 함께 도는 다른 패키지의 테스트만큼 늘어난다. */
+function cpuTimeOf(run: () => void): number {
+  const before = process.threadCpuUsage();
+  run();
+  const { user, system } = process.threadCpuUsage(before);
+  return (user + system) / 1000;
+}
+
+it("공백이 길게 이어진 값도 금방 읽는다", () => {
   const spaces = " ".repeat(1_000_000);
-  const { title } = read({ metadata: `<dc:title>가${spaces}나${spaces}\n${spaces}다</dc:title>` });
-  expect(title).toHaveLength(spaces.length + 4);
+  const metadata = `<dc:title>가${spaces}나${spaces}\n${spaces}다</dc:title>`;
+  const spent = cpuTimeOf(() => expect(read({ metadata }).title).toHaveLength(spaces.length + 4));
+  expect(spent).toBeLessThan(2000);
 });
 
-it("같은 id 와 refines 를 되풀이한 입력도 금방 읽는다", { timeout: 2000 }, () => {
+it("같은 id 와 refines 를 되풀이한 입력도 금방 읽는다", () => {
   const count = 20_000;
-  const { metadata } = read({
-    metadata:
-      '<dc:creator id="a">가</dc:creator>'.repeat(count) + '<meta refines="#a"/>'.repeat(count),
-  });
-  expect(metadata.contributors).toHaveLength(count - 1);
+  const metadata =
+    '<dc:creator id="a">가</dc:creator>'.repeat(count) + '<meta refines="#a"/>'.repeat(count);
+  const spent = cpuTimeOf(() =>
+    expect(read({ metadata }).metadata.contributors).toHaveLength(count - 1),
+  );
+  expect(spent).toBeLessThan(2000);
 });
