@@ -2,7 +2,16 @@
 /** 가짜 `pnpm` 으로 Vercel 빌드를 돌려, 어떤 환경에서 무엇이 배포되는지 본다. */
 
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -13,28 +22,32 @@ const PROD_KEY = `prod:happy-animal-123|${HIDDEN}`;
 const DEPLOY = "exec convex deploy --cmd pnpm -w run build";
 const BUILD = "-w run build";
 
-let bin: string;
+/** 스크립트가 출력 폴더에 쓰므로 레포가 아니라 이 폴더에서 돌린다. */
+let root: string;
 
 beforeEach(() => {
-  bin = mkdtempSync(join(tmpdir(), "vercel-build-"));
-  writeFileSync(join(bin, "pnpm"), '#!/bin/sh\necho "$*" >> "$CALLS"\nexit $PNPM_STATUS\n');
-  chmodSync(join(bin, "pnpm"), 0o755);
+  root = mkdtempSync(join(tmpdir(), "vercel-build-"));
+  cpSync(SCRIPT, join(root, "packages/backend/scripts/vercel-build.sh"));
+  mkdirSync(join(root, "apps/editor"), { recursive: true });
+  writeFileSync(join(root, "pnpm"), '#!/bin/sh\necho "$*" >> "$CALLS"\nexit $PNPM_STATUS\n');
+  chmodSync(join(root, "pnpm"), 0o755);
 });
 
 afterEach(() => {
-  rmSync(bin, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true });
 });
 
 function build(env: Record<string, string>) {
-  const calls = join(bin, "calls");
-  const { status, stdout, stderr } = spawnSync("sh", [SCRIPT], {
-    cwd: tmpdir(),
-    env: { PATH: `${bin}:/usr/bin:/bin`, CALLS: calls, PNPM_STATUS: "0", ...env },
+  const calls = join(root, "calls");
+  const { status, stdout, stderr } = spawnSync("sh", ["packages/backend/scripts/vercel-build.sh"], {
+    cwd: root,
+    env: { PATH: `${root}:/usr/bin:/bin`, CALLS: calls, PNPM_STATUS: "0", ...env },
     encoding: "utf8",
   });
   return {
     isDone: status === 0,
     said: stdout + stderr,
+    hasOutput: existsSync(join(root, "apps/editor/.output/robots.txt")),
     ran: existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [],
   };
 }
@@ -46,13 +59,26 @@ it("Production 은 앱 빌드를 거쳐 운영에 배포한다", () => {
   expect(ran).toEqual([DEPLOY]);
 });
 
-it("배포가 실패하면 빌드도 실패한다", () => {
-  const { isDone } = build({
-    VERCEL_ENV: "production",
+it.each(["production", "preview"])("%s 에서 pnpm 이 실패하면 빌드도 실패한다", (name) => {
+  const { isDone, hasOutput } = build({
+    VERCEL_ENV: name,
     CONVEX_DEPLOY_KEY: PROD_KEY,
     PNPM_STATUS: "1",
   });
   expect(isDone).toBe(false);
+  expect(hasOutput).toBe(false);
+});
+
+it.each(["production", "preview"])("%s 는 앱이 없어도 출력 폴더를 비워 두지 않는다", (name) => {
+  const { hasOutput } = build({ VERCEL_ENV: name, CONVEX_DEPLOY_KEY: PROD_KEY });
+  expect(hasOutput).toBe(true);
+});
+
+it("앱이 생기면 출력 폴더에 손대지 않는다", () => {
+  writeFileSync(join(root, "apps/editor/package.json"), "{}");
+  const { isDone, hasOutput } = build({ VERCEL_ENV: "preview" });
+  expect(isDone).toBe(true);
+  expect(hasOutput).toBe(false);
 });
 
 it.each([

@@ -18,11 +18,11 @@ case "${VERCEL_ENV:-}" in
         ;;
     esac
     # 앱 빌드가 실패하면 함수도 배포하지 않는다.
-    exec pnpm exec convex deploy --cmd "pnpm -w run build"
+    pnpm exec convex deploy --cmd "pnpm -w run build"
     ;;
   preview | development)
     echo "Convex 에 배포하지 않습니다. VERCEL_ENV 가 production 이 아니라 $VERCEL_ENV 입니다."
-    exec pnpm -w run build
+    pnpm -w run build
     ;;
   *)
     # 건너뛰면 시스템 환경 변수를 꺼 둔 프로젝트의 Production 이 배포 없이 성공한다.
@@ -30,3 +30,9 @@ case "${VERCEL_ENV:-}" in
     exit 1
     ;;
 esac
+
+# Vercel 은 출력 폴더가 없거나 비어 있으면 빌드를 실패시킨다. 편집기 앱이 생기면(Phase 4) 하는 일이 없으니 지운다.
+if [ ! -f ../../apps/editor/package.json ]; then
+  mkdir -p ../../apps/editor/.output
+  printf 'User-agent: *\nDisallow: /\n' > ../../apps/editor/.output/robots.txt
+fi
