@@ -368,7 +368,7 @@ describe("본문 검사", () => {
     expect(versions.at(-1)).toMatchObject({ docSchemaVersion: 1, wordCount: 2 });
   });
 
-  it("새 챕터의 본문도 같은 검사를 통과한 모양이다", async () => {
+  it("새 챕터의 빈 본문은 올바른 챕터 문서다", async () => {
     const { t } = await setUp();
 
     const [body] = (await rowsOf(t)).bodies;
