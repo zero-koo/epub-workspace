@@ -8,17 +8,17 @@ const MAX_CHARACTERS = 250_000;
 const MAX_DEPTH = 32;
 
 /** `<ol start>` 를 리더 앱이 담는 32비트 정수. */
-const MAX_LIST_START = 2_147_483_647;
+export const MAX_LIST_START = 2_147_483_647;
 
 /** 버리는 키. 스키마 밖의 다른 키는 거절한다. */
 const PROTOTYPE_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
 
 const LONE_SURROGATE = /\p{Surrogate}/u;
 /** XML 1.0 의 `Char` 가 아닌 글자. EPUB 에 적을 방법이 없다. */
-const NOT_XML = /[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu;
+export const NOT_XML = /[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu;
 const LINK = /^(?:https?:|mailto:)/u;
 /** 그대로 XHTML 의 `id` 와 주소의 `#` 뒤에 쓸 수 있다. */
-const FOOTNOTE_ID = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u;
+export const FOOTNOTE_ID = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u;
 
 type NodeType = ChapterNode["type"];
 type AttrRule = (value: unknown) => boolean;

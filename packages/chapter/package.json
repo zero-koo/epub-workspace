@@ -12,11 +12,15 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit -p ."
   },
+  "dependencies": {
+    "@epub/xml": "workspace:*"
+  },
   "devDependencies": {
     "@edge-runtime/vm": "5.0.0",
     "@tiptap/core": "3.35.3",
     "@tiptap/pm": "3.35.3",
     "fast-check": "5.0.1",
+    "jsdom": "31.3.0",
     "typescript": "7.1.2",
     "vitest": "4.1.12"
   }
