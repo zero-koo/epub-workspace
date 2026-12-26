@@ -35,6 +35,7 @@ async function readEntries(archive: Buffer): Promise<Map<string, Uint8Array>> {
   const files = new Map<string, Uint8Array>();
   const claimed = new Set<string>();
   let remaining = MAX_TOTAL_BYTES;
+  let packedTotal = 0;
   for await (const entry of zip.eachEntry()) {
     const name = entryName(entry);
     const path = archivePath(name);
@@ -42,6 +43,11 @@ async function readEntries(archive: Buffer): Promise<Map<string, Uint8Array>> {
       continue;
     }
     claimPath(claimed, path);
+    // 여러 항목이 같은 바이트를 가리키면 빈 블록만 풀게 해 출력 없이 시간을 끝없이 쓸 수 있다.
+    packedTotal += entry.compressedSize;
+    if (packedTotal > archive.length) {
+      throw new ZipError("corrupt");
+    }
     const { fileDataStart } = await zip.readLocalFileHeaderPromise(entry, { minimal: true });
     const packed = archive.subarray(fileDataStart, fileDataStart + entry.compressedSize);
     const data = await unpack(entry, packed, remaining);

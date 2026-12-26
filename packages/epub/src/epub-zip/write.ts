@@ -35,10 +35,7 @@ export async function* writeEpubZip(files: readonly EpubFile[]): AsyncGenerator<
   });
   const add = ({ path, data }: EpubFile) => {
     zip.addReadStreamLazy(path, ENTRY_OPTIONS, (pipeIn) => {
-      if (output.destroyed) {
-        return;
-      }
-      source = Readable.from(chunksOf(data), { highWaterMark: 1 });
+      source = Readable.from(chunksOf(data));
       source.on("error", (error) => zip.emit("error", error));
       pipeIn(null, source);
     });

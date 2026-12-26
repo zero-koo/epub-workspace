@@ -38,7 +38,7 @@ function deflatedTo(packedSize: number, data: Buffer): Buffer | undefined {
 }
 
 describe("압축 해제 합계", () => {
-  // 항목 20개가 10 MB 짜리 내용 하나를 함께 가리킨다. 아카이브는 약 130 KB 다.
+  // 10 MB 로 풀리는 항목 20개다. 아카이브는 약 3 MB 다.
   const tenMegabytes = deflated(bulky(10_000_000));
   const twentyTimes: RawEntry[] = Array.from({ length: 20 }, (_, index) => ({
     name: `${index}.bin`,
@@ -88,6 +88,15 @@ describe("압축률", () => {
   it("1바이트라도 넘으면 거절한다", async () => {
     const body = zeros(packedSize * 100 + 1);
     expect(body.size).toBe(body.packed.length * 100 + 1);
+    expect(await refusal(rawZip([{ name: "a", body }]))).toBe("too-compressed");
+  });
+
+  it("넘는 순간 멈춰 그 뒤의 바이트는 보지 않는다", async () => {
+    const zerosThenGarbage = Buffer.concat([
+      deflateRawSync(Buffer.alloc(1_000_000), { finishFlush: constants.Z_SYNC_FLUSH }),
+      Buffer.alloc(100, 0xff),
+    ]);
+    const body = deflated(Buffer.alloc(1_000_000), zerosThenGarbage);
     expect(await refusal(rawZip([{ name: "a", body }]))).toBe("too-compressed");
   });
 
@@ -144,6 +153,17 @@ describe("속인 헤더와 폭탄", () => {
     },
   );
 
+  it("출력 없는 내용을 여러 항목이 함께 가리켜 시간만 쓰게 하는 아카이브를 거절한다", async () => {
+    const emptyBlocks = Buffer.alloc(100_000, Buffer.from([0, 0, 0, 0xff, 0xff]));
+    const body = deflated(
+      new Uint8Array(),
+      Buffer.concat([emptyBlocks, deflateRawSync(new Uint8Array())]),
+    );
+    expect(await refusal(rawZip([{ name: "a", body }]))).toBeUndefined();
+    const shared = { name: "b", body, sharesFirst: true };
+    expect(await refusal(rawZip([{ name: "a", body }, shared]))).toBe("corrupt");
+  });
+
   it("여러 겹 ZIP 은 안쪽을 풀지 않고, 안쪽을 따로 읽어도 상한에 걸린다", async () => {
     const bomb = rawZip([{ name: "0", body: deflated(Buffer.alloc(50_000_000)) }]);
     const middle = rawZip(
@@ -165,6 +185,7 @@ describe("경로", () => {
     "../",
     "/etc/passwd",
     "C:/a",
+    "./C:/a",
     "..\\a",
     "OEBPS\\a",
     ".",
@@ -179,6 +200,11 @@ describe("경로", () => {
     );
   });
 
+  it("UTF-8 이 아닌 이름의 역슬래시도 거절한다", async () => {
+    const name = Buffer.from([0xb0, 0xa1, 0x5c, 0x61]);
+    expect(await refusal(rawZip([{ name, body: hello, flags: 0 }]))).toBe("unsafe-path");
+  });
+
   it.each([
     ["같은 이름", "a/b", "a/b"],
     ["정리하면 같은 이름", "a/b", "a/.//b"],
@@ -189,9 +215,9 @@ describe("경로", () => {
   });
 
   it("점이 든 평범한 이름을 읽고 폴더 항목은 뺀다", async () => {
-    const names = ["OEBPS/", "./OEBPS/a..b.xhtml", "OEBPS/..c", "__proto__"];
+    const names = ["OEBPS/", "./OEBPS/a..b.xhtml", "OEBPS/..c", "__proto__", "\u{FEFF}a"];
     const files = await readZip(rawZip(names.map((name) => ({ name, body: hello }))));
-    expect([...files.keys()]).toEqual(["OEBPS/a..b.xhtml", "OEBPS/..c", "__proto__"]);
+    expect([...files.keys()]).toEqual(["OEBPS/a..b.xhtml", "OEBPS/..c", "__proto__", "\u{FEFF}a"]);
   });
 
   it("UTF-8 표시가 없는 한글 이름을 그대로 읽는다", async () => {

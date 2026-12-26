@@ -172,6 +172,15 @@ describe("흘려 넣기", () => {
     await vi.waitFor(() => expect(seen.events).toEqual(["open 0", "close 0"]));
   });
 
+  it("첫 조각만 받고 그만두면 파일을 열지 않는다", async () => {
+    const { files, seen } = images(1, 1);
+    const output = writeEpubZip(files);
+    await output.next();
+    await output.return(undefined);
+    await wait(50);
+    expect(seen.events).toEqual([]);
+  });
+
   it("파일을 읽다 난 오류를 그대로 던지고 다음 파일을 열지 않는다", async () => {
     const failure = new Error("연결이 끊겼다");
     const { files, seen } = images(1, 1);

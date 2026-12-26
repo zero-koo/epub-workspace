@@ -8,7 +8,8 @@ export function archivePath(name: string): string {
     .filter((segment) => segment !== "" && segment !== ".")
     .join("/");
   // yauzl 의 오류 메시지에는 파일 이름이 있어 버린다.
-  if (path === "" || validateFileName(name) !== null) {
+  // 정리한 뒤에도 본다. `./C:/a` 는 정리하면 절대 경로가 된다.
+  if (path === "" || validateFileName(name) !== null || validateFileName(path) !== null) {
     throw new ZipError("unsafe-path");
   }
   return path;

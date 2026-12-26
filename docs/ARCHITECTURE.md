@@ -601,7 +601,7 @@ ADR-0011 의 요약.
 
 | 위협 | 완화 |
 |---|---|
-| ZIP 폭탄·압축 해제 증폭 | 스트림 압축 해제. 압축 해제 합계 > 200 MB, 또는 항목 압축률 > 100배, 또는 항목 > 10 000 이면 거절. 헤더에 적힌 크기가 아니라 실제로 나온 바이트로 세고, 적힌 크기나 CRC 와 다르면 거절한다. 안에 든 ZIP 은 풀지 않는다. 폭탄은 테스트가 메모리에서 만든다. |
+| ZIP 폭탄·압축 해제 증폭 | 스트림 압축 해제. 압축 해제 합계 > 200 MB, 또는 항목 압축률 > 100배, 또는 항목 > 10 000 이면 거절. 헤더에 적힌 크기가 아니라 실제로 나온 바이트로 세고, 적힌 크기나 CRC 와 다르면 거절한다. 여러 항목이 같은 바이트를 가리켜 압축된 크기의 합이 파일보다 크면 거절한다. 안에 든 ZIP 은 풀지 않는다. 폭탄은 테스트가 메모리에서 만든다. |
 | ZIP 항목 경로 탈출 | 경로에 `..` 나 역슬래시가 있거나 절대 경로면 거절. 정규화한 경로가 겹쳐도 거절. 한글은 NFC 로 맞춰 견준다. |
 | XXE·billion laughs·외부 엔티티 | 모든 XML 을 `fast-xml-parser`(`ignoreDeclaration: true`, `processEntities: false`)로 파싱. DTD 미지원. 악성 `<!DOCTYPE>` 입력은 예외를 던져야 함(단위 테스트). |
 | SVG 를 통한 XSS | 저장 전 모든 SVG 를 DOMPurify `USE_PROFILES: { svg: true, svgFilters: true }` 로 정화. 편집기 업로드는 작업자가 정화하고 정화본만 에셋이 됨(§8.1). 래스터화는 편집증 모드용 선택지. |
@@ -679,7 +679,8 @@ ADR-0011 의 요약.
 
 **보안 회귀(합성)**
 
-- `edge/zip-bomb.epub`(42.zip 식 증폭), `edge/path-traversal.epub`, `edge/xxe-opf.epub`, `edge/billion-laughs.epub`, `edge/malicious-svg.epub`, `edge/drm.epub`, `edge/oversize-compressed.epub`(80 MB 바로 위), `edge/oversize-uncompressed.epub`(200 MB 바로 위), `edge/too-many-entries.epub`(10 000 항목 초과), `edge/polyglot-image.epub`(유효한 HTML 이기도 한 PNG), `edge/svg-with-script.epub`
+- `edge/xxe-opf.epub`, `edge/billion-laughs.epub`, `edge/malicious-svg.epub`, `edge/drm.epub`, `edge/oversize-compressed.epub`(80 MB 바로 위), `edge/polyglot-image.epub`(유효한 HTML 이기도 한 PNG), `edge/svg-with-script.epub`
+- ZIP 폭탄, 합계와 항목 수의 초과, 경로 탈출은 커밋하지 않는다. `packages/epub` 의 테스트가 실행할 때 메모리에서 만든다.
 
 ---
 
