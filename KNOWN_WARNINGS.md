@@ -1,0 +1,10 @@
+# 알려진 epubcheck 경고
+
+테스트가 우리 EPUB 픽스처를 epubcheck 로 검증할 때 나와도 되는 경고다. 여기 없는 경고가 나오면 테스트가 실패한다. 오류는 적어도 통과하지 못한다.
+
+- 줄을 더하려면 PR 에 근거를 적는다. epubcheck 를 올릴 때 다시 본다.
+- `rule_id` 는 epubcheck 의 규칙 id, `fixture` 는 픽스처의 파일 이름, `reason` 은 고치지 않는 이유다.
+- `packages/epub-validate/src/knownWarnings.ts` 가 표를 읽는다. 칸 안에 `|` 를 쓰지 않는다.
+
+| rule_id | fixture | reason |
+|---|---|---|

@@ -1,0 +1,19 @@
+{
+  "name": "@epub/epub-validate",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "build": "tsc -b",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "toolchain": "node scripts/install-toolchain.ts",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "devDependencies": {
+    "@types/node": "24.0.0",
+    "typescript": "7.1.2",
+    "vitest": "4.1.12"
+  }
+}

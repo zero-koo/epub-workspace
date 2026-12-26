@@ -662,7 +662,7 @@ ADR-0011 의 요약.
 | 계정 단위 남용 | 활성 프로젝트, 동시 가져오기, 하루 내보내기, 총 파일 바이트, 하루 epubcheck 실행에 작가 단위 상한(`docs/REQUIREMENTS.md` §7). epubcheck 는 프로젝트별·작가별 상한을 함께 걸어 프로젝트를 많이 만들어 우회할 수 없음. |
 | ProseMirror JSON DoS | §9.3 의 상한과 프로토타입 키 제거. |
 | 로그 주입·원고 개인정보 | 프로젝트 `title`, 챕터 `title`, `metadata.author`, 원래 파일 이름은 구조화 로그 전에 CR/LF 제거. 챕터 `doc` 내용은 민감 개인정보로 분류해 로그, Sentry breadcrumb, 오류 추적 페이로드에 절대 넣지 않음. |
-| 공급망 | `epubcheck.jar`, `fast-xml-parser`, `yauzl`, `yazl`, `DOMPurify`, `@vercel/blob`, `convex`, `@convex-dev/auth`, ProseMirror 패키지는 lockfile 로 고정. Renovate 는 보안 업데이트만 자동 머지, 메이저 업그레이드는 PR 리뷰. `epubcheck` jar 와 JRE 의 sha256 을 레포에 커밋하고 Sandbox 스냅샷을 만들 때 검증(ADR-0025). |
+| 공급망 | `epubcheck.jar`, `fast-xml-parser`, `yauzl`, `yazl`, `DOMPurify`, `@vercel/blob`, `convex`, `@convex-dev/auth`, ProseMirror 패키지는 lockfile 로 고정. Renovate 는 보안 업데이트만 자동 머지, 메이저 업그레이드는 PR 리뷰. `epubcheck` 와 JRE 의 sha256 을 레포에 커밋하고, 받을 때와 돌리기 전, Sandbox 스냅샷을 만들 때 검증(ADR-0025). |
 
 ---
 
@@ -682,7 +682,7 @@ ADR-0011 의 요약.
 | 종단 간 | Playwright(chromium + webkit) | (1) 빈 프로젝트 → 타이핑 → 내보내기가 Calibre 에서 열림. (2) 가져오기 → 편집 → 다시 내보내기 왕복. (3) 편집 중 탭 닫기(`context.close({force:true})`) → 다시 열기 → 복구 제안. Playwright 는 제안 배선만 보고 판단 로직은 `shouldOfferRestore` Vitest 단위 테스트가 본다(§9.2 결정표). |
 | 시각 회귀(미리보기 iframe) | Playwright + Chromatic/Percy | 픽스처 챕터마다 미리보기 렌더 스냅샷. HTML diff 로 못 잡는 직렬화기·스타일 표류를 잡음. |
 | 접근성 | 편집기와 미리보기 iframe 안의 axe-core | **편집기 화면**: CI 의 WCAG 2.1 AA 게이트(AA 위반이면 빌드 실패). `axe-allowlist.json` 항목은 PR 에 근거 필요. **미리보기 iframe**: AA 문서 규칙만(제목 순서, 이미지 alt 유무, 루비 `<rt>`/`<rb>` 의미, 언어 속성). 미리보기는 작가 내용을 렌더하므로 편집기 크롬은 범위 밖. |
-| 유효성(외부) | epubcheck CLI(고정 버전) | `epubcheck.jar` 를 고정 major.minor 로 레포에 커밋(현재 목표 5.x). 모든 내보내기 테스트가 오류 0 을 단언. 기대 경고는 `KNOWN_WARNINGS.md` 에 `{rule_id, fixture, reason}` 으로 둠. 추가하려면 PR 근거 필요, epubcheck 업그레이드는 의도된 변경으로 결정 기록. 호출당 60 s 시간 제한. |
+| 유효성(외부) | epubcheck CLI(고정 버전) | 버전과 sha256 은 `packages/epub-validate/src/toolchain.ts` 에 고정하고, 파일은 공식 배포처에서 받아 확인한다(ADR-0025). JRE 도 같다. 설치하지 않으면 테스트가 실패하며 설치 명령을 알려 준다. 모든 내보내기 테스트가 오류 0 을 단언. 기대 경고는 `KNOWN_WARNINGS.md` 에 `{rule_id, fixture, reason}` 으로 둠. 추가하려면 PR 근거 필요, epubcheck 업그레이드는 의도된 변경으로 결정 기록. 호출당 60 s 시간 제한. 시간을 넘기거나 보고서가 망가지면 이슈가 아니라 실행 실패다. |
 | 성능 예산 | Vitest 성능 하니스 + 전용 셀프호스트 러너 | `docs/REQUIREMENTS.md` §8 의 세 p95 목표. N ≥ 30회, 가운데 80% 절사 평균 보고, 기준선은 `main` 의 7일 이동 중앙값. 게이트는 **두 조건**. `p95 > 절대 예산` **그리고** `중앙값 > 기준선의 1.2배`. 한 조건만 넘으면 CI 를 실패시키지 않음(잡음 깜빡임 방지). 걸리면 PR 에 `perf-regression` 라벨을 달고 소유자 확인이 붙을 때까지 머지 차단. |
 | 소프트 삭제 수명주기 | Vitest + `convex-test` | (a) 소프트 삭제된 프로젝트는 라이브러리 목록과 모든 함수에서 숨음. (b) 휴지통 목록에서 보임. (c) 복원하면 챕터까지 그대로 돌아옴. (d) 30일 뒤 정리 작업이 모든 행과 파일을 지움(목록 대조 검사). Blob 이 실패하는 동안에는 프로젝트 행이 남고, 되살아나면 끝까지 지움. (e) 도중에 멈춘 영구 삭제가 다음 실행에서 끝남. |
 | 리더 앱 스모크 | 릴리스 때 수동 | 샘플 내보내기가 Apple Books, Calibre, Google Play Books 에서 깨끗이 열림. 릴리스 체크리스트로 추적. |
