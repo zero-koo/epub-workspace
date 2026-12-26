@@ -7,7 +7,7 @@ import { chapterDocs } from "../src/testing.js";
 /**
  * 문서의 뜻. `normalize` 를 쓰지 않고 따로 정한다.
  *
- * 글자마다 어떤 마크가 덮는지만 적는다. 텍스트를 어디서 나눴는지, 마크의 순서, 줄바꿈의 마크는 나타나지 않는다.
+ * 글자마다 어떤 마크가 덮는지만 적는다. 텍스트를 어디서 나눴는지, 마크의 순서는 나타나지 않는다.
  */
 function meaning(node: ChapterNode): unknown {
   if (node.type === "text") {
@@ -46,7 +46,7 @@ function rewrite(doc: ChapterDoc, choices: readonly number[]): ChapterDoc {
   };
   const inline = (node: Inline): Inline[] => {
     if (node.type === "hard_break") {
-      return [pick(2) === 0 ? { type: "hard_break" } : { ...node, marks: [{ type: "bold" }] }];
+      return [node];
     }
     const characters = Array.from(node.text);
     const at = pick(characters.length + 1);
@@ -109,7 +109,7 @@ describe("normalize", () => {
     );
   });
 
-  it("나뉜 텍스트를 잇고, 마크를 늘 같은 순서로 두고, 줄바꿈의 마크와 빈 배열을 뺀다", () => {
+  it("나뉜 텍스트를 잇고, 마크를 늘 같은 순서로 두고, 빈 배열을 뺀다", () => {
     const doc: ChapterDoc = {
       type: "doc",
       content: [
@@ -118,7 +118,7 @@ describe("normalize", () => {
           content: [
             { type: "text", text: "가", marks: [{ type: "italic" }, { type: "bold" }] },
             { type: "text", text: "나", marks: [{ type: "bold" }, { type: "italic" }] },
-            { type: "hard_break", marks: [{ type: "bold" }] },
+            { type: "hard_break" },
             { type: "text", text: "다", marks: [] },
           ],
         },

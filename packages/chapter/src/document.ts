@@ -21,10 +21,9 @@ export interface Text {
   text: string;
 }
 
-/** 마크는 뜻이 없다. 편집기가 선택 영역에 마크를 씌우면 그 안의 줄바꿈에도 붙어서 받는다. */
+/** 편집기는 줄바꿈에도 마크를 붙이지만 뜻이 없어 `validateShape` 가 뺀다. */
 export interface HardBreak {
   type: "hard_break";
-  marks?: readonly Mark[];
 }
 
 export type Inline = Text | HardBreak;
@@ -47,18 +46,18 @@ export interface HorizontalRule {
 
 export interface Blockquote {
   type: "blockquote";
-  content: readonly Block[];
+  content: Blocks;
 }
 
 export interface OrderedList {
   type: "ordered_list";
   attrs: { start: number };
-  content: readonly ListItem[];
+  content: readonly [ListItem, ...ListItem[]];
 }
 
 export interface BulletList {
   type: "bullet_list";
-  content: readonly ListItem[];
+  content: readonly [ListItem, ...ListItem[]];
 }
 
 export interface ListItem {
@@ -76,16 +75,19 @@ export interface Image {
 export type Block =
   Paragraph | Heading | HorizontalRule | Blockquote | OrderedList | BulletList | Image;
 
+/** 하나 이상의 블록. */
+export type Blocks = readonly [Block, ...Block[]];
+
 export interface FootnoteBlock {
   type: "footnote_block";
   attrs: { id: string };
-  content: readonly Block[];
+  content: Blocks;
 }
 
 export interface ChapterDoc {
   type: "doc";
-  /** 블록이 하나 이상 오고, 각주 블록은 모두 그 뒤에 온다. */
-  content: readonly (Block | FootnoteBlock)[];
+  /** 각주 블록은 모두 블록 뒤에 온다. 타입은 첫 자식이 블록인 것까지만 나타낸다. */
+  content: readonly [Block, ...(Block | FootnoteBlock)[]];
 }
 
 export type ChapterNode = ChapterDoc | Block | ListItem | FootnoteBlock | Inline;

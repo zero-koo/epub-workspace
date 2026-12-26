@@ -71,6 +71,23 @@ describe("TipTap 스키마", () => {
     );
   });
 
+  it("각주를 줄바꿈까지 씌웠다가 글자와 각주 블록을 지워도 저장할 수 있다", () => {
+    const footnote = schema.mark("footnote", { id: "n1" });
+    const node = schema.node("doc", null, [
+      schema.node("paragraph", null, [schema.text("1"), schema.node("hard_break")]),
+      schema.node("footnote_block", { id: "n1" }, [schema.node("paragraph")]),
+    ]);
+    const { doc } = new Transform(node)
+      .addMark(1, 3, footnote)
+      .delete(4, node.content.size)
+      .delete(1, 2);
+    expect(plain(doc.toJSON()).content[0].content[0].marks).toHaveLength(1);
+    expect(plain(validateShape(doc.toJSON()))).toEqual({
+      type: "doc",
+      content: [{ type: "paragraph", content: [{ type: "hard_break" }] }],
+    });
+  });
+
   it("씌운 마크는 줄바꿈에도 붙고, 링크는 각주를 밀어낸다", () => {
     const footnote = schema.mark("footnote", { id: "n1" });
     const node = schema.node("doc", null, [

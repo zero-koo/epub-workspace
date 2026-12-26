@@ -58,7 +58,6 @@ describe("받는 문서", () => {
     ["빈 챕터", doc({ type: "paragraph" })],
     ["캡션 없는 이미지", doc(image({ src: "a1", alt: "" }))],
     ["마크가 든 캡션", doc(image({ src: "a1", alt: "성" }, text("성", { type: "bold" })))],
-    ["마크가 붙은 줄바꿈", doc(paragraph({ type: "hard_break", marks: [{ type: "bold" }] }))],
     [
       "인용과 목록이 든 각주",
       doc(
@@ -68,12 +67,19 @@ describe("받는 문서", () => {
     ],
     [
       "한 각주를 두 번 가리키는 참조",
-      doc(paragraph(text("1", footnote("n1")), text("1", footnote("n1"))), footnoteBlock("n1")),
+      doc(
+        paragraph(text("1", footnote("n1")), text("가"), text("1", footnote("n1"))),
+        footnoteBlock("n1"),
+      ),
     ],
     ["참조가 없는 각주 블록", doc(paragraph(), footnoteBlock("n1"))],
     [
       "0부터 세는 목록",
       doc({ type: "ordered_list", attrs: { start: 0 }, content: [item(paragraph())] }),
+    ],
+    [
+      "가장 작은 목록 번호",
+      doc({ type: "ordered_list", attrs: { start: -2_147_483_648 }, content: [item(paragraph())] }),
     ],
     ["대문자 스킴", doc(paragraph(text("가", link("HTTPS://example.com"))))],
     ["메일 주소", doc(paragraph(text("가", link("mailto:a@example.com"))))],
@@ -201,6 +207,7 @@ describe("스키마", () => {
 
 describe("링크", () => {
   it.each([
+    "httpſ://example.com",
     "javascript:alert(1)",
     "JavaScript:alert(1)",
     " https://example.com",
@@ -380,7 +387,28 @@ describe("유니코드", () => {
   });
 });
 
+describe("줄바꿈", () => {
+  it("붙은 마크를 뺀다", () => {
+    const given = doc(
+      paragraph(text("가"), { type: "hard_break", marks: [{ type: "bold" }, footnote("n1")] }),
+    );
+    expect(JSON.parse(JSON.stringify(validateShape(given)))).toEqual(
+      withoutEmpty(doc(paragraph(text("가"), { type: "hard_break" }))),
+    );
+  });
+
+  it("모르는 마크는 거절한다", () => {
+    const given = doc(paragraph({ type: "hard_break", marks: [{ type: "code" }] }));
+    expect(failureOf(() => validateShape(given)).code).toBe("unknown-mark");
+  });
+});
+
 describe("각주", () => {
+  it("사라지는 빈 텍스트의 참조는 세지 않는다", () => {
+    const given = doc(paragraph(text("\u0001", footnote("n1"))));
+    expect(JSON.stringify(validateShape(given))).toBe(JSON.stringify(doc({ type: "paragraph" })));
+  });
+
   it("블록이 없는 참조는 그 자리를 알리며 거절한다", () => {
     const given = doc(
       paragraph(text("1", footnote("n1"))),

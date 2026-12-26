@@ -41,8 +41,8 @@ describe("가짜 v2, v3 을 가진 사슬", () => {
   });
 
   it("문서의 버전부터 차례로 지나간다", () => {
-    expect(Object.keys(migrate(doc, 1))).toEqual(["type", "content", "v2", "v3"]);
-    expect(Object.keys(migrate(doc, 2))).toEqual(["type", "content", "v3"]);
+    expect(Object.keys(migrate(doc, 1) as object)).toEqual(["type", "content", "v2", "v3"]);
+    expect(Object.keys(migrate(doc, 2) as object)).toEqual(["type", "content", "v3"]);
     expect(migrate(doc, 3)).toBe(doc);
   });
 

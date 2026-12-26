@@ -1,4 +1,4 @@
-import type { ChapterDoc, ChapterNode, Mark, Text } from "./document.js";
+import type { Block, ChapterDoc, ChapterNode, Mark, Text } from "./document.js";
 import { ChapterError } from "./error.js";
 
 // 상한은 docs/REQUIREMENTS.md §7.2 의 「챕터 문서」다. 서로 다른 이미지 수는 에셋을 조회하는 쪽이 센다.
@@ -16,7 +16,7 @@ const PROTOTYPE_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor",
 const LONE_SURROGATE = /\p{Surrogate}/u;
 /** XML 1.0 의 `Char` 가 아닌 글자. EPUB 에 적을 방법이 없다. */
 const NOT_XML = /[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu;
-const LINK = /^(?:https?:|mailto:)/iu;
+const LINK = /^(?:https?:|mailto:)/u;
 /** 그대로 XHTML 의 `id` 와 주소의 `#` 뒤에 쓸 수 있다. */
 const FOOTNOTE_ID = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u;
 
@@ -26,16 +26,16 @@ type AttrRule = (value: unknown) => boolean;
 const isFilled: AttrRule = (value) => typeof value === "string" && value !== "";
 const isFootnoteId: AttrRule = (value) => typeof value === "string" && FOOTNOTE_ID.test(value);
 
-const BLOCKS: ReadonlySet<NodeType> = new Set([
-  "paragraph",
-  "heading",
-  "horizontal_rule",
-  "blockquote",
-  "ordered_list",
-  "bullet_list",
-  "image",
-] as const);
-const isBlock = (type: NodeType) => BLOCKS.has(type);
+const BLOCKS: Record<Block["type"], true> = {
+  paragraph: true,
+  heading: true,
+  horizontal_rule: true,
+  blockquote: true,
+  ordered_list: true,
+  bullet_list: true,
+  image: true,
+};
+const isBlock = (type: NodeType) => Object.hasOwn(BLOCKS, type);
 
 type ContentRule = (types: readonly NodeType[]) => boolean;
 
@@ -67,7 +67,10 @@ const NODES: Record<Exclude<NodeType, "text">, NodeRule> = {
   blockquote: { content: blocks },
   ordered_list: {
     attrs: {
-      start: (value) => Number.isInteger(value) && Math.abs(value as number) <= MAX_LIST_START,
+      start: (value) =>
+        Number.isInteger(value) &&
+        (value as number) >= -MAX_LIST_START - 1 &&
+        (value as number) <= MAX_LIST_START,
     },
     content: listItems,
   },
@@ -103,7 +106,7 @@ interface Found {
 
 type Fields = Record<string, unknown>;
 
-/** 저장하거나 받은 문자열을 `validateShape` 로 검사한다. 너무 큰 본문은 풀지 않는다. */
+/** 편집기가 보낸 문자열을 `validateShape` 로 검사한다. 너무 큰 본문은 풀지 않는다. */
 export function parseChapter(json: string): ChapterDoc {
   checkSize(json);
   let value: unknown;
@@ -168,14 +171,15 @@ function readNode(value: unknown, path: readonly number[], found: Found): Chapte
   if (type === "footnote_block") {
     addFootnote(attrs?.id as string, path, found);
   }
-  const marks = type === "hard_break" ? readMarks(rest.marks, path, found) : [];
+  // 편집기는 선택 영역의 줄바꿈에도 마크를 붙인다. 뜻이 없으므로 모양만 보고 뺀다.
+  readMarks(rest.marks, path);
   const content = readArray(rest.content, path).flatMap(
     (child, index) => readNode(child, [...path, index], found) ?? [],
   );
   if (!rule.content(content.map((child) => child.type))) {
     throw new ChapterError("invalid-content", path);
   }
-  return record<ChapterNode>({ type, attrs, marks: filled(marks), content: filled(content) });
+  return record<ChapterNode>({ type, attrs, content: filled(content) });
 }
 
 function readText(
@@ -187,25 +191,25 @@ function readText(
     throw new ChapterError("invalid-node", path);
   }
   const written = readString(text, path);
-  const read = readMarks(marks, path, found);
+  const read = readMarks(marks, path);
   if (written === "") {
     return;
   }
   found.characters += Array.from(written).length;
+  for (const mark of read) {
+    if (mark.type === "footnote") {
+      found.references.push({ id: mark.attrs.id, path });
+    }
+  }
   return record<Text>({ type: "text", marks: filled(read), text: written });
 }
 
-function readMarks(value: unknown, path: readonly number[], found: Found): Mark[] {
+function readMarks(value: unknown, path: readonly number[]): Mark[] {
   const marks = readArray(value, path).map((mark) => readMark(mark, path));
   const types = new Set(marks.map(({ type }) => type));
   // 링크와 각주는 둘 다 `<a>` 가 된다. `<a>` 안에는 `<a>` 를 넣을 수 없다.
   if (types.size < marks.length || (types.has("link") && types.has("footnote"))) {
     throw new ChapterError("conflicting-marks", path);
-  }
-  for (const mark of marks) {
-    if (mark.type === "footnote") {
-      found.references.push({ id: mark.attrs.id, path });
-    }
   }
   return marks;
 }
@@ -216,7 +220,7 @@ function readMark(value: unknown, path: readonly number[]): Mark {
     throw new ChapterError(typeof type === "string" ? "unknown-mark" : "invalid-node", path);
   }
   const mark = record<Mark>({ type, attrs: readAttrs(attrs, MARKS[type], path) });
-  if (mark.type === "link" && !LINK.test(mark.attrs.href)) {
+  if (mark.type === "link" && !LINK.test(mark.attrs.href.toLowerCase())) {
     throw new ChapterError("forbidden-link", path);
   }
   return mark;

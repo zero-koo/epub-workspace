@@ -19,6 +19,7 @@ import {
 } from "fast-check";
 import type {
   Block,
+  Blocks,
   ChapterDoc,
   FootnoteBlock,
   Inline,
@@ -66,7 +67,8 @@ const href = oneof(
 
 const footnoteId = stringMatching(FOOTNOTE_ID);
 
-const listOf = <T>(item: Arbitrary<T>) => array(item, { minLength: 1, maxLength: 3 });
+const listOf = <T>(item: Arbitrary<T>): Arbitrary<[T, ...T[]]> =>
+  tuple(item, array(item, { maxLength: 2 })).map(([first, rest]) => [first, ...rest]);
 
 const marksWith = (ids: readonly string[]): Arbitrary<Mark[]> =>
   tuple(
@@ -89,15 +91,21 @@ const marksWith = (ids: readonly string[]): Arbitrary<Mark[]> =>
     .map(([plain, ruby, anchor]) => [...plain, ruby, anchor].filter((mark) => mark !== null))
     .chain((marks) => shuffledSubarray(marks, { minLength: marks.length }));
 
-function blocksWith(ids: readonly string[]): Arbitrary<Block[]> {
+function blocksWith(ids: readonly string[]): Arbitrary<Blocks> {
   const marks = marksWith(ids);
   const inlines: Arbitrary<Inline[]> = array(
     oneof(
-      { weight: 4, arbitrary: record({ type: constant("text"), marks, text }) },
-      { weight: 1, arbitrary: record({ type: constant("hard_break"), marks }) },
+      {
+        weight: 4,
+        arbitrary: tuple(marks, array(text, { minLength: 1, maxLength: 2 })).map(
+          ([shared, parts]) =>
+            parts.map((part): Inline => ({ type: "text", marks: shared, text: part })),
+        ),
+      },
+      { weight: 1, arbitrary: constant<Inline[]>([{ type: "hard_break" }]) },
     ),
     { maxLength: 5 },
-  );
+  ).map((groups) => groups.flat());
   const paragraph: Arbitrary<Paragraph> = record({
     type: constant("paragraph"),
     content: inlines,
@@ -155,7 +163,7 @@ function blocksWith(ids: readonly string[]): Arbitrary<Block[]> {
 }
 
 /**
- * `validateShape` 를 통과하는 문서. 정규형은 아니다. 마크의 순서가 섞이고, 나뉜 텍스트, 빈 배열, 마크가 붙은 줄바꿈이 있다.
+ * `validateShape` 를 통과하는 문서. 정규형은 아니다. 마크의 순서가 섞이고, 나뉜 텍스트와 빈 배열이 있다.
  *
  * 글자에는 `\r` 과 정규화하지 않은 한글이 들어 있다.
  */

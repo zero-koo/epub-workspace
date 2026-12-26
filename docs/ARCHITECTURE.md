@@ -86,8 +86,8 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 | `nav-writer` | Vercel | 목차 → `nav.xhtml`(랜드마크 포함). |
 | `epub-zip` | Vercel | 파일 사전 → `.epub` Buffer. `mimetype` 이 첫 항목, STORED, extra field 없음, 나머지는 DEFLATE. ZIP 배치 불변식을 소유한다. |
 | `epub-validate` | 격리 러너 | 고정 버전 epubcheck jar 를 `.epub` 에 돌려 구조화된 이슈를 돌려준다. 자격 증명도 외부 네트워크도 없는 Vercel Sandbox 에서 돈다(ADR-0012, ADR-0025). |
-| `chapter-codec` | 브라우저, Vercel, Convex | ProseMirror JSON ↔ EPUB XHTML. 브라우저 미리보기와 서버 내보내기가 함께 쓴다. 순수하며 `{ parseXML, serializeXML }` 어댑터를 주입받는다. 왕복 테스트용 정규화기 `normalize(doc)` 와 순수 모양 검사 `validateShape(doc)` 를 내보낸다. Convex 는 `validateShape` 만 쓴다. |
-| `chapter-migrations` | 브라우저, Vercel, Convex | `docSchemaVersion` v1 → v2 → … 앞으로 가는 이전 사슬(ADR-0015). |
+| `chapter-codec` | 브라우저, Vercel, Convex | ProseMirror JSON ↔ EPUB XHTML. 브라우저 미리보기와 서버 내보내기가 함께 쓴다. 순수하며 `{ parseXML, serializeXML }` 어댑터를 주입받는다. `packages/chapter` 에 있고, 이 패키지가 문서 타입(§5.4), 왕복 테스트용 정규화기 `normalize(doc)`, 순수 모양 검사 `validateShape(value)`(§9.3)도 내보낸다. Convex 는 모양 검사만 쓴다. |
+| `chapter-migrations` | 브라우저, Vercel, Convex | `docSchemaVersion` v1 → v2 → … 앞으로 가는 이전 사슬(ADR-0015). `packages/chapter` 에 있다. |
 | `xml-adapter` | 브라우저, Vercel | 두 구현. `node-xml-adapter`(`fast-xml-parser`, `ignoreDeclaration: true`, `processEntities: false`, DTD 없음)와 `browser-xml-adapter`(`DOMParser`/`XMLSerializer`). 둘 다 `{ parseXML, serializeXML, canonicalizeXHTML }` 를 내보낸다. |
 | `owner` | Convex | 소유자 module. `ownerQuery`, `ownerMutation`, `ownerAction`, `getOwned`, `getOwnedTrashedProject`, 그리고 `ownerAction` 이 부르는 단계를 선언하는 `internalOwnerQuery`, `internalOwnerMutation`(ADR-0019). 신원을 읽는 유일한 곳. |
 | `blob-store` | Convex(Node 런타임) | `@vercel/blob` 을 부르는 유일한 곳(ADR-0020). `"use node"` 파일은 다른 런타임에서 import 할 수 없으므로 모두 내부 action 이다. `signPuts`, `signGets`, `heads`, `sniff`, `del` 은 여러 개를 한 번에 받고, `list` 는 한 쪽씩 준다. `sniff` 는 앞 1 MB 를 읽어 형식과 화소 수만 돌려준다. 그 값을 받아들일지는 부르는 쪽이 정한다. 비즈니스 로직이 없고, 테스트는 메모리에서 도는 가짜로 바꿔 끼운다. |
@@ -326,7 +326,7 @@ auditLog                                       -- 추가만 하는 운영 감사
 | `hard_break` | | 없음 |
 | `text` | (`text` 키에 글자) | 없음 |
 
-블록은 `paragraph`, `heading`, `horizontal_rule`, `blockquote`, `ordered_list`, `bullet_list`, `image` 다. 인라인은 `text` 와 `hard_break` 이고 마크는 여기에만 붙는다.
+블록은 `paragraph`, `heading`, `horizontal_rule`, `blockquote`, `ordered_list`, `bullet_list`, `image` 다. 인라인은 `text` 와 `hard_break` 이고 마크는 `text` 에만 붙는다.
 
 | 마크 | 속성 | 뜻 |
 |---|---|---|
@@ -345,11 +345,14 @@ auditLog                                       -- 추가만 하는 운영 감사
 - **`footnote_block` 의 `id` 는 `[A-Za-z][A-Za-z0-9_-]{0,63}` 이고 문서 안에서 하나뿐이다.** 그대로 XHTML 의 `id` 로 쓴다. 가져올 때 맞지 않는 id 는 바꿔 적는다. 참조가 없는 블록은 받는다. 작가가 참조 표시만 지운 순간에도 저장돼야 한다. 한 블록을 여러 번 가리켜도 된다.
 - **각주에는 문단 말고도 블록이 모두 들어간다.** 인용이나 목록이 든 각주를 가져올 때 낮추지 않는다. 각주 안에 각주 블록은 들어가지 않는다.
 - **목록 항목은 문단으로 시작한다.** ProseMirror 의 목록 명령이 이 모양을 전제로 한다. `<li>` 가 다른 것으로 시작하면 가져올 때 빈 문단을 앞에 둔다.
-- **줄바꿈에 붙은 마크는 받지만 뜻이 없다.** ProseMirror 는 선택 영역에 마크를 씌울 때 그 안의 줄바꿈에도 붙인다. 거절하면 평범한 편집이 저장되지 않는다.
+- **줄바꿈에 붙은 마크는 받아서 뺀다.** ProseMirror 는 선택 영역에 마크를 씌울 때 그 안의 줄바꿈에도 붙인다. 거절하면 평범한 편집이 저장되지 않고, 남겨 두면 글자를 지운 뒤 줄바꿈에만 남은 각주 마크가 저장을 막는다.
+- **줄바꿈은 루비를 끊는다.** 줄바꿈 양쪽의 루비는 읽기가 같아도 둘이고 읽기가 두 번 나온다. 그래서 편집기는 줄바꿈을 넘는 선택에 루비를 씌우지 않는다. 가져올 때 `<ruby>` 안의 `<br/>` 은 빼고 루비 하나로 읽는다.
+- **각주의 짝은 편집기가 맞춘다.** 각주 블록을 지우면 그것을 가리키는 마크도 지우고, 붙여 넣은 각주 블록에는 새 `id` 를 준다. 그러지 않으면 §9.3 이 저장을 거절한다.
+- **링크의 주소가 올바른지는 저장할 때 보지 않는다.** 스킴만 본다. 주소를 적는 도중에도 저장돼야 한다. 내보낼 때 URL 로 읽히지 않는 주소는 링크를 빼고 글자를 남긴다.
 
 TipTap 의 기본 확장은 이 표에 없는 속성을 더한다(`orderedList` 의 `type`, `image` 의 `title`, `link` 의 `target` 등). 이름도 다르다(`hardBreak`, `strike`). 편집기는 표와 같은 확장을 따로 정의한다. `packages/chapter/tests/tiptap.test.ts` 에 이 표와 같은 TipTap 스키마가 있고, 생성한 문서가 그 스키마에 들어갔다 나와도 그대로임을 확인한다.
 
-**뜻이 같은 문서.** `normalize` 는 뜻이 같은 두 문서를 같은 JSON 으로 만든다. 다음만 다르면 뜻이 같다. 마크가 같은 이웃 텍스트를 어디서 나눴는지, 마크와 속성의 순서, 빈 `content` 와 `marks` 를 적었는지, 줄바꿈에 붙은 마크. 공백과 글자의 유니코드 정규형은 건드리지 않는다.
+**뜻이 같은 문서.** `normalize` 는 뜻이 같은 두 문서를 같은 JSON 으로 만든다. 다음만 다르면 뜻이 같다. 마크가 같은 이웃 텍스트를 어디서 나눴는지, 마크와 속성의 순서, 빈 `content` 와 `marks` 를 적었는지. 공백과 글자의 유니코드 정규형은 건드리지 않는다.
 
 **MVP 에서 뺀 것**: 표, 코드 블록, 임베디드 비디오·오디오, 원시 HTML, 사용자 CSS 클래스.
 
@@ -362,7 +365,7 @@ TipTap 의 기본 확장은 이 표에 없는 속성을 더한다(`orderedList` 
 
 ### 5.6 문서 크기 상한과 미래의 분할
 
-- 챕터 본문 하나는 **직렬화 JSON UTF-8 1 000 000바이트, 텍스트 250 000자(약 5만 단어), 서로 다른 이미지 500장** 이 상한이다. 이미지 수는 `validateReferences` 가, 나머지는 `chapter-codec.validateShape()` 가 집행한다(§9.3). 넘으면 저장을 거절하고 UI 가 챕터를 나누라고 안내한다.
+- 챕터 본문 하나는 **직렬화 JSON UTF-8 1 000 000바이트, 텍스트 250 000자(약 5만 단어), 서로 다른 이미지 500장** 이 상한이다. 이미지 수는 `validateReferences` 가, 나머지는 `validateShape` 가 집행한다(§9.3). 넘으면 저장을 거절하고 UI 가 챕터를 나누라고 안내한다.
 - 바이트 상한은 Convex 문서 한도(1 MiB)에서 나왔다(ADR-0018). 웹소설 한 화는 20~25 KB 라 약 40배 여유가 있다.
 - 25만 자를 한글로 채우면 40자 문단에서 약 1.12 MB, 100자 문단에서 약 0.90 MB 다(계산값). 문단이 짧은 글은 바이트 상한에 먼저 닿는다.
 - 1 000 챕터 프로젝트의 현재 본문은 약 25 MB 다. 한 트랜잭션(16 MiB)으로 읽을 수 없으므로 책 전체를 다루는 코드는 언제나 나눠 읽는다.

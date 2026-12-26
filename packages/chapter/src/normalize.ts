@@ -1,4 +1,4 @@
-import type { ChapterDoc, ChapterNode, Inline, Mark, Text } from "./document.js";
+import type { ChapterDoc, ChapterNode, Mark, Text } from "./document.js";
 
 /** 마크의 순서에는 뜻이 없다. 편집기의 스키마도 이 순서로 등록하면 저장된 문서와 순서가 같다. */
 const MARK_ORDER: Record<Mark["type"], number> = {
@@ -21,9 +21,6 @@ export const normalize = (doc: ChapterDoc): ChapterDoc => normalizeNode(doc) as 
 function normalizeNode(node: ChapterNode): ChapterNode {
   if (node.type === "text") {
     return normalizeText(node);
-  }
-  if (node.type === "hard_break") {
-    return { type: "hard_break" };
   }
   const children = "content" in node ? (node.content ?? []) : [];
   const content = mergeTexts(children.map(normalizeNode));
@@ -58,7 +55,7 @@ function mergeTexts(nodes: readonly ChapterNode[]): ChapterNode[] {
   return merged;
 }
 
-const sameMarks = (a: Inline, b: Inline) => JSON.stringify(a.marks) === JSON.stringify(b.marks);
+const sameMarks = (a: Text, b: Text) => JSON.stringify(a.marks) === JSON.stringify(b.marks);
 
 const sortKeys = (attrs: object) =>
   Object.fromEntries(Object.entries(attrs).toSorted(([a], [b]) => (a < b ? -1 : 1)));
