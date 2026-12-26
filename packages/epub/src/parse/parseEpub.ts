@@ -26,6 +26,9 @@ export interface ParsedEpub {
   omittedWarnings: number;
 }
 
+/** 압축 업로드의 상한(docs/REQUIREMENTS.md §7.2). 올리기 주소도 막지만, 파일을 메모리에서 푸는 곳이라 한 번 더 본다. */
+const MAX_FILE_BYTES = 80_000_000;
+
 /**
  * 믿을 수 없는 `.epub` 을 책으로 읽는다. 저장도 네트워크 요청도 하지 않는다. 규칙은 docs/ARCHITECTURE.md §7.2 에 있다.
  *
@@ -35,6 +38,9 @@ export interface ParsedEpub {
  * 제목은 책에 없으면 빈 글자다. 길이 상한은 저장하는 쪽이 본다.
  */
 export async function parseEpub(bytes: Uint8Array): Promise<ParsedEpub> {
+  if (bytes.length > MAX_FILE_BYTES) {
+    throw new EpubError("file-too-large");
+  }
   const archive = new Archive(await readZip(bytes));
   const packageFile = findPackage(archive);
   const obfuscated = findObfuscated(archive);

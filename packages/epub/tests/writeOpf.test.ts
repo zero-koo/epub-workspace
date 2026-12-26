@@ -1,7 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { openToolchain, validateEpub } from "@epub/epub-validate";
+import { checkFixture } from "@epub/epub-validate/testing";
 import {
   array,
   assert,
@@ -226,18 +223,7 @@ describe("쓴 결과", () => {
       { path: "OEBPS/img/표지.png", data: png },
       ...chapters(2).map((path) => ({ path, data: page("화", "<p>본문</p>") })),
     ]);
-    const folder = await mkdtemp(join(tmpdir(), "opf-test-"));
-    try {
-      const path = join(folder, "book.epub");
-      await writeFile(path, epub);
-      expect(await validateEpub(await openToolchain(), path)).toEqual({
-        status: "checked",
-        issues: [],
-        omittedIssues: 0,
-      });
-    } finally {
-      await rm(folder, { recursive: true, force: true });
-    }
+    expect(await checkFixture("opf.epub", epub)).toEqual([]);
   });
 });
 

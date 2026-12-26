@@ -1,6 +1,7 @@
 {
   "files": [],
   "references": [
+    { "path": "./fixtures" },
     { "path": "./packages/backend" },
     { "path": "./packages/chapter" },
     { "path": "./packages/epub" },

@@ -53,7 +53,7 @@ export interface ChapterFile {
 
 export interface ImportedChapter {
   doc: ChapterDoc;
-  /** `<title>` 의 글. 없거나 비었으면 `undefined` 다. */
+  /** `<title>` 의 글. 없거나 비었으면 `undefined`, `writeChapter` 가 제목 없는 챕터라고 적은 것이면 빈 글자다. */
   title: string | undefined;
   warnings: ImportWarning[];
 }
@@ -152,7 +152,7 @@ const readHead: Reader = (head, context) => {
   for (const child of childElements(head)) {
     if (child.name === "title") {
       const title = collapse(textOf(child)).trim();
-      context.chapter.title = title === "" || title === UNTITLED ? undefined : title;
+      context.chapter.title = title === UNTITLED ? "" : title || undefined;
     } else if (child.name === "script") {
       warn("script-removed", context);
     }

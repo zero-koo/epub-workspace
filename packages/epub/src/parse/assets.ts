@@ -1,3 +1,5 @@
+// biome-ignore-all lint/correctness/noNodejsModules: EPUB 을 읽는 작업자는 Node 에서 돈다(ADR-0021).
+import { Buffer } from "node:buffer";
 import type { BookAsset } from "../book.js";
 import type { ManifestItem } from "../opf/packageFiles.js";
 import type { OpfContents } from "../opf/read.js";
@@ -14,6 +16,23 @@ const IMAGES: ReadonlyMap<string, string> = new Map([
   ),
   ["image/jpg", "image/jpeg"],
 ]);
+
+/** 형식마다 파일이 시작하는 바이트를 16진수로 적은 것. */
+const SIGNATURES: readonly (readonly [mediaType: string, start: RegExp])[] = [
+  ["image/png", /^89504e470d0a1a0a/u],
+  ["image/jpeg", /^ffd8ff/u],
+  ["image/webp", /^52494646.{8}57454250/u],
+  ["image/gif", /^474946383[79]61/u],
+];
+
+/**
+ * 매니페스트의 형식보다 바이트를 먼저 믿는다. JPEG 을 `.png` 로 적은 책이 있고, 그대로 두면 내보낸 책이 epubcheck 오류를 낸다.
+ * 앞부분을 모르는 파일은 적힌 형식을 따른다.
+ */
+function imageType(data: Uint8Array, declared: string): string {
+  const start = Buffer.from(data.subarray(0, 12)).toString("hex");
+  return SIGNATURES.find(([, signature]) => signature.test(start))?.[0] ?? declared;
+}
 
 const DOCUMENTS: ReadonlySet<string> = new Set([
   "application/xhtml+xml",
@@ -61,9 +80,10 @@ export function readAssets(archive: Archive, opf: OpfContents, obfuscated: Obfus
     if (!file) {
       return;
     }
-    const image = IMAGES.get(mediaType);
-    if (image !== undefined) {
+    const declared = IMAGES.get(mediaType);
+    if (declared !== undefined) {
       const { data } = file;
+      const image = imageType(data, declared);
       return {
         id: file.path,
         data,

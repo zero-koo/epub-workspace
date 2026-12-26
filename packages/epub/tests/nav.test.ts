@@ -1,12 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import {
-  assertNoUnexpectedIssues,
-  openToolchain,
-  readKnownWarnings,
-  validateEpub,
-} from "@epub/epub-validate";
+import { checkFixture } from "@epub/epub-validate/testing";
 import { attributeOf, childElements, NS, textOf, type XmlElement } from "@epub/xml";
 import { nodeXmlAdapter } from "@epub/xml/node";
 import { array, assert, constantFrom, letrec, option, property, record, string } from "fast-check";
@@ -305,9 +297,14 @@ describe("제목", () => {
     ["ko-KR", "제목 없음"],
     ["en", "Untitled"],
     ["kok", "Untitled"],
-  ])("언어가 %s 인 책의 빈 제목은 「%s」 로 쓴다", (language, expected) => {
+  ])("언어가 %s 인 책의 빈 제목은 「%s」 로 쓰고, 다시 읽으면 비어 있다", (language, expected) => {
     const xml = writeToc([link(" ", C1)], language);
-    expect(readToc({ path: NAV_PATH, xml }, SPINE).toc).toEqual([link(expected, C1)]);
+    expect(xml).toContain(`>${expected}</a>`);
+    expect(readToc({ path: NAV_PATH, xml }, SPINE).toc).toEqual([link("", C1)]);
+  });
+
+  it("작가가 지은 「제목 없음」은 그대로 읽는다", () => {
+    expect(roundTrip([link("제목 없음", C1)]).toc).toEqual([link("제목 없음", C1)]);
   });
 });
 
@@ -372,7 +369,7 @@ describe("랜드마크", () => {
 const page = (body: string) =>
   `<html xmlns="${NS.xhtml}"><head><title>글</title></head><body>${body}</body></html>`;
 
-async function writeBook(file: string, nav: string, chapters: readonly string[]) {
+function bookWith(nav: string, chapters: readonly string[]) {
   const text = (value: string) => new TextEncoder().encode(value);
   const navPath = "OEBPS/nav/nav.xhtml";
   const opf = writeOpf(
@@ -392,15 +389,12 @@ async function writeBook(file: string, nav: string, chapters: readonly string[])
     "OEBPS/content.opf",
   );
   const container = `<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`;
-  await writeFile(
-    file,
-    writeEpubZip([
-      { path: "META-INF/container.xml", data: text(container) },
-      { path: "OEBPS/content.opf", data: text(opf) },
-      { path: navPath, data: text(nav) },
-      ...chapters.map((path) => ({ path, data: text(page(`<p id="장면">글</p>`)) })),
-    ]),
-  );
+  return writeEpubZip([
+    { path: "META-INF/container.xml", data: text(container) },
+    { path: "OEBPS/content.opf", data: text(opf) },
+    { path: navPath, data: text(nav) },
+    ...chapters.map((path) => ({ path, data: text(page(`<p id="장면">글</p>`)) })),
+  ]);
 }
 
 describe("epubcheck", () => {
@@ -418,15 +412,6 @@ describe("epubcheck", () => {
       ],
       landmarks: { cover, bodyStart: chapters[0]! },
     });
-    const folder = await mkdtemp(join(tmpdir(), "nav-test-"));
-    try {
-      const file = join(folder, "nav.epub");
-      await writeBook(file, nav, [cover, ...chapters]);
-      const outcome = await validateEpub(await openToolchain(), file);
-      const known = await readKnownWarnings();
-      expect(() => assertNoUnexpectedIssues("nav.epub", outcome, known)).not.toThrow();
-    } finally {
-      await rm(folder, { recursive: true, force: true });
-    }
+    expect(await checkFixture("nav.epub", bookWith(nav, [cover, ...chapters]))).toEqual([]);
   });
 });

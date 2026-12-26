@@ -9,3 +9,5 @@
 | rule_id | fixture | reason |
 |---|---|---|
 | NAV-011 | reordered-toc.epub | 가져온 책의 목차는 순서가 스파인과 다를 수 있다. 작가나 출판사가 정한 순서라 바꾸지 않는다. 리더 앱에서는 준 순서대로 보이고 이동한다. |
+| NAV-011 | random-book.epub | `reordered-toc.epub` 과 같다. 생성기가 목차의 순서를 일부러 섞는다. |
+| PKG-010 | with-images.epub | 파일 이름에 빈칸이 있는 책을 흉내 낸 입력이다. 만든 책의 이름은 `built/with-images.epub` 이라 이 줄이 가리지 않는다. |

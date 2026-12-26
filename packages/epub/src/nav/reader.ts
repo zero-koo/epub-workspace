@@ -17,6 +17,7 @@ import {
   type TocEntry,
   type TocTarget,
 } from "./toc.js";
+import { UNTITLED_ATTRIBUTE } from "./writer.js";
 
 /**
  * 목차가 겹칠 수 있는 깊이. 더 깊은 항목은 이 깊이에 나란히 둔다. 목차 문서는 한 단계에 요소를 둘씩 써서,
@@ -202,10 +203,13 @@ function findElement(
   return undefined;
 }
 
-/** 제목에서 태그를 벗긴 글. 이미지는 대체 텍스트로 읽고, 루비의 읽기는 뺀다. */
+/** 제목에서 태그를 벗긴 글. 이미지는 대체 텍스트로 읽고, 루비의 읽기와 `writeNav` 가 채운 「제목 없음」은 뺀다. */
 function labelText(node: XmlNode): string {
   if (node.kind !== "element") {
     return textOf(node);
+  }
+  if (attributeOf(node, UNTITLED_ATTRIBUTE) !== undefined) {
+    return "";
   }
   switch (node.name) {
     case "br":

@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import process from "node:process";
 import { buffer } from "node:stream/consumers";
 import { deflateRawSync } from "node:zlib";
-import { validateShape } from "@epub/chapter";
+import { type Block, validateShape } from "@epub/chapter";
 import { XmlError } from "@epub/xml";
 import { describe, expect, it } from "vitest";
 import {
@@ -443,6 +443,35 @@ describe("특수 내용", () => {
     ]);
   });
 
+  it("매니페스트에 틀리게 적은 이미지 형식을 바이트로 바로잡는다", async () => {
+    const starts = {
+      "a.jpg": "\u0089PNG\r\n\u001A\n",
+      "b.png": "\u00FF\u00D8\u00FF",
+      "c.png": "RIFF\n\r\0\0WEBPVP8 ",
+      "d.svg": "GIF89a",
+    };
+    const { book } = await read({
+      manifest: [
+        item("a.jpg", "image/jpeg"),
+        item("b.png", "image/png"),
+        item("c.png", "image/png"),
+        item("d.svg", "image/svg+xml"),
+      ].join(""),
+      files: Object.fromEntries(
+        Object.entries(starts).map(([name, start]) => [
+          `OEBPS/${name}`,
+          Buffer.from(start, "latin1"),
+        ]),
+      ),
+    });
+    expect(book.assets.map(({ id, data: _, ...rest }) => ({ id, ...rest }))).toEqual([
+      { id: "OEBPS/a.jpg", mediaType: "image/png" },
+      { id: "OEBPS/b.png", mediaType: "image/jpeg" },
+      { id: "OEBPS/c.png", mediaType: "image/webp" },
+      { id: "OEBPS/d.svg", mediaType: "image/gif" },
+    ]);
+  });
+
   it("SVG 는 정화하지 않은 것이라고 표시한다", async () => {
     const { book } = await read({
       manifest: item("a.svg", "image/svg+xml") + item("a.png", "image/png"),
@@ -700,6 +729,18 @@ describe("buildEpub 이 만든 책", () => {
       attrs: { src: once.book.assets[1]?.id },
     });
     expect(await roundTrip(once.book)).toEqual(once);
+  });
+
+  it("제목 없는 챕터는 본문에 제목이 있어도 제목이 없는 채로 돌아온다", async () => {
+    const heading: Block = {
+      type: "heading",
+      attrs: { level: 1 },
+      content: [{ type: "text", text: "장" }],
+    };
+    const book = bookOf({ chapters: [{ title: "", doc: doc(heading) }] });
+    const { book: again } = await roundTrip(book);
+    expect(again.chapters.map(({ title }) => title)).toEqual([""]);
+    expect(again.toc).toEqual([{ title: "", chapter: 0, children: [] }]);
   });
 
   it("이미지 자리에 폰트를 적은 책도 읽은 뒤 내보낼 수 있다", async () => {
