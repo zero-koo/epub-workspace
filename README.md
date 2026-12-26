@@ -45,6 +45,7 @@ To try the build without deploying, run `VERCEL_ENV=preview sh packages/backend/
 
 - `packages/backend` — Convex functions, schema and scheduled cleanup
 - `packages/epub-validate` — runs epubcheck on an `.epub` file and returns its issues
+- `packages/xml` — XML parsing and writing with one implementation for Node and one for the browser
 - `apps/editor` — TanStack Start frontend (Phase 4)
 
 ## Docs
