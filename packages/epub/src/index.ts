@@ -1,3 +1,10 @@
+export type { Book, BookAsset, BookChapter, BookMetadata } from "./book.js";
 export { ZipError, type ZipErrorCode } from "./epub-zip/error.js";
 export { readZip } from "./epub-zip/read.js";
 export { type EpubFile, writeEpubZip } from "./epub-zip/write.js";
+export { type HrefTarget, relativeHref, resolveHref } from "./href.js";
+export { OpfError, type OpfErrorCode } from "./opf/error.js";
+export { bookIdentifier } from "./opf/identifier.js";
+export type { ManifestItem, PackageFiles } from "./opf/packageFiles.js";
+export { type OpfContents, readOpf } from "./opf/read.js";
+export { type OpfInput, writeOpf } from "./opf/write.js";

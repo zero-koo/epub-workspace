@@ -12,13 +12,17 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
+    "@epub/chapter": "workspace:*",
+    "@epub/xml": "workspace:*",
     "yauzl": "3.4.0",
     "yazl": "3.3.1"
   },
   "devDependencies": {
+    "@epub/epub-validate": "workspace:*",
     "@types/node": "24.0.0",
     "@types/yauzl": "3.4.0",
     "@types/yazl": "3.3.1",
+    "fast-check": "5.0.1",
     "typescript": "7.1.2",
     "vitest": "4.1.12"
   }

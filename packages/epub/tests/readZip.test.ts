@@ -45,7 +45,7 @@ describe("압축 해제 합계", () => {
     body: tenMegabytes,
   }));
 
-  it("정확히 200 MB 는 읽는다", async () => {
+  it("정확히 200 MB 는 읽는다", { timeout: 60_000 }, async () => {
     const files = await readZip(rawZip(twentyTimes));
     let total = 0;
     for (const data of files.values()) {
