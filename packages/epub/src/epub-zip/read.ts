@@ -9,6 +9,8 @@ import { archivePath, claimPath } from "./path.js";
 const MAX_ENTRIES = 10_000;
 const MAX_TOTAL_BYTES = 200_000_000;
 const MAX_RATIO = 100;
+/** 이보다 작게 풀리는 항목은 압축률을 보지 않는다. 같은 낱말을 되풀이한 짧은 글도 100배를 넘는다. */
+const RATIO_EXEMPT_BYTES = 1_000_000;
 
 const STORED = 0;
 const DEFLATED = 8;
@@ -87,7 +89,7 @@ async function unpack(entry: Entry, packed: Buffer, remaining: number): Promise<
 }
 
 async function inflate(packed: Buffer, remaining: number): Promise<Buffer> {
-  const ratioLimit = packed.length * MAX_RATIO;
+  const ratioLimit = Math.max(packed.length * MAX_RATIO, RATIO_EXEMPT_BYTES);
   const limit = Math.min(ratioLimit, remaining);
   const engine = createInflateRaw();
   engine.end(packed);

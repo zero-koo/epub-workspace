@@ -76,6 +76,11 @@ describe("EPUB 2", () => {
       uniqueIdentifier: "0a1b",
       identifiers: ["0a1b", "978-89-000-0000-1"],
       omittedSpineItems: 0,
+      fixedLayout: [],
+      mediaOverlays: [],
+      scripted: [],
+      isRightToLeft: false,
+      isVertical: false,
       metadata: {
         author: "지은이",
         publisher: "출판사",

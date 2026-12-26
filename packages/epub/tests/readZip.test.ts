@@ -72,7 +72,7 @@ describe("압축 해제 합계", () => {
 });
 
 describe("압축률", () => {
-  const packedSize = Array.from({ length: 5 }, (_, index) => 2000 + index).find(
+  const packedSize = Array.from({ length: 5 }, (_, index) => 10_001 + index).find(
     (size) =>
       deflatedTo(size, Buffer.alloc(size * 100)) && deflatedTo(size, Buffer.alloc(size * 100 + 1)),
   )!;
@@ -94,12 +94,27 @@ describe("압축률", () => {
     expect(await refusal(rawZip([{ name: "a", body }]))).toBe("too-compressed");
   });
 
+  it("1 MB 까지는 압축률을 보지 않는다", async () => {
+    const files = await readZip(rawZip([{ name: "a", body: deflated(Buffer.alloc(1_000_000)) }]));
+    expect(files.get("a")).toHaveLength(1_000_000);
+    expect(await refusal(rawZip([{ name: "a", body: deflated(Buffer.alloc(1_000_001)) }]))).toBe(
+      "too-compressed",
+    );
+  });
+
+  it("작은 항목도 합계에는 센다", async () => {
+    const body = deflated(Buffer.alloc(1_000_000));
+    const entries = Array.from({ length: 201 }, (_, index) => ({ name: `${index}`, body }));
+    expect(await refusal(rawZip(entries.slice(1)))).toBeUndefined();
+    expect(await refusal(rawZip(entries))).toBe("too-large");
+  });
+
   it("넘는 순간 멈춰 그 뒤의 바이트는 보지 않는다", async () => {
     const zerosThenGarbage = Buffer.concat([
-      deflateRawSync(Buffer.alloc(1_000_000), { finishFlush: constants.Z_SYNC_FLUSH }),
+      deflateRawSync(Buffer.alloc(2_000_000), { finishFlush: constants.Z_SYNC_FLUSH }),
       Buffer.alloc(100, 0xff),
     ]);
-    const body = deflated(Buffer.alloc(1_000_000), zerosThenGarbage);
+    const body = deflated(Buffer.alloc(2_000_000), zerosThenGarbage);
     expect(await refusal(rawZip([{ name: "a", body }]))).toBe("too-compressed");
   });
 

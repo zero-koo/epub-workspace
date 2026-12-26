@@ -47,6 +47,8 @@ export interface ChapterFile {
   xml: Pick<XmlAdapter, "parseXML">;
   /** `ch1.xhtml` 같은 이 파일의 이름. 제 파일을 이름까지 적어 가리키는 각주 표시(`ch1.xhtml#fn1`)를 알아본다. */
   fileName: string;
+  /** XHTML 에 적힌 주소를 `image.src` 로 바꾼다. 책에 없는 이미지면 `undefined` 를 주고, 그러면 빼고 경고한다. 없으면 그대로 둔다. */
+  imageSrc?: (address: string) => string | undefined;
 }
 
 export interface ImportedChapter {
@@ -59,14 +61,17 @@ export interface ImportedChapter {
 /**
  * EPUB 의 XHTML 파일을 챕터 문서로 읽는다. `writeChapter` 의 짝이다.
  *
- * 스키마 밖의 마크업은 글자를 남기고 낮추며 경고를 준다. 규칙은 docs/ARCHITECTURE.md §7.2 에 있다. `image.src` 는 XHTML 에 적힌
- * 그대로라 부르는 쪽이 에셋 id 로 바꾼다. XML 이 깨졌으면 `XmlError`, 상한을 넘으면 `ChapterError` 를 던진다.
+ * 스키마 밖의 마크업은 글자를 남기고 낮추며 경고를 준다. 규칙은 docs/ARCHITECTURE.md §7.2 에 있다. XML 이 깨졌으면 `XmlError`, 상한을 넘으면 `ChapterError` 를 던진다.
  */
-export function readChapter(source: string, { xml, fileName }: ChapterFile): ImportedChapter {
+export function readChapter(
+  source: string,
+  { xml, fileName, imageSrc = (address) => address }: ChapterFile,
+): ImportedChapter {
   const root = xml.parseXML(source);
   const chapter: Chapter = {
     ...findFootnotes(root),
     fileName,
+    imageSrc,
     title: undefined,
     footnotes: new Map(),
     warnings: new Map(),
@@ -258,7 +263,8 @@ const readImage: Reader = (element, context) => {
     addText(alt.trim() || "*", context);
     return;
   }
-  if (!isInsideBook(address)) {
+  const image = isInsideBook(address) ? context.chapter.imageSrc(address) : undefined;
+  if (image === undefined) {
     warn("image-removed", context);
     addText(alt, context);
     return;
@@ -267,7 +273,7 @@ const readImage: Reader = (element, context) => {
   if (anchor !== undefined) {
     warn("link-removed", context);
   }
-  emit({ type: "image", attrs: { src: address, alt } }, context);
+  emit({ type: "image", attrs: { src: image, alt } }, context);
 };
 
 const readAnchor: Reader = (element, context) => {

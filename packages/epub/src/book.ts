@@ -12,7 +12,7 @@ export interface BookMetadata {
   contributors: { name: string; role: string }[];
 }
 
-/** 가져오기가 내놓고 내보내기가 받는 책 한 권. 목차는 아직 없다(epub-workspace#27, #28). */
+/** 가져오기가 내놓고 내보내기가 받는 책 한 권. */
 export interface Book {
   title: string;
   language: string;
@@ -22,6 +22,16 @@ export interface Book {
   assets: BookAsset[];
   /** 표지로 쓰는 에셋의 `id`. */
   coverId?: string;
+  /** 없으면 내보낼 때 챕터 제목으로 만든다. */
+  toc?: BookTocEntry[];
+}
+
+/** 책의 목차 항목. 챕터 문서에는 `id` 가 없어 챕터 단위로만 가리킨다. */
+export interface BookTocEntry {
+  title: string;
+  /** `chapters` 의 번호. 하위 항목을 묶기만 하는 제목에는 없다. */
+  chapter?: number;
+  children: BookTocEntry[];
 }
 
 export interface BookChapter {
@@ -36,4 +46,6 @@ export interface BookAsset {
   mediaType: string;
   /** 함수로 주면 내보낼 때 하나씩 흘려 읽는다. 책이 바이트를 모두 들고 있지 않아도 된다. */
   data: EpubFile["data"];
+  /** 가져온 그대로의 SVG 라 스크립트가 있을 수 있다. 저장하거나 보여 주기 전에 정화한다(docs/ARCHITECTURE.md §11). */
+  isUnsanitizedSvg?: true;
 }
