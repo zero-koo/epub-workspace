@@ -11,7 +11,7 @@ export interface OpfInput extends PackageFiles, Pick<Book, "title" | "language" 
   identifier: string;
   /** 밀리초. */
   modifiedAt: number;
-  /** 목차 문서의 경로. */
+  /** 목차 문서의 경로. 스파인 끝에 `linear="no"` 로 넣으므로 `spine` 에는 적지 않는다. */
   navPath: string;
 }
 
@@ -78,7 +78,8 @@ function contributorElements(
 
 function fileElements(input: OpfInput, opfPath: string): XmlElement[] {
   const ids = new Map(input.manifest.map(({ path }, index) => [path, `item-${index + 1}`]));
-  if (ids.size < input.manifest.length || new Set(input.spine).size < input.spine.length) {
+  const spine = [...input.spine, input.navPath];
+  if (ids.size < input.manifest.length || new Set(spine).size < spine.length) {
     throw new OpfError("duplicate-item");
   }
   const idOf = (path: string): string => {
@@ -105,11 +106,11 @@ function fileElements(input: OpfInput, opfPath: string): XmlElement[] {
   });
   return [
     opf("manifest", {}, items),
-    opf(
-      "spine",
-      {},
-      input.spine.map((path) => opf("itemref", { idref: idOf(path) })),
-    ),
+    // 목차 랜드마크가 목차 문서를 가리킨다. 가리켜진 문서가 스파인에 없으면 epubcheck 의 RSC-011 오류다.
+    opf("spine", {}, [
+      ...input.spine.map((path) => opf("itemref", { idref: idOf(path) })),
+      opf("itemref", { idref: idOf(input.navPath), linear: "no" }),
+    ]),
   ];
 }
 
