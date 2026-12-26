@@ -120,10 +120,7 @@ export async function installToolchain(home = HOME): Promise<void> {
     await Promise.all([EPUBCHECK, jreForThisComputer()].map((wanted) => unpack(wanted, staging)));
     await openToolchain(staging);
     await rm(home, { recursive: true, force: true });
-    await rename(staging, home).catch(async (error: unknown) => {
-      // 동시에 돈 다른 설치가 먼저 끝냈으면 그것을 쓴다.
-      await openToolchain(home).catch(() => Promise.reject(error));
-    });
+    await rename(staging, home);
   } finally {
     await rm(staging, { recursive: true, force: true });
   }
