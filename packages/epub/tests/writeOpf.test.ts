@@ -20,6 +20,7 @@ import {
   type OpfInput,
   readOpf,
   writeEpubZip,
+  writeNav,
   writeOpf,
 } from "../src/index.js";
 
@@ -62,6 +63,7 @@ function expected({ identifier, modifiedAt: _, navPath, ...contents }: OpfInput)
   const { isbn } = contents.metadata;
   return {
     ...contents,
+    spine: [...contents.spine, navPath],
     uniqueIdentifier: identifier,
     identifiers: [identifier, ...(isbn === undefined ? [] : [`urn:isbn:${isbn}`])],
     omittedSpineItems: 0,
@@ -118,7 +120,10 @@ describe("쓰고 읽기", () => {
       paths.map((path) => ({ path, mediaType: XHTML })),
     );
     const spine = paths.toReversed();
-    expect(readOpf(writeOpf(input({ manifest, spine }), PATH), PATH).spine).toEqual(spine);
+    expect(readOpf(writeOpf(input({ manifest, spine }), PATH), PATH).spine).toEqual([
+      ...spine,
+      input().navPath,
+    ]);
   });
 });
 
@@ -129,6 +134,15 @@ describe("쓴 결과", () => {
     expect(xml).toContain(`<dc:identifier id="book-id">${input().identifier}</dc:identifier>`);
     expect(xml).toContain("<dc:language>ko</dc:language>");
     expect(xml).toContain('<meta property="dcterms:modified">2026-12-26T01:02:03Z</meta>');
+  });
+
+  it("목차 문서를 읽는 순서에 끼지 않게 스파인 끝에 넣는다", () => {
+    const itemrefs = writeOpf(input(), PATH).match(/<itemref[^>]*>/gu);
+    expect(itemrefs).toEqual([
+      '<itemref idref="item-3"/>',
+      '<itemref idref="item-4"/>',
+      '<itemref idref="item-1" linear="no"/>',
+    ]);
   });
 
   it("같은 입력이면 같고, 시각은 받은 값만 쓴다", () => {
@@ -169,6 +183,7 @@ describe("쓴 결과", () => {
     ["missing-language", { language: "" }],
     ["duplicate-item", { manifest: [...input().manifest, ...input().manifest] }],
     ["duplicate-item", { spine: [...input().spine, ...input().spine] }],
+    ["duplicate-item", { spine: [...input().spine, input().navPath] }],
   ])("깨진 OPF 대신 %s 를 던진다", (code, changes) => {
     expect(() => writeOpf(input(changes), PATH)).toThrow(new OpfError(code));
   });
@@ -176,7 +191,7 @@ describe("쓴 결과", () => {
   it("epubcheck 가 오류도 경고도 내지 않는다", { timeout: 60_000 }, async () => {
     const page = (title: string, body: string) =>
       new TextEncoder().encode(
-        `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>${title}</title></head><body>${body}</body></html>`,
+        `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>${title}</title></head><body>${body}</body></html>`,
       );
     const png = Uint8Array.from(
       atob(
@@ -184,9 +199,16 @@ describe("쓴 결과", () => {
       ),
       (char) => char.charCodeAt(0),
     );
-    const links = chapters(2).map(
-      (path) => `<li><a href="${encodeURI(path.slice(6))}">화</a></li>`,
-    );
+    const [first, second] = ["OEBPS/text/1화.xhtml", "OEBPS/text/2화.xhtml"] as const;
+    const nav = writeNav({
+      path: input().navPath,
+      language: "ko",
+      toc: [
+        { title: "1화", target: { path: first }, children: [] },
+        { title: "2화", target: { path: second }, children: [] },
+      ],
+      landmarks: { bodyStart: first },
+    });
     const epub = writeEpubZip([
       {
         path: "META-INF/container.xml",
@@ -195,10 +217,7 @@ describe("쓴 결과", () => {
         ),
       },
       { path: PATH, data: new TextEncoder().encode(writeOpf(input(), PATH)) },
-      {
-        path: "OEBPS/nav.xhtml",
-        data: page("목차", `<nav epub:type="toc"><ol>${links.join("")}</ol></nav>`),
-      },
+      { path: input().navPath, data: new TextEncoder().encode(nav) },
       { path: "OEBPS/img/표지.png", data: png },
       ...chapters(2).map((path) => ({ path, data: page("화", "<p>본문</p>") })),
     ]);

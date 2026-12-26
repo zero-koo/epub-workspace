@@ -375,7 +375,6 @@ const page = (body: string) =>
 async function writeBook(file: string, nav: string, chapters: readonly string[]) {
   const text = (value: string) => new TextEncoder().encode(value);
   const navPath = "OEBPS/nav/nav.xhtml";
-  const spine = [...chapters, navPath];
   const opf = writeOpf(
     {
       title: "시험",
@@ -384,8 +383,11 @@ async function writeBook(file: string, nav: string, chapters: readonly string[])
       identifier: "urn:uuid:11111111-1111-4111-8111-111111111111",
       modifiedAt: 0,
       navPath,
-      manifest: spine.map((path) => ({ path, mediaType: "application/xhtml+xml" })),
-      spine,
+      manifest: [navPath, ...chapters].map((path) => ({
+        path,
+        mediaType: "application/xhtml+xml",
+      })),
+      spine: [...chapters],
     },
     "OEBPS/content.opf",
   );

@@ -40,7 +40,6 @@ const TOC_ID = "toc";
 /**
  * 목차 문서(`nav.xhtml`)를 쓴다. 제목이 빈 항목은 리더 앱에서 누를 수 없어 「제목 없음」으로 적는다.
  *
- * 랜드마크가 이 문서도 가리키므로 OPF 의 스파인에도 넣어야 한다. 빠지면 epubcheck 가 RSC-011 오류를 낸다.
  * 내보낼 챕터에 없는 `fragment` 는 부르는 쪽이 뗀다. 남기면 RSC-012 오류가 난다.
  */
 export function writeNav({ path, language, toc, landmarks }: NavDocument): string {

@@ -82,8 +82,8 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 | `opf-reader` | Vercel | OPF XML → `{ title, language, metadata, manifest, spine, coverPath, toc }` 와 식별자(순수). OPF2 의 표기를 OPF3 의 뜻으로 읽는다. `href` 를 아카이브 안 경로로 풀어 주고, 원격 리소스와 아카이브 밖의 경로를 구별되는 `OpfError` 로 거절한다. 매니페스트에 없는 스파인 항목은 빼고 그 수를 준다. 저자 칸이 하나라 첫 저자만 두고 나머지 `dc:creator` 는 역할과 함께 기여자로 옮긴다. |
 | `nav-reader` | Vercel | NCX 또는 `nav.xhtml` → 순서 있는 목차. 없거나 깨졌거나 쓸 항목이 없으면 스파인과 챕터 제목으로 만든다. 스파인에 없는 곳을 가리키는 항목은 경고하고, 하위 항목이 있으면 묶는 제목으로 남긴다. |
 | `epub-build` | Vercel | `Book` → `.epub` 바이트 스트림(순수). 빌드 파이프라인을 조율하고 `opf-writer`, `nav-writer`, `epub-zip` 에 맡긴다. |
-| `opf-writer` | Vercel | 같은 값에 식별자, 고친 시각, 목차 문서의 경로를 더한 것 → OPF3 XML(순수). 시각은 밖에서 받아 같은 입력이면 결과가 같다. 제목이나 언어가 비었으면 깨진 OPF 를 쓰지 않고 `OpfError` 를 던진다. |
-| `nav-writer` | Vercel | 목차 → `nav.xhtml`(랜드마크 포함). 목차 랜드마크가 이 문서를 가리키므로 `epub-build` 가 이 문서를 스파인에도 넣는다. 빠지면 epubcheck 가 RSC-011 오류를 낸다. 챕터에 없는 `id` 를 가리키는 조각은 `epub-build` 가 뗀다(RSC-012). |
+| `opf-writer` | Vercel | 같은 값에 식별자, 고친 시각, 목차 문서의 경로를 더한 것 → OPF3 XML(순수). 시각은 밖에서 받아 같은 입력이면 결과가 같다. 목차 랜드마크가 목차 문서를 가리키므로 그 문서를 스파인 끝에 `linear="no"` 로 넣는다(RSC-011). 다시 읽으면 `opf-reader` 의 `spine` 에도 나오니, `epub-parse` 가 `toc.path` 와 같은 것을 챕터에서 뺀다. 제목이나 언어가 비었으면 깨진 OPF 를 쓰지 않고 `OpfError` 를 던진다. |
+| `nav-writer` | Vercel | 목차 → `nav.xhtml`(랜드마크 포함). 챕터에 없는 `id` 를 가리키는 조각은 `epub-build` 가 뗀다(RSC-012). |
 | `epub-zip` | Vercel | 쓰기는 순서 있는 파일 목록 → `.epub` 바이트 스트림. 파일의 내용도 스트림으로 받아 하나씩 흘린다. `mimetype` 이 첫 항목, STORED, extra field 없음, 나머지는 DEFLATE. 같은 입력이면 바이트까지 같다. 읽기는 `.epub` 바이트 → 경로와 내용의 사전. 상한(§11)을 넘거나 경로가 위험하면 구별되는 `ZipError` 를 던진다. ZIP 배치 불변식을 소유한다. |
 | `epub-validate` | 격리 러너 | 고정 버전 epubcheck jar 를 `.epub` 에 돌려 구조화된 이슈를 돌려준다. 자격 증명도 외부 네트워크도 없는 Vercel Sandbox 에서 돈다(ADR-0012, ADR-0025). |
 | `chapter-codec` | 브라우저, Vercel, Convex | ProseMirror JSON ↔ EPUB XHTML. 브라우저 미리보기와 서버 내보내기가 함께 쓴다. 순수하며 `{ parseXML, serializeXML }` 어댑터를 주입받는다. `packages/chapter` 에 있고, 이 패키지가 문서 타입(§5.4), 왕복 테스트용 정규화기 `normalize(doc)`, 순수 모양 검사 `validateShape(value)`(§9.3)도 내보낸다. Convex 는 모양 검사만 쓴다. |
