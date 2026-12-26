@@ -29,7 +29,7 @@ export type TocEntry = TocLink | TocHeading;
 /** EPUB 은 빈 목차를 허락하지 않는다. */
 export type Toc = NonEmpty<TocEntry>;
 
-const XML_FORBIDDEN = /[^\t\n\r\u{20}-\u{D7FF}\u{E000}-\u{FFFD}\u{10000}-\u{10FFFF}]/gu;
+export const XML_FORBIDDEN = /[^\t\n\r\u{20}-\u{D7FF}\u{E000}-\u{FFFD}\u{10000}-\u{10FFFF}]/gu;
 
 const XML_SPACES = /[ \t\n\r]+/gu;
 

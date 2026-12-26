@@ -1,4 +1,6 @@
-export type { Book, BookAsset, BookChapter, BookMetadata } from "./book.js";
+export type { Book, BookAsset, BookChapter, BookMetadata, BookTocEntry } from "./book.js";
+export { buildEpub } from "./epub-build/build.js";
+export { BuildError, type BuildErrorCode } from "./epub-build/error.js";
 export { ZipError, type ZipErrorCode } from "./epub-zip/error.js";
 export { readZip } from "./epub-zip/read.js";
 export { type EpubFile, writeEpubZip } from "./epub-zip/write.js";
