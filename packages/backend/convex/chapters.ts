@@ -2,7 +2,7 @@ import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel.js";
 import { dropRefs, findImages, refsOf, setBodyRefs } from "./lib/assetRefs.js";
 import { checkChapterTitle } from "./lib/bookFields.js";
-import { checkBody, DOC_SCHEMA_VERSION, EMPTY_BODY } from "./lib/chapterBody.js";
+import { checkBody, EMPTY_BODY } from "./lib/chapterBody.js";
 import { bumpProjectVersion } from "./lib/projectRevision.js";
 import {
   getOwned,
@@ -175,16 +175,16 @@ type NewVersion = Pick<
 /** 저장할 수 없는 본문이면 쓰기 전에 예외를 던진다. */
 async function insertVersion(
   ctx: OwnerMutationCtx,
-  { doc, ...version }: NewVersion,
+  { doc: received, ...version }: NewVersion,
 ): Promise<void> {
   const { projectId } = version;
-  const { wordCount, imageSources } = checkBody(doc);
+  const { doc, docSchemaVersion, wordCount, imageSources } = checkBody(received);
   const images = await findImages(ctx, projectId, imageSources);
   const bodyId = await ctx.db.insert("chapterBodies", { projectId, doc });
   const versionId = await ctx.db.insert("chapterVersions", {
     ...version,
     bodyId,
-    docSchemaVersion: DOC_SCHEMA_VERSION,
+    docSchemaVersion,
     wordCount,
   });
   await setBodyRefs(ctx, { ...version, _id: versionId }, images);

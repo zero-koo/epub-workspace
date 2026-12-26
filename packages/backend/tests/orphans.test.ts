@@ -24,7 +24,10 @@ afterEach(() => {
 const image = (src: string) => ({ type: "image", attrs: { src, alt: "" } });
 /** 이미지를 인용 안에 넣은 본문. 맨 위 노드만 보는 코드는 놓친다. */
 const showing = (...sources: string[]) =>
-  JSON.stringify({ type: "doc", content: [{ type: "blockquote", content: sources.map(image) }] });
+  JSON.stringify({
+    type: "doc",
+    content: [{ type: "blockquote", content: [{ type: "paragraph" }, ...sources.map(image)] }],
+  });
 
 const sorted = (ids: Id<"assets">[]) => ids.toSorted((a, b) => a.localeCompare(b));
 
@@ -179,7 +182,7 @@ describe("본문의 이미지 확인", () => {
       const gone = await addAsset();
       await t.run(async ({ db }) => await db.delete("assets", gone));
       const font = await addAsset("font");
-      const bad = [theirs, elsewhere, gone, font, "https://example.com/x.png", ""];
+      const bad = [theirs, elsewhere, gone, font, "https://example.com/x.png"];
       const before = await rows();
 
       const saved = book[kind]([own, ...bad]);

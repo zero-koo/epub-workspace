@@ -1,5 +1,6 @@
 // biome-ignore-all lint/performance/noAwaitInLoops: 저장은 앞 저장의 버전을 이어받아 차례로 해야 한다
 
+import { type ChapterErrorCode, parseChapter } from "@epub/chapter";
 import { getDocumentSize } from "convex/values";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api.js";
@@ -20,16 +21,30 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const docOf = (...content: unknown[]) => JSON.stringify({ type: "doc", content });
+const paragraph = (...content: unknown[]) => ({ type: "paragraph", content });
+const marked = (type: string, attrs?: object) => ({
+  type: "text",
+  marks: [{ type, attrs }],
+  text: "비밀 원고",
+});
 const paragraphs = (...texts: string[]) =>
-  JSON.stringify({
-    type: "doc",
-    content: texts.map((text) => ({ type: "paragraph", content: [{ type: "text", text }] })),
-  });
+  docOf(...texts.map((text) => paragraph({ type: "text", text })));
+/** `doc` 과 텍스트까지 세어 깊이가 `depth` 인 본문. */
+const nested = (depth: number) => {
+  let block: object = paragraph({ type: "text", text: "가" });
+  for (let level = 3; level < depth; level += 1) {
+    block = { type: "blockquote", content: [block] };
+  }
+  return docOf(block);
+};
 
-/** 텍스트는 적고 UTF-8 로 정확히 `bytes` 바이트인 본문. */
+/** 텍스트는 적고 UTF-8 로 정확히 `bytes` 바이트인 본문. 긴 링크 주소로 채운다. */
 const docOfBytes = (bytes: number) => {
-  const doc = (alt: string) =>
-    JSON.stringify({ type: "doc", content: [{ type: "paragraph", attrs: { alt } }] });
+  const doc = (path: string) => {
+    const marks = [{ type: "link", attrs: { href: `https://example.com/${path}` } }];
+    return docOf(paragraph({ type: "text", marks, text: "가" }));
+  };
   const rest = bytes - new TextEncoder().encode(doc("")).length;
   return doc("가".repeat(Math.floor(rest / 3)) + "a".repeat(rest % 3));
 };
@@ -309,13 +324,15 @@ describe("저장", () => {
 });
 
 describe("본문 검사", () => {
+  const savers = ["save", "saveManual"] as const;
+
   it.each([
     ["1 000 000바이트", docOfBytes(1_000_000)],
     ["25만 자", paragraphs("가".repeat(125_000), "가".repeat(125_000))],
     ["25만 자(두 코드 유닛 글자를 하나로 센다)", paragraphs("𠮷".repeat(125_001))],
-    ["짝이 맞는 서로게이트", String.raw`{"type":"doc","attrs":{"a":"\ud842\udfb7"}}`],
+    ["깊이 32", nested(32)],
     ["서로게이트처럼 적은 평범한 글", paragraphs(String.raw`\ud800`)],
-  ])("%s 는 받은 문자열 그대로 저장된다", async (_, doc) => {
+  ])("%s 는 그대로 저장된다", async (_, doc) => {
     const { author, chapterId } = await setUp();
 
     await author.as.mutation(api.chapters.save, { chapterId, doc, baseVersion: 1 });
@@ -324,46 +341,88 @@ describe("본문 검사", () => {
     expect(saved.doc === doc).toBe(true);
   });
 
-  const rejected: [string, string, string][] = [
-    ["1 000 001바이트", docOfBytes(1_000_001), "body-too-large"],
+  it.each(savers)("%s 는 받은 글자가 아니라 검사를 통과한 문서를 저장한다", async (name) => {
+    const { t, author, chapterId } = await setUp();
+    const received = String.raw`{
+      "__proto__": {"type": "table"},
+      "constructor": {"prototype": {"polluted": 1}},
+      "type": "doc",
+      "content": [{
+        "type": "heading",
+        "attrs": {"level": 1, "__proto__": {"polluted": 1}, "prototype": 1},
+        "content": [{
+          "text": "\ud842\udfb7\u000b 끝",
+          "marks": [{"type": "bold", "constructor": 1}],
+          "prototype": [{"__proto__": 1}],
+          "type": "text"
+        }]
+      }]
+    }`;
+
+    await author.as.mutation(api.chapters[name], { chapterId, doc: received, baseVersion: 1 });
+
+    const { bodies, versions } = await rowsOf(t);
+    expect(bodies.at(-1)!.doc).toBe(
+      '{"type":"doc","content":[{"type":"heading","attrs":{"level":1},"content":[{"type":"text","marks":[{"type":"bold"}],"text":"𠮷 끝"}]}]}',
+    );
+    expect(versions.at(-1)).toMatchObject({ docSchemaVersion: 1, wordCount: 2 });
+  });
+
+  it("새 챕터의 본문도 같은 검사를 통과한 모양이다", async () => {
+    const { t } = await setUp();
+
+    const [body] = (await rowsOf(t)).bodies;
+
+    expect(JSON.stringify(parseChapter(body!.doc))).toBe(body!.doc);
+  });
+
+  const rejected: [string, string, ChapterErrorCode, number[]][] = [
+    ["모르는 노드", docOf(paragraph(), { type: "비밀 원고" }), "unknown-node", [1]],
+    ["모르는 마크", docOf(paragraph(marked("비밀 원고"))), "unknown-mark", [0, 0]],
+    [
+      "스크립트 링크",
+      docOf(paragraph(marked("link", { href: "javascript:비밀 원고" }))),
+      "forbidden-link",
+      [0, 0],
+    ],
+    ["깊이 33", nested(33), "too-deep", new Array(32).fill(0)],
+    [
+      "블록이 없는 각주",
+      docOf(paragraph(), paragraph(marked("footnote", { id: "n1" }))),
+      "footnote-not-found",
+      [1, 0],
+    ],
+    ["1 000 001바이트", docOfBytes(1_000_001), "body-too-large", []],
     [
       "여러 문단에 나눈 250 001자",
       paragraphs("가".repeat(125_000), "가".repeat(125_001)),
       "text-too-long",
+      [],
     ],
-    ["빈 문자열", "", "invalid-json"],
-    ["JSON 이 아닌 문자열", "비밀 원고", "invalid-json"],
-    ["짝 없는 서로게이트(이스케이프)", paragraphs("\ud842"), "lone-surrogate"],
-    [
-      "속성에 든 짝 없는 서로게이트",
-      String.raw`{"type":"doc","attrs":{"a":"\udfb7"}}`,
-      "lone-surrogate",
-    ],
-    ["키에 든 짝 없는 서로게이트", String.raw`{"type":"doc","\ud842":1}`, "lone-surrogate"],
+    ["빈 문자열", "", "invalid-json", []],
+    ["JSON 이 아닌 문자열", "비밀 원고", "invalid-json", []],
+    ["짝 없는 서로게이트(이스케이프)", paragraphs("\ud842"), "lone-surrogate", [0, 0]],
+    ["괄호로만 채운 본문", "[".repeat(500_000) + "]".repeat(500_000), "invalid-node", []],
   ];
 
-  it.each(rejected)("%s 는 거절하고 아무것도 쓰지 않는다", async (_, doc, code) => {
-    const { t, author, projectId, chapterId } = await setUp();
-    const before = await stateOf(t, projectId);
+  it.each(rejected)(
+    "%s 는 코드와 자리만 알리며 거절하고 아무것도 쓰지 않는다",
+    async (_, doc, code, path) => {
+      const { t, author, projectId, chapterId } = await setUp();
+      const before = await stateOf(t, projectId);
 
-    for (const name of ["save", "saveManual"] as const) {
-      const saving = author.as.mutation(api.chapters[name], { chapterId, doc, baseVersion: 1 });
-      await expect(saving).rejects.toMatchObject({ data: { code } });
-      await expect(saving).rejects.not.toThrow("원고");
-    }
+      for (const name of savers) {
+        const [result] = await Promise.allSettled([
+          author.as.mutation(api.chapters[name], { chapterId, doc, baseVersion: 1 }),
+        ]);
+        const error = result.status === "rejected" ? result.reason : undefined;
+        expect(error?.data).toEqual({ code, path });
+        expect(String(error)).not.toContain("원고");
+      }
 
-    expect(await stateOf(t, projectId)).toEqual(before);
-  });
-
-  it("깊게 중첩한 본문도 호출 스택을 넘기지 않는다", async () => {
-    const { author, chapterId } = await setUp();
-    const depth = 50_000;
-    const doc = `${'{"content":['.repeat(depth)}${"]}".repeat(depth)}`;
-
-    expect(
-      await author.as.mutation(api.chapters.save, { chapterId, doc, baseVersion: 1 }),
-    ).toMatchObject({ stale: false });
-  });
+      expect(await stateOf(t, projectId)).toEqual(before);
+    },
+  );
 });
 
 describe("chapters.rename, setDraft", () => {

@@ -60,7 +60,7 @@ function row<Args extends DefaultFunctionArgs>(
   return { title: note === undefined ? name : `${name}(${note})`, name, accepts, args };
 }
 
-const doc = '{"type":"doc","content":[]}';
+const doc = '{"type":"doc","content":[{"type":"paragraph"}]}';
 
 const matrix: readonly Row[] = [
   row(api.projects.create, () => ({ title: "책", language: "ko" })),

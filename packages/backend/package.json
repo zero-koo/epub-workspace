@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@convex-dev/auth": "2.1.0",
+    "@epub/chapter": "workspace:*",
     "@vercel/blob": "3.0.1",
     "convex": "1.52.0",
     "convex-helpers": "0.1.140"
