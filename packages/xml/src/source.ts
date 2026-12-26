@@ -92,20 +92,39 @@ function isKnownDoctype(groups: Record<string, string | undefined>): boolean {
 
 function resolveEntities(body: string): string {
   return body.replaceAll(TOKEN, (token, entity: string | undefined, at: number) => {
-    if (token === "<!") {
-      throw new XmlError(body.startsWith("<!DOCTYPE", at) ? "doctype" : "malformed");
+    if (entity !== undefined) {
+      return resolveEntity(token, entity);
     }
-    // 이름에 콜론이 든 것처럼 파서마다 봐주는 정도가 다르다.
-    if (token.startsWith("<?") && !isNcName(INSTRUCTION_TARGET.exec(token)?.groups?.target ?? "")) {
+    if (token === "<!" && body.startsWith("<!DOCTYPE", at)) {
+      throw new XmlError("doctype");
+    }
+    if (!isWellFormedSection(token)) {
       throw new XmlError("malformed");
     }
-    if (entity === undefined || PREDEFINED.has(entity)) {
-      return token;
-    }
-    const reference = XHTML_ENTITIES.get(entity);
-    if (reference === undefined) {
-      throw new XmlError("entity");
-    }
-    return reference;
+    return token;
   });
+}
+
+function resolveEntity(token: string, name: string): string {
+  if (PREDEFINED.has(name)) {
+    return token;
+  }
+  const reference = XHTML_ENTITIES.get(name);
+  if (reference === undefined) {
+    throw new XmlError("entity");
+  }
+  return reference;
+}
+
+/** 주석, CDATA, 처리 명령 가운데 파서에 맡길 수 없는 것을 거른다. */
+function isWellFormedSection(token: string): boolean {
+  if (token.startsWith("<!--")) {
+    // WebKit 의 파서는 닫지 않은 주석을 되풀이한 입력에서 시간이 제곱으로 는다.
+    return token.indexOf("--", "<!--".length) === token.length - "-->".length;
+  }
+  if (token.startsWith("<?")) {
+    // 이름에 콜론이나 물음표가 든 것은 파서마다 봐주는 정도가 다르다.
+    return isNcName(INSTRUCTION_TARGET.exec(token)?.groups?.target ?? "");
+  }
+  return token !== "<!";
 }
