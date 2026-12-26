@@ -86,7 +86,7 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 | `nav-writer` | Vercel | 목차 → `nav.xhtml`(랜드마크 포함). 챕터에 없는 `id` 를 가리키는 조각은 `epub-build` 가 뗀다(RSC-012). |
 | `epub-zip` | Vercel | 쓰기는 순서 있는 파일 목록 → `.epub` 바이트 스트림. 파일의 내용도 스트림으로 받아 하나씩 흘린다. `mimetype` 이 첫 항목, STORED, extra field 없음, 나머지는 DEFLATE. 같은 입력이면 바이트까지 같다. 읽기는 `.epub` 바이트 → 경로와 내용의 사전. 상한(§11)을 넘거나 경로가 위험하면 구별되는 `ZipError` 를 던진다. ZIP 배치 불변식을 소유한다. |
 | `epub-validate` | 격리 러너 | 고정 버전 epubcheck jar 를 `.epub` 에 돌려 구조화된 이슈를 돌려준다. 자격 증명도 외부 네트워크도 없는 Vercel Sandbox 에서 돈다(ADR-0012, ADR-0025). |
-| `chapter-codec` | 브라우저, Vercel, Convex | ProseMirror JSON ↔ EPUB XHTML. 브라우저 미리보기와 서버 내보내기가 함께 쓴다. 순수하며 `{ parseXML, serializeXML }` 어댑터를 주입받는다. `packages/chapter` 에 있고, 이 패키지가 문서 타입(§5.4), 왕복 테스트용 정규화기 `normalize(doc)`, 순수 모양 검사 `validateShape(value)`(§9.3)도 내보낸다. Convex 는 모양 검사만 쓴다. |
+| `chapter-codec` | 브라우저, Vercel, Convex | ProseMirror JSON ↔ EPUB XHTML(`writeChapter`, `readChapter`). 브라우저 미리보기와 서버 내보내기가 함께 쓴다. 순수하며 `{ parseXML, serializeXML }` 어댑터를 주입받는다. 변환 규칙은 §7.2 에 있다. `packages/chapter` 에 있고, 이 패키지가 문서 타입(§5.4), 왕복 테스트용 정규화기 `normalize(doc)`, 순수 모양 검사 `validateShape(value)`(§9.3)도 내보낸다. Convex 는 모양 검사만 쓴다. |
 | `chapter-migrations` | 브라우저, Vercel, Convex | `docSchemaVersion` v1 → v2 → … 앞으로 가는 이전 사슬(ADR-0015). `packages/chapter` 에 있다. |
 | `xml-adapter` | 브라우저, Vercel | `packages/xml`. 두 구현 `node-xml-adapter`(`@rgrove/parse-xml`)와 `browser-xml-adapter`(`DOMParser`). 둘 다 `{ parseXML, serializeXML, canonicalizeXHTML }` 를 내보낸다. 다른 것은 파서뿐이다. DOCTYPE 과 이름 엔티티 처리, 이름공간 풀이, 쓰기는 같은 코드를 쓴다(ADR-0026). |
 | `owner` | Convex | 소유자 module. `ownerQuery`, `ownerMutation`, `ownerAction`, `getOwned`, `getOwnedTrashedProject`, 그리고 `ownerAction` 이 부르는 단계를 선언하는 `internalOwnerQuery`, `internalOwnerMutation`(ADR-0019). 신원을 읽는 유일한 곳. |
@@ -453,6 +453,28 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 | 6 | **드러내기** | mutation 하나가 원본 EPUB 을 `source-epub` 에셋으로 붙이고, 표지가 있으면 `coverAssetId` 와 표지 참조를 적고, 프로젝트를 `active` 로, 가져오기를 `done` 으로 바꾼다. | 하드 실패. |
 
 하드 실패와 마감 초과는 같은 길을 간다. `imports.progress.status='failed'` 로 바꾸며 이유를 적고 `projectId` 를 비운다. `importing` 프로젝트가 있으면 `purging` 으로 바꾸고, 원본 파일을 `deleting` 으로 바꾼다. 작업자가 늦게 올린 파일도 `files` 행이 먼저 있으므로 같은 정리에 걸린다. 작가는 만들다 만 프로젝트를 보지 못한다.
+
+**챕터 변환 규칙**(`packages/chapter` 의 `chapter-codec`). `writeChapter` 가 쓴 파일을 `readChapter` 로 읽으면 뜻이 같은 문서(§5.4)가 나온다. 이미지의 주소와, 아래에서 링크를 빼거나 이스케이프한 주소만 다르다.
+
+*쓰기*
+
+- **페이지의 제목, 언어, 스타일시트는 부르는 쪽이 준다.** 챕터 문서에는 없는 값이다. 코덱은 받은 것을 `<title>`, `lang`, `<link>` 로 적는다. `epub-build` 와 미리보기가 같은 스타일시트를 넘겨야 화면이 같다. 챕터 제목은 `<title>` 에만 들어가고 본문에는 나오지 않는다. 빈 `<title>` 은 epubcheck 오류라 제목이 비었으면 `-` 를 적는다.
+- **`image.src` 는 부르는 쪽이 준 함수로 바꾼다.** 내보내기는 아카이브 안의 상대 경로, 미리보기는 서명된 주소다.
+- **각주**는 `<a epub:type="noteref">` 와 `<aside epub:type="footnote">`, **루비**는 `<ruby>` 와 `<rt>`, **이미지**는 `<figure>` 와 `<figcaption>` 이다. 루비는 언제나 가장 바깥 마크다. 일부에만 굵게가 붙어도 `<ruby>` 하나로 남는다.
+- **화면에 보이는 줄과 공백을 지킨다.** HTML 은 줄 끝의 `<br/>` 하나를 그리지 않는다. 그래서 빈 문단은 `<p><br/></p>` 이고, 줄바꿈으로 끝나는 문단에는 `<br/>` 을 하나 더 적는다. 이어진 공백처럼 HTML 이 합치는 공백이 있는 문단에만 `style="white-space: pre-wrap"` 을 붙인다.
+- **링크 주소.** `new URL()` 은 `?a[]=1`, `100%`, `https:e.com` 을 받아들이지만 epubcheck 는 오류로 본다. 쓸 수 없는 글자는 퍼센트로 바꿔 적고, 그래도 주소가 아니면 링크를 빼고 글자를 남긴다.
+
+*읽기*
+
+- **글자를 잃지 않는 것이 먼저다.** 모르는 요소는 벗기고 글자를 남긴다. `<div>`, `<section>`, `<span>` 처럼 배치와 서식만 담는 요소와 클래스는 경고하지 않는다. 거의 모든 책에 있어 다른 경고가 묻힌다.
+- **클래스로만 준 서식은 읽지 않는다.** 스타일시트를 해석하지 않는다. `style` 속성에 적힌 굵기, 기울임, 밑줄, 취소선과 `white-space` 는 읽는다.
+- **경고는 챕터마다 코드 하나에 한 건이다.** `{ code, path, count }` 이고 `path` 는 그 코드가 처음 나온 블록의 자리다. 남은 블록이 없으면 바로 뒤, 그것도 없으면 바로 앞 블록이다. 링크가 수천 개인 목차 챕터도 경고는 하나다. 요소 이름과 원고 글자는 담지 않는다. `imports.warnings`(§5.1)의 문구는 부르는 쪽이 코드로 만든다.
+- **각주**는 `epub:type` 이나 `role` 로 각주나 미주라고 적힌 블록이다. 어디에 있든 문서 끝으로 모은다. 같은 파일 안의 표시만 잇는다. `ch1.xhtml#n1` 처럼 제 파일 이름을 적은 표시도 알아보도록 부르는 쪽이 파일 이름을 준다. 다른 파일에 모은 각주와 표시 없이 링크로만 만든 각주는 보통 글자로 남는다.
+- **루비의 읽기**(`<rt>`)도 본문과 같은 규칙으로 읽고 글자만 남긴다. 스크립트는 빠지고, 읽기에 있던 링크와 이미지는 경고한다.
+- **이미지**가 문단 속에 있으면 문단을 나눈다. 책 밖을 가리키거나 `data:` 인 이미지는 빼고 대체 텍스트를 남긴다. SVG 는 안의 이미지와 글만 꺼낸다.
+- **책 안을 가리키는 링크**는 스키마에 없어 글자만 남긴다.
+- **유니코드 정규형은 바꾸지 않는다.** 비교할 때만 어댑터의 `canonicalizeXHTML` 이 NFC 로 맞춘다.
+- 결과는 언제나 `validateShape` 를 통과한다. XML 이 깨졌으면 `XmlError`, 상한을 넘으면 `ChapterError` 다. 어느 쪽이든 그 챕터만 소프트 실패한다. 긴 주소 하나가 글자 조각 수천 개에 붙어 커지는 입력은 읽는 도중에 `body-too-large` 로 멈춘다.
 
 ### 7.3 EPUB 2 → 3 내부 승격
 
