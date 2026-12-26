@@ -44,7 +44,12 @@ export interface BookAsset {
   /** 본문의 `image.src` 가 가리키는 이름. 읽은 책에서는 아카이브 안 경로, 만들 책에서는 저장된 에셋의 id 다. */
   id: string;
   mediaType: string;
-  /** 함수로 주면 내보낼 때 하나씩 흘려 읽는다. 책이 바이트를 모두 들고 있지 않아도 된다. */
+  /**
+   * 함수로 주면 내보낼 때 하나씩 흘려 읽는다. 책이 바이트를 모두 들고 있지 않아도 된다.
+   *
+   * 시간 제한은 이 함수를 만드는 쪽이 건다(`fetch` 라면 `AbortSignal.timeout`). 멈춘 연결을 끊을 수 있는 곳이 여기뿐이다. 제한이 없으면
+   * 내보내기도 함께 멈춘다. 던진 오류는 내보내기의 스트림에서 그대로 나온다.
+   */
   data: EpubFile["data"];
   /** 가져온 그대로의 SVG 라 스크립트가 있을 수 있다. 저장하거나 보여 주기 전에 정화한다(docs/ARCHITECTURE.md §11). */
   isUnsanitizedSvg?: true;

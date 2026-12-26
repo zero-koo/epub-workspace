@@ -15,6 +15,7 @@ export const page = (body: string, head = "<title/>", html = "") =>
   `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" ${html}><head>${head}</head><body>${body}</body></html>`;
 
 export interface EpubParts {
+  /** 언어를 적지 않으면 한국어 책이다. */
   metadata?: string;
   /** 챕터가 아닌 매니페스트 항목. */
   manifest?: string;
@@ -33,7 +34,7 @@ export interface EpubParts {
 
 /** OPF 와 챕터를 손으로 적은 EPUB. 쓰기 모듈이 만들지 않는 모양을 시험한다. */
 export async function epub({
-  metadata = "<dc:title>책</dc:title><dc:language>ko</dc:language>",
+  metadata = "<dc:title>책</dc:title>",
   manifest = "",
   itemref = "",
   chapterItem = "",
@@ -45,13 +46,14 @@ export async function epub({
   guide = "",
   files = {},
 }: EpubParts = {}): Promise<Uint8Array> {
+  const language = metadata.includes("<dc:language>") ? "" : "<dc:language>ko</dc:language>";
   const items = Object.keys(chapters).map((name) =>
     item(name, "application/xhtml+xml", chapterItem),
   );
   const contents = {
     "META-INF/container.xml": CONTAINER,
     "OEBPS/content.opf": `<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
-      <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">${metadata}</metadata>
+      <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">${metadata}${language}</metadata>
       <manifest>${items.join("")}${manifest}</manifest>
       <spine ${spineAttributes}>${spine}</spine>${guide}
     </package>`,

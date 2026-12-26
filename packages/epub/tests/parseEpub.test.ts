@@ -1,13 +1,16 @@
 import { Buffer } from "node:buffer";
 import { randomBytes } from "node:crypto";
 import process from "node:process";
+import { buffer } from "node:stream/consumers";
 import { deflateRawSync } from "node:zlib";
 import { validateShape } from "@epub/chapter";
 import { XmlError } from "@epub/xml";
 import { describe, expect, it } from "vitest";
 import {
+  type Book,
   type BookWarning,
   type BookWarningCode,
+  buildEpub,
   EpubError,
   OpfError,
   type ParsedEpub,
@@ -16,6 +19,7 @@ import {
 } from "../src/index.js";
 import { bytes, CONTAINER, type EpubParts, epub, item, page, zip } from "./epubFile.js";
 import { deflated, rawZip, stored } from "./rawZip.js";
+import { bookOf, doc, image, OPTIONS, png } from "./sampleBook.js";
 
 const read = async (parts: EpubParts) => await parseEpub(await epub(parts));
 
@@ -36,13 +40,13 @@ async function refusal(archive: Uint8Array): Promise<string | undefined> {
   }
 }
 
-const textOf = (doc: unknown): string =>
+const textOf = (value: unknown): string =>
   Array.from(
-    JSON.stringify(doc).matchAll(/"text":"(?<text>[^"]*)"/gu),
+    JSON.stringify(value).matchAll(/"text":"(?<text>[^"]*)"/gu),
     ({ groups }) => groups?.text,
   ).join("");
 
-const textsOf = ({ book }: ParsedEpub) => book.chapters.map(({ doc }) => textOf(doc));
+const textsOf = ({ book }: ParsedEpub) => book.chapters.map((chapter) => textOf(chapter.doc));
 
 const warningsOf = ({ warnings }: ParsedEpub, code: BookWarningCode) =>
   warnings.filter((warning) => warning.code === code);
@@ -208,11 +212,11 @@ describe("챕터가 되지 않는 스파인 문서", () => {
   });
 
   it("표지라고 적히지 않아도 첫 문서에 OPF 의 표지 이미지만 있으면 표지 페이지다", async () => {
-    const png = 'image/png" properties="cover-image';
-    const parts = { guide: "", manifest: item("a.png", png) };
-    const image = '<img src="a.png" alt=""/>';
-    expect(textsOf(await cover(image, parts))).toEqual(["본문"]);
-    const chapters = { "c1.xhtml": page("<p>본문</p>"), "last.xhtml": page(image) };
+    const type = 'image/png" properties="cover-image';
+    const parts = { guide: "", manifest: item("a.png", type) };
+    const only = '<img src="a.png" alt=""/>';
+    expect(textsOf(await cover(only, parts))).toEqual(["본문"]);
+    const chapters = { "c1.xhtml": page("<p>본문</p>"), "last.xhtml": page(only) };
     expect((await cover("", { ...parts, chapters })).book.chapters).toHaveLength(2);
   });
 
@@ -259,7 +263,9 @@ describe("암호화", () => {
   const sha1OfIdentifier = "7d25d4c961138acaeaea2d6e6ce52deb17b43e98";
 
   const font = Buffer.from(
-    Array.from({ length: 3000 }, (_, index) => (index < 4 ? [0, 1, 0, 0][index]! : index % 251)),
+    Array.from({ length: 3000 }, (_, index) =>
+      index < 4 ? "wOF2".charCodeAt(index) : index % 251,
+    ),
   );
   const mix = (hexKey: string, length: number) => {
     const key = Buffer.from(hexKey, "hex");
@@ -270,10 +276,10 @@ describe("암호화", () => {
     await read({
       metadata: `<dc:title>책</dc:title>${ids}<dc:identifier id="uid">
         urn:uuid:${uuid} </dc:identifier>`,
-      manifest: item("글꼴.ttf", "application/vnd.ms-opentype"),
-      files: { "OEBPS/글꼴.ttf": data, "META-INF/encryption.xml": xml },
+      manifest: item("글꼴.woff2", "application/vnd.ms-opentype"),
+      files: { "OEBPS/글꼴.woff2": data, "META-INF/encryption.xml": xml },
     });
-  const fontPath = "OEBPS/%EA%B8%80%EA%BC%B4.ttf";
+  const fontPath = "OEBPS/%EA%B8%80%EA%BC%B4.woff2";
 
   it.each([
     ["IDPF", idpf, mix(sha1OfIdentifier, 1040)],
@@ -282,7 +288,7 @@ describe("암호화", () => {
     expect(font.equals(data)).toBe(false);
     const { book, warnings } = await withFont(data, encryption([algorithm, fontPath]));
     expect(book.assets).toEqual([
-      { id: "OEBPS/글꼴.ttf", mediaType: "font/ttf", data: expect.anything() },
+      { id: "OEBPS/글꼴.woff2", mediaType: "font/woff2", data: expect.anything() },
     ]);
     expect(font.equals(book.assets[0]!.data as Uint8Array)).toBe(true);
     expect(warnings).toEqual([]);
@@ -525,8 +531,8 @@ describe("챕터 하나의 실패", () => {
     expect(textsOf(parsed)).toEqual(["하나", "", "셋"]);
     expect(parsed.book.toc?.map(({ chapter }) => chapter)).toEqual([1, 2]);
     expect(parsed.warnings).toEqual([{ code, chapter: 1, count: 1 }]);
-    for (const { doc } of parsed.book.chapters) {
-      expect(() => validateShape(doc)).not.toThrow();
+    for (const chapter of parsed.book.chapters) {
+      expect(() => validateShape(chapter.doc)).not.toThrow();
     }
   });
 
@@ -618,6 +624,49 @@ describe("경고", () => {
       ),
     );
     expect(errors.join("\n")).not.toContain(secret);
+  });
+});
+
+it("언어 태그를 고치고, 없거나 태그가 아니면 und 로 두고 알린다", async () => {
+  const languageOf = async (text: string) => {
+    const { book, warnings } = await read({ metadata: `<dc:language>${text}</dc:language>` });
+    return [book.language, warnings.map(({ code }) => code)];
+  };
+  expect(await languageOf("ko_KR")).toEqual(["ko-KR", []]);
+  expect(await languageOf("한국어")).toEqual(["und", ["language-unknown"]]);
+  expect(await languageOf("")).toEqual(["und", ["language-unknown"]]);
+});
+
+describe("buildEpub 이 만든 책", () => {
+  const roundTrip = async (book: Book) => await parseEpub(await buffer(buildEpub(book, OPTIONS)));
+
+  it("다시 읽어도 챕터, 표지, 목차가 같다", async () => {
+    const toc = [
+      { title: "1부", children: [{ title: "1화", chapter: 0, children: [] }] },
+      { title: "2화", chapter: 1, children: [{ title: "3화", chapter: 2, children: [] }] },
+    ];
+    const book = bookOf({ assets: [png("표지"), png("그림")], coverId: "표지", toc });
+    book.chapters[1] = { title: "2화", doc: doc(image("그림")) };
+    const once = await roundTrip(book);
+    expect(once.warnings).toEqual([]);
+    expect(once.book.chapters.map(({ title }) => title)).toEqual(["1화", "2화", "3화"]);
+    expect(once.book.toc).toEqual(toc);
+    expect(once.book.coverId).toBe(once.book.assets[0]?.id);
+    expect(once.book.chapters[1]?.doc.content[0]).toMatchObject({
+      attrs: { src: once.book.assets[1]?.id },
+    });
+    expect(await roundTrip(once.book)).toEqual(once);
+  });
+
+  it("이미지 자리에 폰트를 적은 책도 읽은 뒤 내보낼 수 있다", async () => {
+    const parsed = await read({
+      chapters: { "c1.xhtml": page('<p>글</p><img src="a.woff2" alt="그림"/>') },
+      metadata: "<dc:title>책</dc:title>",
+      manifest: item("a.woff2", "font/woff2") + item("a.ttf", "font/ttf"),
+      files: { "OEBPS/a.woff2": "wOF2", "OEBPS/a.ttf": "\0\u{1}\0\0" },
+    });
+    expect(parsed.book.assets.map(({ id }) => id)).toEqual(["OEBPS/a.woff2"]);
+    expect(textsOf(await roundTrip(parsed.book))).toEqual(["글그림"]);
   });
 });
 

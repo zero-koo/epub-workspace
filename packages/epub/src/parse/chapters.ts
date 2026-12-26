@@ -33,8 +33,8 @@ const SIZE_ERRORS: ReadonlySet<string> = new Set(["body-too-large", "text-too-lo
 export interface BookContext {
   archive: Archive;
   writingModes: WritingModes;
-  /** 책에 있는 에셋인가. 아카이브 안 경로를 받는다. */
-  hasAsset: (path: string) => boolean;
+  /** 책에 이미지로 담은 파일인가. 아카이브 안 경로를 받는다. */
+  hasImage: (path: string) => boolean;
 }
 
 /** 스파인의 문서를 챕터로 바꾼다. 읽지 못하면 빈 챕터를 두고 경고한다. 세로쓰기면 `EpubError` 를 던진다. */
@@ -79,10 +79,10 @@ export function readSpineDocument(file: ArchiveFile, context: BookContext): Spin
   }
 }
 
-function imagePath(address: string, from: ArchiveFile, { archive, hasAsset }: BookContext) {
+function imagePath(address: string, from: ArchiveFile, { archive, hasImage }: BookContext) {
   const target = resolveHref(from.path, address);
   const path = target.kind === "file" ? archive.find(target.path)?.path : undefined;
-  return path !== undefined && hasAsset(path) ? path : undefined;
+  return path !== undefined && hasImage(path) ? path : undefined;
 }
 
 type Node = Block | FootnoteBlock | ListItem | Inline;

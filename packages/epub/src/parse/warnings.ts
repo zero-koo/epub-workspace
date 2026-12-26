@@ -18,8 +18,10 @@ export type BookWarningCode =
   | "chapter-missing"
   /** 스파인에 없어 읽는 순서를 모르는 문서를 뺐다. */
   | "document-skipped"
-  /** 책에 없거나, 폰트로 읽히지 않거나, 지원하지 않는 형식인 파일을 뺐다. */
+  /** 책에 없거나, WOFF2 로 읽히지 않는 폰트거나, 지원하지 않는 형식인 파일을 뺐다. */
   | "asset-skipped"
+  /** 언어가 없거나 언어 태그가 아니어서 모른다는 뜻의 `und` 로 두었다. */
+  | "language-unknown"
   /** 목차가 깨져 쓰지 않았다. */
   | "toc-unusable"
   /** 갈 곳이 없는 목차 항목을 빼거나 묶는 제목으로 바꿨다. */

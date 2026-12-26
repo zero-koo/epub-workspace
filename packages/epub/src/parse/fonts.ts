@@ -71,41 +71,38 @@ export function findObfuscated(archive: Archive): ObfuscatedFiles {
   return obfuscated;
 }
 
-const SIGNATURE_LENGTH = 4;
-const SIGNATURES: ReadonlyMap<string, string> = new Map([
-  ["\0\u{1}\0\0", "font/ttf"],
-  ["OTTO", "font/otf"],
-  ["wOFF", "font/woff"],
-  ["wOF2", "font/woff2"],
-]);
+/** WOFF2 파일은 `wOF2` 로 시작한다. */
+const WOFF2 = [0x77, 0x4f, 0x46, 0x32];
 
-/** 폰트의 원래 바이트와 형식. 폰트가 아니거나 맞는 열쇠가 없으면 `undefined` 다. 매니페스트에 적힌 폰트 형식은 이름이 제각각이라 보지 않는다. */
-export function readFont(
+/**
+ * 폰트의 원래 바이트. WOFF2 가 아니거나 맞는 열쇠가 없으면 `undefined` 다. 매니페스트에 적힌 폰트 형식은 이름이 제각각이라 보지
+ * 않는다.
+ */
+export function readWoff2(
   data: Uint8Array,
   obfuscation: Obfuscation | undefined,
   { uniqueIdentifier, identifiers }: Pick<OpfContents, "uniqueIdentifier" | "identifiers">,
-): { data: Uint8Array; mediaType: string } | undefined {
-  const plain = fontType(data);
-  if (plain !== undefined) {
-    return { data, mediaType: plain };
+): Uint8Array | undefined {
+  if (isWoff2(data)) {
+    return data;
   }
   if (obfuscation === undefined) {
     return;
   }
-  const candidates = [uniqueIdentifier ?? "", ...identifiers].slice(0, MAX_IDENTIFIERS);
-  for (const key of candidates.map(obfuscation.keyOf)) {
-    const mediaType = key && fontType(xor(data.subarray(0, SIGNATURE_LENGTH), key));
-    if (key !== undefined && mediaType !== undefined) {
-      // 무압축 항목은 받은 아카이브의 메모리를 함께 쓰므로 그 자리에서 고치지 않는다.
-      const original = Uint8Array.from(data);
-      original.set(xor(data.subarray(0, obfuscation.length), key));
-      return { data: original, mediaType };
-    }
+  const key = [uniqueIdentifier ?? "", ...identifiers]
+    .slice(0, MAX_IDENTIFIERS)
+    .map(obfuscation.keyOf)
+    .find((candidate) => candidate && isWoff2(xor(data.subarray(0, WOFF2.length), candidate)));
+  if (key === undefined) {
+    return;
   }
+  // 무압축 항목은 받은 아카이브의 메모리를 함께 쓰므로 그 자리에서 고치지 않는다.
+  const original = Uint8Array.from(data);
+  original.set(xor(data.subarray(0, obfuscation.length), key));
+  return original;
 }
 
-const fontType = (data: Uint8Array) =>
-  SIGNATURES.get(String.fromCharCode(...data.subarray(0, SIGNATURE_LENGTH)));
+const isWoff2 = (data: Uint8Array) => WOFF2.every((byte, index) => data[index] === byte);
 
 const xor = (data: Uint8Array, key: Uint8Array) =>
   // biome-ignore lint/suspicious/noBitwiseOperators: 난독화가 XOR 다.

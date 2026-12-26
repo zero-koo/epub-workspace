@@ -1,4 +1,5 @@
 import type { Book } from "../book.js";
+import { languageTag } from "../epub-build/language.js";
 import { readZip } from "../epub-zip/read.js";
 import { type OpfContents, readOpf } from "../opf/read.js";
 import { Archive, type ArchiveFile, readRequiredText } from "./archive.js";
@@ -31,7 +32,7 @@ export interface ParsedEpub {
  * 책 전체를 가져올 수 없으면 `ZipError`, `XmlError`, `OpfError`, `EpubError` 가운데 하나를 던진다. 챕터 하나를 읽지 못하면 그
  * 자리에 빈 챕터를 두고 경고한다.
  *
- * 제목과 언어는 책에 없으면 빈 글자다. 길이 상한은 저장하는 쪽이 본다.
+ * 제목은 책에 없으면 빈 글자다. 길이 상한은 저장하는 쪽이 본다.
  */
 export async function parseEpub(bytes: Uint8Array): Promise<ParsedEpub> {
   const archive = new Archive(await readZip(bytes));
@@ -42,13 +43,14 @@ export async function parseEpub(bytes: Uint8Array): Promise<ParsedEpub> {
     throw new EpubError("vertical-writing");
   }
 
+  const language = readLanguage(opf.language);
   const { assets, warnings: assetWarnings } = readAssets(archive, opf, obfuscated);
   const spine = readSpine(archive, opf);
   const toc = findToc(archive, opf, spine.files);
   const context = {
     archive,
     writingModes: new WritingModes(archive),
-    hasAsset: (path: string) => assets.has(path),
+    hasImage: (path: string) => assets.get(path)?.mediaType.startsWith("image/") === true,
   };
   const documents = readDocuments(spine.files, context);
 
@@ -72,7 +74,7 @@ export async function parseEpub(bytes: Uint8Array): Promise<ParsedEpub> {
   return {
     book: {
       title: opf.title ?? "",
-      language: opf.language ?? "",
+      language: language ?? UNKNOWN_LANGUAGE,
       metadata: opf.metadata,
       chapters: chapters.map(({ doc, title }, index) => ({
         title: titles.get(index) ?? title ?? firstHeadingOf(doc),
@@ -86,10 +88,22 @@ export async function parseEpub(bytes: Uint8Array): Promise<ParsedEpub> {
       ...assetWarnings,
       ...toc.warnings,
       { code: "chapter-missing", count: spine.missing },
+      { code: "language-unknown", count: language === undefined ? 1 : 0 },
       { code: "page-direction-removed", count: opf.isRightToLeft ? 1 : 0 },
       ...chapterWarnings(archive, opf, chapters),
     ]),
   };
+}
+
+/** BCP 47 의 「정해지지 않음」. 태그가 아니면 내보내기가 실패하고, 짐작해 적으면 틀린 책이 된다. */
+const UNKNOWN_LANGUAGE = "und";
+
+function readLanguage(written: string | undefined): string | undefined {
+  try {
+    return languageTag(written ?? "");
+  } catch {
+    // 태그가 아니다.
+  }
 }
 
 /** 본문 전체의 상한(docs/REQUIREMENTS.md §7.2). 빈 태그만 채운 챕터 수천 개는 압축을 푼 크기의 60배로 메모리를 쓴다. */

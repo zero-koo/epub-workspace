@@ -2,7 +2,7 @@ import type { BookAsset } from "../book.js";
 import type { ManifestItem } from "../opf/packageFiles.js";
 import type { OpfContents } from "../opf/read.js";
 import type { Archive } from "./archive.js";
-import { type ObfuscatedFiles, readFont } from "./fonts.js";
+import { type ObfuscatedFiles, readWoff2 } from "./fonts.js";
 import type { BookWarning } from "./warnings.js";
 
 const SVG = "image/svg+xml";
@@ -60,8 +60,8 @@ export function readAssets(archive: Archive, opf: OpfContents, obfuscated: Obfus
         ...(image === SVG && { isUnsanitizedSvg: true }),
       };
     }
-    const font = readFont(file.data, obfuscated.get(file), opf);
-    return font && { id: file.path, ...font };
+    const font = readWoff2(file.data, obfuscated.get(file), opf);
+    return font && { id: file.path, data: font, mediaType: "font/woff2" };
   };
   const found = others.map(readAsset);
   const warnings: BookWarning[] = [
