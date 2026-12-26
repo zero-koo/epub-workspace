@@ -16,6 +16,7 @@ import { describe, expect, it } from "vitest";
 import {
   bookIdentifier,
   OpfError,
+  type OpfErrorCode,
   type OpfInput,
   readOpf,
   writeEpubZip,
@@ -58,7 +59,14 @@ const input = (changes: Partial<OpfInput> = {}): OpfInput => ({
 });
 
 function expected({ identifier, modifiedAt: _, navPath, ...contents }: OpfInput) {
-  return { ...contents, uniqueIdentifier: identifier, toc: { format: "nav", path: navPath } };
+  const { isbn } = contents.metadata;
+  return {
+    ...contents,
+    uniqueIdentifier: identifier,
+    identifiers: [identifier, ...(isbn === undefined ? [] : [`urn:isbn:${isbn}`])],
+    omittedSpineItems: 0,
+    toc: { format: "nav", path: navPath },
+  };
 }
 
 describe("쓰고 읽기", () => {
@@ -154,6 +162,15 @@ describe("쓴 결과", () => {
     ["목차 문서", { navPath: "OEBPS/none.xhtml" }],
   ])("매니페스트에 없는 %s 는 거절한다", (_, changes) => {
     expect(() => writeOpf(input(changes), PATH)).toThrow(new OpfError("unknown-item"));
+  });
+
+  it.each<[OpfErrorCode, Partial<OpfInput>]>([
+    ["missing-title", { title: " " }],
+    ["missing-language", { language: "" }],
+    ["duplicate-item", { manifest: [...input().manifest, ...input().manifest] }],
+    ["duplicate-item", { spine: [...input().spine, ...input().spine] }],
+  ])("깨진 OPF 대신 %s 를 던진다", (code, changes) => {
+    expect(() => writeOpf(input(changes), PATH)).toThrow(new OpfError(code));
   });
 
   it("epubcheck 가 오류도 경고도 내지 않는다", { timeout: 60_000 }, async () => {

@@ -73,6 +73,8 @@ describe("EPUB 2", () => {
       title: "긴 제목은 두 줄이다",
       language: "ko",
       uniqueIdentifier: "0a1b",
+      identifiers: ["0a1b", "978-89-000-0000-1"],
+      omittedSpineItems: 0,
       metadata: {
         author: "지은이",
         publisher: "출판사",
@@ -147,10 +149,13 @@ describe("EPUB 3", () => {
     });
   });
 
-  it("urn:isbn 의 번호만 준다", () => {
-    const metadata = "<dc:identifier>URN:ISBN:9788900000001</dc:identifier>";
-    expect(read({ metadata }).metadata.isbn).toBe("9788900000001");
-  });
+  it.each(["URN:ISBN:9788900000001", "ISBN 9788900000001", "isbn: 9788900000001"])(
+    "%s 의 번호만 준다",
+    (text) => {
+      const metadata = `<dc:identifier>${text}</dc:identifier>`;
+      expect(read({ metadata }).metadata.isbn).toBe("9788900000001");
+    },
+  );
 
   it("cover-image 와 nav 를 먼저 본다", () => {
     const { coverPath, toc } = read({
@@ -172,6 +177,13 @@ it("메타데이터가 비어도 읽는다", () => {
   });
 });
 
+it("매니페스트에 없는 스파인 항목은 빼고 센다", () => {
+  const { spine, omittedSpineItems } = read({
+    spine: '<itemref idref="none"/><itemref idref="c1"/>',
+  });
+  expect({ spine, omittedSpineItems }).toEqual({ spine: ["OEBPS/c1.xhtml"], omittedSpineItems: 1 });
+});
+
 describe("거절", () => {
   const item = (href: string, properties = "") =>
     opf({ manifest: `<item id="x" href="${href}" media-type="image/png" ${properties}/>` });
@@ -183,7 +195,6 @@ describe("거절", () => {
     ["unsafe-path", "아카이브 밖", item("../../a.png")],
     ["unsafe-path", "인코딩한 아카이브 밖", item("%2e%2e/%2e%2e/a.png")],
     ["unsafe-path", "절대 경로", item("/etc/passwd")],
-    ["unknown-item", "매니페스트에 없는 스파인", opf({ spine: '<itemref idref="none"/>' })],
     ["malformed", "href 가 없는 항목", opf({ manifest: '<item id="x" media-type="a/b"/>' })],
     ["malformed", "다른 문서", '<html xmlns="http://www.w3.org/1999/xhtml"/>'],
     ["malformed", "빈 패키지", '<package xmlns="http://www.idpf.org/2007/opf"/>'],
@@ -207,4 +218,13 @@ it("공백이 길게 이어진 값도 금방 읽는다", { timeout: 2000 }, () =
   const spaces = " ".repeat(1_000_000);
   const { title } = read({ metadata: `<dc:title>가${spaces}나${spaces}\n${spaces}다</dc:title>` });
   expect(title).toHaveLength(spaces.length + 4);
+});
+
+it("같은 id 와 refines 를 되풀이한 입력도 금방 읽는다", { timeout: 2000 }, () => {
+  const count = 20_000;
+  const { metadata } = read({
+    metadata:
+      '<dc:creator id="a">가</dc:creator>'.repeat(count) + '<meta refines="#a"/>'.repeat(count),
+  });
+  expect(metadata.contributors).toHaveLength(count - 1);
 });

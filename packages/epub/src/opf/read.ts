@@ -8,7 +8,7 @@ import type { ManifestItem, PackageFiles } from "./packageFiles.js";
 
 const SPACES = /[ \t\r\n]+/u;
 const LINE_BREAK = /[\r\n]/u;
-const ISBN_PREFIX = /^(?:urn:)?isbn:/iu;
+const ISBN_PREFIX = /^(?:urn:)?isbn[: ]/iu;
 const ISBN_SCHEME = /isbn/iu;
 /** ONIX 코드 목록 5 의 ISBN-10 과 ISBN-13. */
 const ONIX_ISBN = new Set(["02", "15"]);
@@ -19,8 +19,12 @@ export interface OpfContents extends PackageFiles {
   /** 적지 않은 책이 있다. */
   language?: string;
   metadata: BookMetadata;
-  /** `unique-identifier` 가 가리키는 값. 난독화한 폰트를 푸는 열쇠다(ADR-0016). */
+  /** `unique-identifier` 가 가리키는 값. IDPF 방식으로 난독화한 폰트를 푸는 열쇠다(ADR-0016). */
   uniqueIdentifier?: string;
+  /** 모든 `dc:identifier`. Adobe 방식의 열쇠인 UUID 는 고유 식별자가 아닌 것에 있기도 하다. */
+  identifiers: string[];
+  /** 매니페스트에 없는 항목을 가리켜 스파인에서 뺀 수. */
+  omittedSpineItems: number;
   toc?: { format: "nav" | "ncx"; path: string };
 }
 
@@ -91,7 +95,7 @@ function readReferences(
   spine: XmlElement,
   items: readonly Item[],
   coverItemId: string | undefined,
-): Pick<OpfContents, "spine" | "coverPath" | "toc"> {
+): Pick<OpfContents, "spine" | "omittedSpineItems" | "coverPath" | "toc"> {
   const byId = new Map(items.map((item) => [item.id, item]));
   const lookUp = (id: string | undefined) => (id === undefined ? undefined : byId.get(id));
 
@@ -103,16 +107,13 @@ function readReferences(
   const ncx =
     lookUp(attributeOf(spine, "toc")) ??
     items.find(({ mediaType }) => mediaType === "application/x-dtbncx+xml");
+  const itemrefs = childElements(spine)
+    .filter((element) => isOpf(element, "itemref"))
+    .map((element) => lookUp(required(element, "idref")));
+  const found = itemrefs.filter((item) => item !== undefined);
   return {
-    spine: childElements(spine)
-      .filter((element) => isOpf(element, "itemref"))
-      .map((element) => {
-        const item = lookUp(required(element, "idref"));
-        if (!item) {
-          throw new OpfError("unknown-item");
-        }
-        return item.path;
-      }),
+    spine: found.map(({ path }) => path),
+    omittedSpineItems: itemrefs.length - found.length,
     ...(cover && { coverPath: cover.path }),
     ...(nav && { toc: { format: "nav", path: nav.path } }),
     ...(!nav && ncx && { toc: { format: "ncx", path: ncx.path } }),
@@ -124,14 +125,15 @@ interface Entry {
   id: string | undefined;
   value: string;
   element: XmlElement;
-  refinements: readonly XmlElement[];
+  /** 이 요소를 꾸민 `meta`. 같은 속성이 여럿이면 첫 것이다. */
+  refinements: ReadonlyMap<string | undefined, XmlElement>;
 }
 
 type Entries = (name: string) => readonly Entry[];
 
 /** 값이 빈 요소는 뺀다. */
 function groupEntries(elements: readonly XmlElement[], metas: readonly XmlElement[]): Entries {
-  const refinements = Map.groupBy(metas, (meta) => attributeOf(meta, "refines"));
+  const refinements = indexRefinements(metas);
   const entries = elements
     .filter(({ ns }) => ns === NS.dc)
     .map((element) => {
@@ -141,12 +143,27 @@ function groupEntries(elements: readonly XmlElement[], metas: readonly XmlElemen
         id,
         value: element.name === "description" ? text : joinLines(text),
         element,
-        refinements: (id !== undefined && refinements.get(`#${id}`)) || [],
+        refinements: refinements.get(`#${id}`) ?? new Map(),
       };
     })
     .filter(({ value }) => value !== "");
   const byName = Map.groupBy(entries, ({ element }) => element.name);
   return (name) => byName.get(name) ?? [];
+}
+
+/** `refines` 와 `property` 로 찾는다. 요소마다 훑으면 같은 `id` 를 되풀이한 입력에서 시간이 제곱으로 는다. */
+function indexRefinements(metas: readonly XmlElement[]) {
+  const index = new Map<string | undefined, Map<string | undefined, XmlElement>>();
+  for (const meta of metas) {
+    const target = attributeOf(meta, "refines");
+    const property = attributeOf(meta, "property");
+    const found = index.get(target) ?? new Map<string | undefined, XmlElement>();
+    index.set(target, found);
+    if (!found.has(property)) {
+      found.set(property, meta);
+    }
+  }
+  return index;
 }
 
 /** 보기 좋게 줄을 나눠 적은 값을 한 줄로 잇는다. */
@@ -176,6 +193,7 @@ function readMetadata(root: XmlElement) {
         uniqueIdentifier: all("identifier").find(({ id }) => id !== undefined && id === uniqueId)
           ?.value,
       }),
+      identifiers: all("identifier").map(({ value }) => value),
       metadata: readBookMetadata(all),
     },
     coverItemId: cover && attributeOf(cover, "content"),
@@ -210,7 +228,7 @@ function readBookMetadata(all: Entries): BookMetadata {
 }
 
 function refinement({ refinements }: Entry, property: string) {
-  const meta = refinements.find((element) => attributeOf(element, "property") === property);
+  const meta = refinements.get(property);
   return meta && { text: trimSpace(textOf(meta)), scheme: attributeOf(meta, "scheme") };
 }
 

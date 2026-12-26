@@ -22,7 +22,7 @@ const MARC_CODE = /^[a-z]{3}$/u;
 /**
  * EPUB 3 패키지 문서를 쓴다. `opfPath` 는 그 문서를 둘 아카이브 안 경로다. 같은 입력이면 결과가 같다.
  *
- * 비어 있거나 공백뿐인 메타데이터는 EPUB 이 허락하지 않아 적지 않는다.
+ * EPUB 은 빈 메타데이터를 허락하지 않는다. 비어 있거나 공백뿐이면 적지 않고, 꼭 있어야 할 제목과 언어면 `OpfError` 를 던진다.
  */
 export function writeOpf(input: OpfInput, opfPath: string): string {
   return nodeXmlAdapter.serializeXML(
@@ -35,6 +35,12 @@ export function writeOpf(input: OpfInput, opfPath: string): string {
 
 function metadataElements(input: OpfInput): XmlElement[] {
   const { author, publisher, isbn, description, subjects, contributors } = input.metadata;
+  if (isBlank(input.title)) {
+    throw new OpfError("missing-title");
+  }
+  if (isBlank(input.language)) {
+    throw new OpfError("missing-language");
+  }
   const isbnNumber = trimSpace(isbn?.replace(ISBN_PREFIX, "") ?? "");
   return [
     dc("identifier", input.identifier, "book-id"),
@@ -72,6 +78,9 @@ function contributorElements(
 
 function fileElements(input: OpfInput, opfPath: string): XmlElement[] {
   const ids = new Map(input.manifest.map(({ path }, index) => [path, `item-${index + 1}`]));
+  if (ids.size < input.manifest.length || new Set(input.spine).size < input.spine.length) {
+    throw new OpfError("duplicate-item");
+  }
   const idOf = (path: string): string => {
     const id = ids.get(path);
     if (id === undefined) {

@@ -5,8 +5,14 @@ export type OpfErrorCode =
   | "remote-resource"
   /** 매니페스트가 아카이브 밖을 가리킨다. */
   | "unsafe-path"
-  /** 스파인이나 표지가 매니페스트에 없는 파일을 가리킨다. */
-  | "unknown-item";
+  /** 쓸 스파인, 표지, 목차 문서가 매니페스트에 없다. */
+  | "unknown-item"
+  /** 쓸 매니페스트나 스파인에 같은 파일이 두 번 있다. */
+  | "duplicate-item"
+  /** 쓸 책에 제목이 없다. */
+  | "missing-title"
+  /** 쓸 책에 언어가 없다. */
+  | "missing-language";
 
 /** 경로와 메타데이터는 원고의 일부라 담지 않는다. */
 export class OpfError extends Error {

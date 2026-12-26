@@ -1,6 +1,6 @@
 import { trimSpace } from "./space.js";
 
-/** `href` 가 가리키는 곳. `file` 의 `path` 는 `readZip` 이 주는 경로와 같은 꼴이다. */
+/** `href` 가 가리키는 곳. `file` 의 `path` 는 아카이브 안 경로다. `readZip` 처럼 유니코드 정규형을 바꾸지 않는다. */
 export type HrefTarget =
   | { kind: "file"; path: string; fragment?: string }
   /** 스킴이 있거나 `//` 로 시작한다. */
