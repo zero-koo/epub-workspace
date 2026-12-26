@@ -81,6 +81,12 @@ importers:
 
   packages/epub:
     dependencies:
+      '@epub/chapter':
+        specifier: workspace:*
+        version: link:../chapter
+      '@epub/xml':
+        specifier: workspace:*
+        version: link:../xml
       yauzl:
         specifier: 3.4.0
         version: 3.4.0
@@ -88,6 +94,9 @@ importers:
         specifier: 3.3.1
         version: 3.3.1
     devDependencies:
+      '@epub/epub-validate':
+        specifier: workspace:*
+        version: link:../epub-validate
       '@types/node':
         specifier: 24.0.0
         version: 24.0.0
@@ -97,6 +106,9 @@ importers:
       '@types/yazl':
         specifier: 3.3.1
         version: 3.3.1
+      fast-check:
+        specifier: 5.0.1
+        version: 5.0.1
       typescript:
         specifier: 7.1.2
         version: 7.1.2
