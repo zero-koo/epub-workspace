@@ -2,10 +2,13 @@ import { OpfError } from "../opf/error.js";
 import { trimSpace } from "../space.js";
 import { BuildError } from "./error.js";
 
-/** RFC 5646 §2.1 의 `langtag` 와 `privateuse`. 등록된 태그인지는 보지 않는다. */
+/**
+ * RFC 5646 §2.1 의 `langtag` 와 `privateuse`. 등록된 태그인지는 보지 않는다. 문법은 네 글자부터 여덟 글자인 언어도 허락하지만 등록된 것이
+ * 없고, `Korean` 처럼 이름을 적은 것이 걸리지 않아 뺐다.
+ */
 const LANGUAGE_TAG = new RegExp(
   [
-    "^(?:(?:[a-z]{2,3}(?:-[a-z]{3}){0,3}|[a-z]{4,8})",
+    "^(?:[a-z]{2,3}(?:-[a-z]{3}){0,3}",
     "(?:-[a-z]{4})?",
     "(?:-(?:[a-z]{2}|[0-9]{3}))?",
     "(?:-(?:[a-z0-9]{5,8}|[0-9][a-z0-9]{3}))*",

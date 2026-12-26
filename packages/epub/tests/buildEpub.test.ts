@@ -135,7 +135,7 @@ describe("고쳐 쓰기", () => {
     expect(text(chapterPath(0))).toContain(` lang="${expected}"`);
   });
 
-  it.each(["한국어", "ko-", "Korean language", "k"])(
+  it.each(["한국어", "ko-", "Korean", "Korean language", "k"])(
     "언어 태그가 아닌 %j 는 거절한다",
     (language) => {
       expect(() => buildEpub(bookOf({ language }), OPTIONS)).toThrow(

@@ -40,7 +40,8 @@ interface PackagedAsset extends PackagedFile {
 }
 
 /**
- * 책을 `.epub` 바이트로 만든다. 같은 입력이면 같은 zlib 에서 바이트까지 같다. 챕터는 `validateShape` 를 통과한 문서여야 한다.
+ * 책을 `.epub` 바이트로 만든다. 같은 입력이면 같은 zlib 에서 바이트까지 같다. 챕터는 `validateShape` 를 통과한 문서여야 하고, 목차는
+ * `readToc` 가 주는 것처럼 100단계까지만 겹친다.
  *
  * 만들 수 없는 책이면 스트림을 주기 전에 `BuildError` 나 `OpfError` 를 던진다. 에셋을 읽다 난 오류는 스트림에서 그대로 나온다. 그때까지
  * 나온 바이트는 버린다.
@@ -141,7 +142,7 @@ const xhtml = (path: string, text: string): PackagedFile => ({
   data: encode(text),
 });
 
-/** 모든 글자에서 XML 이 받지 않는 제어 문자를 뺀다. 챕터의 글자는 저장할 때 같은 규칙을 거쳤다(docs/ARCHITECTURE.md §9.3). */
+/** 모든 글자에서 XML 이 받지 않는 제어 문자와 짝 없는 서로게이트를 뺀다. 챕터의 글자는 저장할 때 검사했다(docs/ARCHITECTURE.md §9.3). */
 const writableText = <T>(fields: T): T =>
   JSON.parse(JSON.stringify(fields), (_, value: unknown) =>
     typeof value === "string" ? value.replaceAll(XML_FORBIDDEN, "") : value,
