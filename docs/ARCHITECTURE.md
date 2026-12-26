@@ -101,7 +101,7 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 
 `epub-parse` 가 내놓고 `epub-build` 가 받는 책의 타입은 `packages/epub` 의 `Book` 이다. `metadata` 는 `projects.metadata` 와 같은 모양이다. 이미지와 폰트는 바이트 대신 바이트를 여는 함수로도 줄 수 있어 책 전체를 메모리에 올리지 않는다.
 
-워크스페이스는 pnpm 모노레포다. Convex 함수는 `packages/backend`, EPUB 모듈은 Phase 2 에서 만드는 `packages/*`, 편집기는 `apps/editor`, 작업자 함수는 `apps/worker` 에 둔다. 작업자는 배포 키도 Blob 연결도 없는 별도 Vercel 프로젝트다(ADR-0021). 도메인 타입은 Convex 가 `schema.ts` 에서 만든 `Doc<…>` 과 `Id<…>` 를 쓴다. 따로 관리하는 타입 패키지는 두지 않는다.
+워크스페이스는 pnpm 모노레포다. Convex 함수는 `packages/backend`, EPUB 모듈은 `packages/epub`, `packages/chapter`, `packages/xml`, `packages/epub-validate`, 편집기는 `apps/editor`, 작업자 함수는 `apps/worker` 에 둔다. 작업자는 배포 키도 Blob 연결도 없는 별도 Vercel 프로젝트다(ADR-0021). 도메인 타입은 Convex 가 `schema.ts` 에서 만든 `Doc<…>` 과 `Id<…>` 를 쓴다. 따로 관리하는 타입 패키지는 두지 않는다.
 
 Postgres 설계의 뼈대였던 `packages/shared-types`, `packages/project-store`, `packages/asset-store` 는 지웠다. 무엇을 버리고 바꿨는지는 §16 에 있다.
 

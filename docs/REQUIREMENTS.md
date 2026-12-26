@@ -215,8 +215,8 @@
 | 단계 | 범위 | 상태 |
 |---|---|---|
 | Phase 1 — Convex 기반 | Convex 백엔드 패키지와 옛 뼈대 정리, 소유자 확인, 프로젝트·챕터 저장과 버전, 파일 수명주기(예약, 등록, 서명 주소, 지우기), 고아 이미지, 감사 로그, 휴지통과 영구 삭제, 로그인 배선. 화면 없음. | 완료(2026-12-26). 운영에 배포했고, 아래 종료 조건을 모두 확인했다. |
-| Phase 2 — EPUB 모듈 | `chapter-codec`, `xml-adapter` 둘, `chapter-migrations`, `epub-parse`/`opf-reader`/`nav-reader`, `epub-build`/`opf-writer`/`nav-writer`/`epub-zip`, `epub-validate`. `validateShape`(문서 크기 상한 포함)를 챕터 저장에 연결한다. 왕복·정규화 법칙·플랫폼 일치·보안 회귀 테스트와 합성 픽스처 생성기. 순수 모듈이라 Phase 1 을 기다리지 않는다. | 시작 전. epubcheck 를 돌릴 곳은 정했다(ADR-0025). 나머지는 시작할 때 나눈다. |
-| Phase 3 — 가져오기·내보내기와 정리 | 작업 토큰과 마감, Vercel 작업자, `import.*`, `export.*`, SVG 정화, epubcheck 러너와 검증 한도·캐시 연결(카운터와 캐시 자체는 Phase 1 과 함께 만들 수 있다, epub-workspace#8), 내보낸 EPUB 최근 5개 보관, `chapter-ops`(순서 바꾸기, 복원), 사용량 한도 집행, 자동 저장 보존과 나머지 정리 작업, 관측(`docs/ARCHITECTURE.md` §13). | 시작 전. |
+| Phase 2 — EPUB 모듈 | `chapter-codec`, `xml-adapter` 둘, `chapter-migrations`, `epub-parse`/`opf-reader`/`nav-reader`, `epub-build`/`opf-writer`/`nav-writer`/`epub-zip`, `epub-validate`. `validateShape`(문서 크기 상한 포함)를 챕터 저장에 연결한다. 왕복·정규화 법칙·플랫폼 일치·보안 회귀 테스트와 합성 픽스처 생성기. 순수 모듈이라 Phase 1 을 기다리지 않는다. | 완료(2026-12-26). 티켓 epub-workspace#19~#29 를 모두 머지했다. 보안 회귀 가운데 악성 SVG 는 정화와 함께 Phase 3 에서 한다. |
+| Phase 3 — 가져오기·내보내기와 정리 | 작업 토큰과 마감, Vercel 작업자, `import.*`, `export.*`, SVG 정화(파일 밖을 가리키는 주소와 겹친 `id` 까지)와 악성 SVG 픽스처 둘(`docs/ARCHITECTURE.md` §12.2), epubcheck 를 Vercel Sandbox 에서 돌리는 러너(ADR-0025)와 검증 한도·캐시 연결(카운터와 캐시 자체는 Phase 1 에서 만들었다, epub-workspace#8), 내보낸 EPUB 최근 5개 보관, `chapter-ops`(순서 바꾸기, 복원), 사용량 한도 집행, 자동 저장 보존과 나머지 정리 작업, 관측(`docs/ARCHITECTURE.md` §13). 가져온 책의 중첩 목차(`Book.toc`)를 저장할 자리(`docs/ARCHITECTURE.md` §5.1 에 아직 없다)를 정하고, 초안 챕터를 빼거나 챕터를 지우거나 옮길 때 목차의 챕터 번호를 맞춘다. 작업자가 에셋을 열 때의 시간 제한. 가져온 이미지의 크기나 제목 같은 필드가 상한(§7.2)을 넘을 때의 처리. | 시작 전. |
 | Phase 4 — 프론트엔드 | `apps/editor`. 로그인 화면, 편집기 화면, 챕터 사이드바, 미리보기 출처, 메타데이터·내보내기 대화상자, 가져오기 보고서, 버전 기록, IndexedDB 복구. Playwright·시각 회귀·접근성 게이트. | 시작 전. |
 
 Phase 1 이 끝났다고 말하려면 다음이 참이어야 한다.
