@@ -11,7 +11,7 @@ import {
   writeChapter,
 } from "../src/index.js";
 import { chapterDocs } from "../src/testing.js";
-import { PAGE, plain } from "./xhtml.js";
+import { FILE, PAGE, plain } from "./xhtml.js";
 
 const ADAPTERS = [
   { platform: "node", xml: nodeXmlAdapter },
@@ -38,7 +38,10 @@ describe("아무 챕터나", () => {
     async ({ xml }) => {
       await assert(
         property(chapterDocs(), (doc) => {
-          const { warnings, ...read } = readChapter(writeChapter(doc, { ...PAGE, xml }), { xml });
+          const { warnings, ...read } = readChapter(writeChapter(doc, { ...PAGE, xml }), {
+            ...FILE,
+            xml,
+          });
           expect(normalized(read.doc)).toStrictEqual(normalized(withExportedImages(doc)));
           expect(warnings).toStrictEqual([]);
         }),

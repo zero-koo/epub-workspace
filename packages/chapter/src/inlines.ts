@@ -113,7 +113,7 @@ function joinLast(runs: RubyRun[]): void {
     return;
   }
   if (before.reading === last.reading) {
-    before.pieces.push(...last.pieces);
+    before.pieces = [...before.pieces, ...last.pieces];
     before.reading += last.reading;
     before.source = last.source;
     runs.pop();

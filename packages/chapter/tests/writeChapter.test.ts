@@ -1,7 +1,6 @@
-import { nodeXmlAdapter } from "@epub/xml/node";
 import { describe, expect, it } from "vitest";
 import { type Block, type ChapterDoc, readChapter, writeChapter } from "../src/index.js";
-import { PAGE, plain } from "./xhtml.js";
+import { FILE, PAGE, plain } from "./xhtml.js";
 
 const doc = (...content: ChapterDoc["content"]): ChapterDoc => ({ type: "doc", content });
 const bodyOf = (xhtml: string) => /<body>(?<body>.*)<\/body>/su.exec(xhtml)?.groups?.body;
@@ -165,7 +164,7 @@ describe("마크업처럼 생긴 글자", () => {
     const xhtml = writeChapter(written, { ...PAGE, title: nasty, imageSrc: (id) => id });
     expect(xhtml).not.toMatch(/<script|<!--/u);
     expect(xhtml).toContain("]]&gt; &lt;!--");
-    const read = readChapter(xhtml, { xml: nodeXmlAdapter });
+    const read = readChapter(xhtml, FILE);
     expect(plain(read.doc)).toStrictEqual(written);
     expect(read.title).toBe(nasty);
   });

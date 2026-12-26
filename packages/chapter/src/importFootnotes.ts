@@ -72,20 +72,16 @@ export function isInsideBook(src: string): boolean {
   return address !== "" && !OUTSIDE.test(address);
 }
 
-/**
- * 제 파일을 이름까지 적어 가리키는 책이 많다(`ch1.xhtml#fn1`). 이 파일의 이름은 모르므로 참조 표시라고 적혀 있을 때만
- * 앞의 경로를 보지 않는다.
- */
+/** 이 파일 안의 각주를 가리키는 주소면 그 각주의 id. */
 export function footnoteIdOf(
   href: string,
-  isReference: boolean,
-  targets: ReadonlyMap<string, string>,
+  { fileName, footnoteTargets }: FootnoteIndex & { readonly fileName: string },
 ): string | undefined {
   const [path = "", fragment = ""] = href.trim().split("#");
-  if (path !== "" && !(isReference && isInsideBook(path))) {
+  if (path !== "" && !(isInsideBook(path) && decode(path.split("/").at(-1) ?? "") === fileName)) {
     return;
   }
-  return targets.get(fragment) ?? targets.get(decode(fragment));
+  return footnoteTargets.get(fragment) ?? footnoteTargets.get(decode(fragment));
 }
 
 function decode(fragment: string): string {

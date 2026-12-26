@@ -1,8 +1,7 @@
 import { XmlError } from "@epub/xml";
-import { nodeXmlAdapter } from "@epub/xml/node";
 import { describe, expect, it } from "vitest";
 import { ChapterError, readChapter } from "../src/index.js";
-import { BREAK, page, paragraph, read, ruby, text } from "./xhtml.js";
+import { BREAK, FILE, page, paragraph, read, ruby, text } from "./xhtml.js";
 
 const contentOf = (body: string) => read(body).content;
 const codesOf = (body: string) => read(body).warnings.map(({ code }) => code);
@@ -61,8 +60,7 @@ describe("실제 책의 문단", () => {
   });
 
   it("`xmlns` 를 빠뜨린 책과 본문이 빈 책도 읽는다", () => {
-    const xml = nodeXmlAdapter;
-    expect(readChapter("<html><body><p>가</p></body></html>", { xml }).doc.content).toHaveLength(1);
+    expect(readChapter("<html><body><p>가</p></body></html>", FILE).doc.content).toHaveLength(1);
     expect(contentOf("")).toStrictEqual([paragraph()]);
   });
 
@@ -73,12 +71,39 @@ describe("실제 책의 문단", () => {
       ),
     ).toStrictEqual([paragraph(text("가", { type: "bold" }), text("나", { type: "italic" }))]);
   });
+
+  it("인라인 스타일이 요소의 서식을 이기고, 물려받는 값은 바꾸지 않는다", () => {
+    expect(
+      contentOf(
+        '<p><b style="font-weight: normal">가</b><b style="font-weight: inherit">나</b><i style="font-style: normal">다</i></p>',
+      ),
+    ).toStrictEqual([paragraph(text("가"), text("나", { type: "bold" }), text("다"))]);
+  });
 });
 
 describe("제목", () => {
   it("`<title>` 의 글을 준다", () => {
     expect(read("<p/>", "<title> 1화\n 시작 </title>").title).toBe("1화 시작");
     expect(read("<p/>", "<title/>").title).toBeUndefined();
+  });
+
+  it("`writeChapter` 가 빈 제목 대신 적은 `-` 는 제목이 아니다", () => {
+    expect(read("<p/>", "<title>-</title>").title).toBeUndefined();
+  });
+
+  it("본문에 든 `<title>` 은 제목이 아니라 글이다", () => {
+    expect(read("<title>가</title>")).toMatchObject({
+      title: "1화",
+      content: [paragraph(text("가"))],
+    });
+  });
+
+  it("제목 앞뒤의 글은 제목이 되지 않는다", () => {
+    expect(contentOf("<div>앞<h1>제목</h1>뒤</div>")).toStrictEqual([
+      paragraph(text("앞")),
+      { type: "heading", attrs: { level: 1 }, content: [text("제목")] },
+      paragraph(text("뒤")),
+    ]);
   });
 
   it("4 단계보다 깊은 제목은 3 단계가 되고 경고한다", () => {
@@ -228,6 +253,21 @@ describe("루비", () => {
   });
 });
 
+describe("루비의 읽기도 본문과 같은 규칙으로 읽는다", () => {
+  it.each([
+    ["한<script>steal()</script>", "한", "script-removed"],
+    ['<img src="a.png" alt="한"/>', "한", "image-removed"],
+    ['한<a href="https://e.com">1</a>', "한1", "link-removed"],
+    ['한<a href="#n1">1</a>', "한1", "link-removed"],
+  ])("%s", (rt, reading, code) => {
+    const { content, warnings } = read(
+      `<p>앞</p><p><ruby>漢<rt>${rt}</rt></ruby></p><aside epub:type="footnote" id="n1">풀이</aside>`,
+    );
+    expect(content[1]).toStrictEqual(paragraph(text("漢", ruby(reading))));
+    expect(warnings).toStrictEqual([{ code, path: [1], count: 1 }]);
+  });
+});
+
 describe("각주", () => {
   it("본문 속의 각주를 문서 끝으로 모은다", () => {
     const { content, warnings } = read(
@@ -283,7 +323,16 @@ describe("각주", () => {
     });
   });
 
-  it("`<rt>` 속에 있어 문서에 놓이지 못한 각주도 잃지 않는다", () => {
+  it("다른 파일의 각주는 id 가 같아도 이 파일의 것이 아니다", () => {
+    const { content, warnings } = read(
+      `<p><a epub:type="noteref" href="ch2.xhtml#n1">1</a><a href="../text/ch1.xhtml#n1">2</a></p>
+       <aside epub:type="footnote" id="n1">풀이</aside>`,
+    );
+    expect(content[0]).toStrictEqual(paragraph(text("1"), text("2", footnote("n1"))));
+    expect(warnings).toStrictEqual([{ code: "footnote-removed", path: [0], count: 1 }]);
+  });
+
+  it("`<rt>` 속에 있는 각주도 잃지 않는다", () => {
     expect(
       contentOf(
         '<p><a href="#n1">*</a><ruby>漢<rt>한<span epub:type="footnote" id="n1">풀이</span></rt></ruby></p>',
@@ -351,6 +400,34 @@ describe("스키마 밖의 마크업", () => {
     ]);
   });
 
+  it.each([
+    ["가<table><tr><td>나</td></tr></table>", "table-lowered", [1]],
+    ['가<p onclick="steal()">나</p>', "script-removed", [1]],
+    ['<p>가<a href="https://e.com"><img src="a.png"/></a></p>', "link-removed", [1]],
+    [
+      '<p>x<sub>2</sub></p><aside epub:type="footnote" id="n1">나</aside><p>다</p>',
+      "formatting-removed",
+      [0],
+    ],
+    ['<p>가</p><figure onclick="steal()"><p>나</p><p>다</p></figure>', "script-removed", [1]],
+    [
+      '<p>가</p><figure><img src="a.png"/><figcaption>x<sup>2</sup></figcaption></figure>',
+      "formatting-removed",
+      [1],
+    ],
+    ["<p>가</p><script/>", "script-removed", [0]],
+    ["<script/>", "script-removed", [0]],
+  ])("경고의 자리는 그 일이 일어난 블록이다: %s", (body, code, path) => {
+    expect(read(body).warnings).toContainEqual({ code, path, count: 1 });
+  });
+
+  it("맞붙은 폼의 글을 한 문단으로 잇지 않는다", () => {
+    expect(contentOf("<form>가</form><form>나</form>")).toStrictEqual([
+      paragraph(text("가")),
+      paragraph(text("나")),
+    ]);
+  });
+
   it("`<pre>` 는 줄과 공백을 지킨다", () => {
     expect(contentOf("<pre>가\n  나</pre>")).toStrictEqual([paragraph(text("가\n  나"))]);
   });
@@ -411,11 +488,34 @@ describe("실패", () => {
     ["too-deep", `${"<blockquote>".repeat(40)}가${"</blockquote>".repeat(40)}`],
     ["text-too-long", `<p>${"a".repeat(250_001)}</p>`],
     ["body-too-large", "<p>a</p>".repeat(20_000)],
+    [
+      "body-too-large",
+      `<p><a href="https://e.com/${"a".repeat(100_000)}">${"가<b>나</b>".repeat(3000)}</a></p>`,
+    ],
+    [
+      "body-too-large",
+      `<p><ruby>${"가<b>나</b>".repeat(3000)}<rt>${"a".repeat(100_000)}</rt></ruby></p>`,
+    ],
+    ["body-too-large", `<figure>${"<p/>".repeat(130_000)}</figure>`],
+    ["body-too-large", `<ul><li/><div>${"<p/>".repeat(130_000)}</div></ul>`],
+    [
+      "body-too-large",
+      `<figure><img src="a.png"/><figcaption>${"a<br/>".repeat(130_000)}</figcaption></figure>`,
+    ],
   ])("상한을 넘으면 ChapterError 다: %s", (code, body) => {
     const error = errorOf(body);
     expect(error).toBeInstanceOf(ChapterError);
     expect(error).toMatchObject({ code });
   });
+});
+
+it.each([
+  ["긴 스타일", `<p style="color:${" ".repeat(400_000)}x">가</p>`],
+  ["겹친 위 첨자", `<p>${"<sup>".repeat(240)}${"가<br/>".repeat(5000)}${"</sup>".repeat(240)}</p>`],
+])("적대적인 입력도 길이에 비례하는 시간에 읽는다: %s", (_, body) => {
+  const start = performance.now();
+  read(body);
+  expect(performance.now() - start).toBeLessThan(2000);
 });
 
 it("작가의 글자를 NFC 로 바꾸지 않는다", () => {
@@ -425,5 +525,5 @@ it("작가의 글자를 NFC 로 바꾸지 않는다", () => {
 
 it("경고할 것이 없으면 경고가 없다", () => {
   expect(codesOf('<div class="a"><p>가<small>나</small></p><hr/></div>')).toStrictEqual([]);
-  expect(readChapter(page("<p>가</p>"), { xml: nodeXmlAdapter }).warnings).toStrictEqual([]);
+  expect(readChapter(page("<p>가</p>"), FILE).warnings).toStrictEqual([]);
 });

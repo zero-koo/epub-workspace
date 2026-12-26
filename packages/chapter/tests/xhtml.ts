@@ -9,6 +9,8 @@ export const PAGE: ChapterPage = {
   imageSrc: (assetId) => `../images/${assetId}.png`,
 };
 
+export const FILE = { xml: nodeXmlAdapter, fileName: "ch1.xhtml" };
+
 export const page = (body: string, head = "<title>1화</title>") =>
   `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html>
@@ -21,7 +23,7 @@ export const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
 
 /** 본문 하나를 읽은 결과. */
 export function read(body: string, head?: string) {
-  const { doc, ...rest } = readChapter(page(body, head), { xml: nodeXmlAdapter });
+  const { doc, ...rest } = readChapter(page(body, head), FILE);
   return { content: plain(doc).content as ChapterDoc["content"], ...rest };
 }
 

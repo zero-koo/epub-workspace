@@ -2,7 +2,7 @@ import type { Block, ChapterDoc, ChapterNode, Mark, Text } from "./document.js";
 import { ChapterError } from "./error.js";
 
 // 상한은 docs/REQUIREMENTS.md §7.2 의 「챕터 문서」다. 서로 다른 이미지 수는 에셋을 조회하는 쪽이 센다.
-const MAX_BYTES = 1_000_000;
+export const MAX_BYTES = 1_000_000;
 const MAX_CHARACTERS = 250_000;
 /** `doc` 이 1 이고 텍스트까지 센다. */
 const MAX_DEPTH = 32;

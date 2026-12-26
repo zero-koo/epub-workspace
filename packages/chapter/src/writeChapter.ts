@@ -26,7 +26,7 @@ export interface ChapterPage {
 }
 
 /** 빈 `<title>` 은 epubcheck 오류다. 제목 없는 챕터도 저장된다. */
-const UNTITLED = "-";
+export const UNTITLED = "-";
 
 /** 바깥부터 적는 마크의 순서. 루비가 가장 밖이라 일부에만 굵게나 링크가 있어도 `<ruby>` 하나로 남는다. */
 const MARK_LAYERS = [

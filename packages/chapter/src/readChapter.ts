@@ -8,26 +8,46 @@ import {
   type XmlNode,
   type XmlText,
 } from "@epub/xml";
-import type { Block, ChapterDoc, FootnoteBlock, Inline, ListItem } from "./document.js";
+import type {
+  Block,
+  ChapterDoc,
+  ChapterNode,
+  FootnoteBlock,
+  Inline,
+  ListItem,
+  Mark,
+} from "./document.js";
 import { writableHref } from "./href.js";
 import {
   addText,
+  append,
   type Chapter,
   type Context,
   emit,
-  enter,
   flush,
+  hasEventHandler,
   type ImportWarning,
   type ImportWarningCode,
+  newFlow,
+  passWarnings,
   placeWarnings,
+  release,
   warn,
   withMark,
+  withStyles,
 } from "./importContext.js";
 import { findFootnotes, footnoteIdOf, hasRole, isInsideBook } from "./importFootnotes.js";
-import type { Ruby } from "./inlines.js";
+import { type Ruby, toInlines } from "./inlines.js";
 import { normalize } from "./normalize.js";
 import { MAX_LIST_START, validateShape } from "./validateShape.js";
 import { collapse, isBlank } from "./whitespace.js";
+import { UNTITLED } from "./writeChapter.js";
+
+export interface ChapterFile {
+  xml: Pick<XmlAdapter, "parseXML">;
+  /** `ch1.xhtml` 같은 이 파일의 이름. 제 파일을 이름까지 적어 가리키는 각주 표시(`ch1.xhtml#fn1`)를 알아본다. */
+  fileName: string;
+}
 
 export interface ImportedChapter {
   doc: ChapterDoc;
@@ -42,33 +62,26 @@ export interface ImportedChapter {
  * 스키마 밖의 마크업은 글자를 남기고 낮추며 경고를 준다. 규칙은 docs/ARCHITECTURE.md §7.2 에 있다. `image.src` 는 XHTML 에 적힌
  * 그대로라 부르는 쪽이 에셋 id 로 바꾼다. XML 이 깨졌으면 `XmlError`, 상한을 넘으면 `ChapterError` 를 던진다.
  */
-export function readChapter(
-  source: string,
-  { xml }: { xml: Pick<XmlAdapter, "parseXML"> },
-): ImportedChapter {
+export function readChapter(source: string, { xml, fileName }: ChapterFile): ImportedChapter {
   const root = xml.parseXML(source);
   const chapter: Chapter = {
     ...findFootnotes(root),
+    fileName,
     title: undefined,
     footnotes: new Map(),
     warnings: new Map(),
-    unplaced: [],
+    references: 0,
+    markSize: 0,
   };
   const page: Context = {
     chapter,
-    flow: { blocks: [], pieces: [] },
+    flow: newFlow(),
     marks: [],
     keepsWhitespace: false,
     heading: undefined,
     ruby: undefined,
   };
   const [first = emptyParagraph(), ...rest] = readBlocks([root], page);
-  // `<rt>` 처럼 글만 읽는 곳에 있던 각주. 가리키는 표시가 있을 수 있어 빠뜨리지 않는다.
-  for (const [element, id] of chapter.footnoteIds) {
-    if (!chapter.footnotes.has(id)) {
-      readFootnote(element, id, page);
-    }
-  }
   const doc: ChapterDoc = { type: "doc", content: [first, ...rest, ...chapter.footnotes.values()] };
   return {
     doc: validateShape(normalize(doc)),
@@ -79,19 +92,37 @@ export function readChapter(
 
 const emptyParagraph = (): Block & { type: "paragraph" } => ({ type: "paragraph" });
 
-type Rule = (element: XmlElement, context: Context) => void;
+/** 요소 하나를 읽는 법. `read` 는 요소의 마크와 `style` 이 이미 든 문맥을 받는다. */
+interface Rule {
+  /** 앞에 모인 글자를 먼저 블록으로 만든다. 그래야 글자와 경고가 이 요소의 것과 섞이지 않는다. */
+  readonly isBlock: boolean;
+  readonly mark?: Mark;
+  readonly warning?: ImportWarningCode;
+  readonly read: Reader;
+}
 
-const readInline: Rule = (element, context) => readNodes(element.children, context);
+type Reader = (element: XmlElement, context: Context) => void;
 
-const readBlock: Rule = (element, context) => {
-  flush(context);
+const inline = (read: Reader, warning?: ImportWarningCode): Rule => ({
+  isBlock: false,
+  read,
+  ...(warning !== undefined && { warning }),
+});
+
+const block = (read: Reader, warning?: ImportWarningCode): Rule => ({
+  ...inline(read, warning),
+  isBlock: true,
+});
+
+const readInline: Reader = (element, context) => readNodes(element.children, context);
+
+const readBlock: Reader = (element, context) => {
   readInline(element, context);
   flush(context);
 };
 
 /** `<p>` 처럼 비어 있어도 한 줄인 것. */
-const readLine: Rule = (element, context) => {
-  flush(context);
+const readLine: Reader = (element, context) => {
   const { blocks } = context.flow;
   const before = blocks.length;
   readInline(element, context);
@@ -102,62 +133,50 @@ const readLine: Rule = (element, context) => {
   }
 };
 
-const readHeading =
-  (heading: 1 | 2 | 3): Rule =>
-  (element, context) =>
-    readLine(element, { ...context, heading });
+const heading = (level: 1 | 2 | 3, warning?: ImportWarningCode) =>
+  block((element, context) => readLine(element, { ...context, heading: level }), warning);
 
-const readMark =
-  (type: "bold" | "italic" | "underline" | "strikethrough"): Rule =>
-  (element, context) =>
-    readInline(element, withMark(context, { type }));
+const marked = (type: "bold" | "italic" | "underline" | "strikethrough"): Rule => ({
+  ...inline(readInline),
+  mark: { type },
+});
 
-const warned =
-  (code: ImportWarningCode, rule: Rule): Rule =>
-  (element, context) => {
-    warn(code, context);
-    rule(element, context);
-  };
+const skip: Reader = () => undefined;
 
-const skip: Rule = () => undefined;
-
-const readHead: Rule = (head, context) => {
+const readHead: Reader = (head, context) => {
   for (const child of childElements(head)) {
     if (child.name === "title") {
-      context.chapter.title = collapse(textOf(child)).trim() || undefined;
+      const title = collapse(textOf(child)).trim();
+      context.chapter.title = title === "" || title === UNTITLED ? undefined : title;
     } else if (child.name === "script") {
       warn("script-removed", context);
     }
   }
 };
 
-const readQuote: Rule = ({ children }, context) => {
-  flush(context);
+const readQuote: Reader = ({ children }, context) => {
   const [first, ...rest] = readBlocks(children, context);
   if (first !== undefined) {
     emit({ type: "blockquote", content: [first, ...rest] }, context);
   }
 };
 
-const readList: Rule = (list, context) => {
-  flush(context);
+const readList: Reader = (list, context) => {
   const items: Block[][] = [];
   for (const child of list.children) {
+    const blocks = readBlocks([child], context);
+    const last = items.at(-1);
     if (
       child.kind === "element" &&
       child.name === "li" &&
       !context.chapter.footnoteIds.has(child)
     ) {
-      items.push(readBlocks(child.children, enter(child, context)));
-      continue;
-    }
-    // `<li>` 밖에 바로 놓인 것은 앞 항목에 붙인다.
-    const strays = readBlocks([child], context);
-    const last = items.at(-1);
-    if (last !== undefined) {
-      last.push(...strays);
-    } else if (strays.length > 0) {
-      items.push(strays);
+      items.push(blocks);
+    } else if (last !== undefined) {
+      // `<li>` 밖에 바로 놓인 것은 앞 항목에 붙인다.
+      append(last, blocks);
+    } else if (blocks.length > 0) {
+      items.push(blocks);
     }
   }
   const [first, ...rest] = items.map(toListItem);
@@ -189,8 +208,7 @@ function startOf(list: XmlElement): number {
 }
 
 /** 이미지 하나와 캡션이면 이미지 블록이고, 아니면 안에 든 것을 차례로 놓는다. */
-const readFigure: Rule = ({ children }, context) => {
-  flush(context);
+const readFigure: Reader = ({ children }, context) => {
   const at = children.findIndex((child) => child.kind === "element" && child.name === "figcaption");
   const end = at === -1 ? children.length : at;
   const before = readBlocks(children.slice(0, end), context);
@@ -205,30 +223,31 @@ const readFigure: Rule = ({ children }, context) => {
     others.length === 0
   ) {
     image.content = line;
-    for (const warning of context.chapter.warnings.values()) {
-      if (caption.some((block) => block === warning.block)) {
-        warning.block = image;
-      }
-    }
-    context.flow.blocks.push(image);
+    release(caption, context);
+    emit(image, context);
   } else {
-    context.flow.blocks.push(...before, ...caption, ...after);
+    for (const inner of [...before, ...caption, ...after]) {
+      emit(inner, context);
+    }
   }
 };
 
 /** 캡션의 문단들을 줄바꿈으로 잇는다. 목록이나 이미지가 들었으면 `undefined` 다. */
 function toCaption(blocks: readonly Block[]): Inline[] | undefined {
   const line: Inline[] = [];
-  for (const [index, block] of blocks.entries()) {
-    if (block.type !== "paragraph" && block.type !== "heading") {
+  for (const [index, paragraph] of blocks.entries()) {
+    if (paragraph.type !== "paragraph" && paragraph.type !== "heading") {
       return;
     }
-    line.push(...(index > 0 ? [{ type: "hard_break" } as const] : []), ...(block.content ?? []));
+    if (index > 0) {
+      line.push({ type: "hard_break" });
+    }
+    append(line, paragraph.content ?? []);
   }
   return line;
 }
 
-const readImage: Rule = (element, context) => {
+const readImage: Reader = (element, context) => {
   const src = attributeOf(element, "src") ?? attributeOf(element, "href", NS.xlink);
   const address = src ?? attributeOf(element, "href") ?? "";
   const alt = attributeOf(element, "alt") ?? "";
@@ -244,25 +263,25 @@ const readImage: Rule = (element, context) => {
     addText(alt, context);
     return;
   }
+  flush(context);
   if (anchor !== undefined) {
     warn("link-removed", context);
   }
-  flush(context);
   emit({ type: "image", attrs: { src: address, alt } }, context);
 };
 
-const readAnchor: Rule = (element, context) => {
+const readAnchor: Reader = (element, context) => {
   const href = attributeOf(element, "href");
   if (href === undefined) {
     readInline(element, context);
     return;
   }
-  const isReference = hasRole(element, ["noteref"]);
-  const id = footnoteIdOf(href, isReference, context.chapter.footnoteTargets);
+  const id = footnoteIdOf(href, context.chapter);
   if (id !== undefined) {
+    context.chapter.references += 1;
     readInline(element, withMark(context, { type: "footnote", attrs: { id } }));
   } else if (writableHref(href) === undefined) {
-    warn(isReference ? "footnote-removed" : "link-removed", context);
+    warn(hasRole(element, ["noteref"]) ? "footnote-removed" : "link-removed", context);
     readInline(element, context);
   } else {
     readInline(element, withMark(context, { type: "link", attrs: { href: href.trim() } }));
@@ -270,24 +289,16 @@ const readAnchor: Rule = (element, context) => {
 };
 
 /** 각주 번호를 위 첨자로 둔 것은 잃는 뜻이 없다. */
-const readScript: Rule = (element, context) => {
-  if (!(context.marks.some(({ type }) => type === "footnote") || hasReference(element, context))) {
+const readScript: Reader = (element, context) => {
+  const { chapter, marks } = context;
+  const before = chapter.references;
+  readInline(element, context);
+  if (chapter.references === before && !marks.some(({ type }) => type === "footnote")) {
     warn("formatting-removed", context);
   }
-  readInline(element, context);
 };
 
-const hasReference = (element: XmlElement, context: Context): boolean =>
-  childElements(element).some(
-    (child) =>
-      footnoteIdOf(
-        attributeOf(child, "href") ?? "",
-        hasRole(child, ["noteref"]),
-        context.chapter.footnoteTargets,
-      ) !== undefined || hasReference(child, context),
-  );
-
-const readRuby: Rule = (element, context) => {
+const readRuby: Reader = (element, context) => {
   for (const { bases, readings } of segmentsOf(element, context)) {
     const read = readings.map((node) => readingOf(node, context));
     if (bases.length === 0) {
@@ -309,7 +320,7 @@ const readRuby: Rule = (element, context) => {
 /** 이어진 글자 묶음들과 거기 붙은 읽기들. 앞에서부터 하나씩 짝짓고 남은 읽기는 마지막 묶음에 붙인다. */
 interface RubySegment {
   readonly bases: XmlNode[][];
-  readonly readings: (XmlElement | XmlText)[];
+  readonly readings: XmlElement[];
 }
 
 /** 글자와 읽기가 번갈아 나오는 것, `<rb>` 가 있거나 없는 것, `<rbc>` 와 `<rtc>` 로 묶은 것을 모두 읽는다. */
@@ -318,36 +329,38 @@ function segmentsOf(element: XmlElement, { keepsWhitespace }: Context): RubySegm
   const segments = [segment];
   /** `<rb>` 없이 이어지는 글자가 들어갈 곳. */
   let open: XmlNode[] | undefined;
-  for (const { name, node } of rubyParts(element)) {
-    const isBlankText = node.kind === "text" && isBlank(node.text);
-    if (isBlankText && !keepsWhitespace && open === undefined) {
-      continue;
-    }
-    if (name === "rt" || name === "rtc") {
+  for (const node of rubyParts(element)) {
+    if (node.kind === "element" && isReading(node)) {
       segment.readings.push(node);
       open = undefined;
       continue;
     }
+    if (open === undefined && !keepsWhitespace && node.kind === "text" && isBlank(node.text)) {
+      continue;
+    }
+    const isBase = node.kind === "element" && node.name === "rb";
     if (segment.readings.length > 0) {
       segment = { bases: [], readings: [] };
       segments.push(segment);
     }
-    if (open === undefined || name === "rb") {
+    if (open === undefined || isBase) {
       open = [];
       segment.bases.push(open);
     }
     open.push(node);
-    if (name === "rb") {
+    if (isBase) {
       open = undefined;
     }
   }
   return segments;
 }
 
-function rubyParts(ruby: XmlElement): { name: string; node: XmlElement | XmlText }[] {
+const isReading = ({ name }: XmlElement) => name === "rt" || name === "rtc";
+
+function rubyParts(ruby: XmlElement): (XmlElement | XmlText)[] {
   return ruby.children.flatMap((node) => {
     if (node.kind === "text") {
-      return [{ name: "", node }];
+      return [node];
     }
     // `<rp>` 의 괄호는 루비를 모르는 화면에만 보인다.
     if (node.kind !== "element" || node.name === "rp") {
@@ -356,13 +369,34 @@ function rubyParts(ruby: XmlElement): { name: string; node: XmlElement | XmlText
     const isGroup =
       node.name === "rbc" ||
       (node.name === "rtc" && childElements(node).some(({ name }) => name === "rt"));
-    return isGroup ? rubyParts(node) : [{ name: node.name, node }];
+    return isGroup ? rubyParts(node) : [node];
   });
 }
 
-function readingOf(node: XmlElement | XmlText, context: Context): string {
-  const isKept = node.kind === "element" && enter(node, context).keepsWhitespace;
-  return isKept ? textOf(node) : collapse(textOf(node)).replaceAll(/^ | $/gu, "");
+/** 읽기는 글자뿐이라 본문과 같은 규칙으로 읽은 뒤 글만 남긴다. */
+function readingOf(element: XmlElement, context: Context): string {
+  const inner: Context = { ...context, flow: newFlow(), marks: [], ruby: undefined };
+  readNodes([element], inner);
+  const { blocks, pieces } = inner.flow;
+  const line = toInlines(pieces);
+  release(blocks, context);
+  passWarnings(inner, context);
+  if (blocks.some(({ type }) => type === "image")) {
+    warn("image-removed", context);
+  }
+  const marks = line.flatMap((node) => (node.type === "text" ? (node.marks ?? []) : []));
+  if (marks.some(({ type }) => type === "link" || type === "footnote")) {
+    warn("link-removed", context);
+  }
+  return [...blocks, ...line].map(plainText).join("");
+}
+
+function plainText(node: ChapterNode): string {
+  if (node.type === "text") {
+    return node.text;
+  }
+  const own = node.type === "image" ? node.attrs.alt : "";
+  return own + ("content" in node ? (node.content ?? []) : []).map(plainText).join("");
 }
 
 function readFootnote(element: XmlElement, id: string, context: Context): void {
@@ -371,99 +405,104 @@ function readFootnote(element: XmlElement, id: string, context: Context): void {
     attrs: { id },
     content: [emptyParagraph()],
   };
-  // 안에 든 각주보다 먼저 놓는다.
+  // 안에 든 각주보다 먼저 놓는다. 여기 있으면 `readNodes` 가 보통 요소로 읽는다.
   context.chapter.footnotes.set(id, footnote);
-  const [first, ...rest] = readBlocks(
-    element.children,
-    enter(element, { ...context, marks: [], ruby: undefined }),
-  );
+  const [first, ...rest] = readBlocks([element], { ...context, marks: [] });
   if (first !== undefined) {
     footnote.content = [first, ...rest];
   }
 }
 
+const SCRIPT = inline(skip, "script-removed");
+
 /** SVG 는 이미지와 글만 꺼낸다. 표지를 `<svg><image/></svg>` 로 감싼 책이 많다. */
-const readDrawing: Rule = (element, context) => {
-  if (element.name === "svg" && !hasDrawnImage(element)) {
-    warn("drawing-removed", context);
-  }
-  (DRAWING_RULES.get(element.name) ?? readInline)(element, context);
-};
-
-const hasDrawnImage = (element: XmlElement): boolean =>
-  childElements(element).some((child) => child.name === "image" || hasDrawnImage(child));
-
-const readScripting = warned("script-removed", skip);
-
 const DRAWING_RULES: ReadonlyMap<string, Rule> = new Map([
-  ["image", readImage],
-  ["text", readBlock],
-  ["script", readScripting],
-  ...["title", "desc", "style", "metadata"].map((name) => [name, skip] as const),
+  [
+    "svg",
+    inline((element, context) => {
+      const { blocks } = context.flow;
+      const before = blocks.length;
+      readInline(element, context);
+      if (!blocks.slice(before).some(({ type }) => type === "image")) {
+        warn("drawing-removed", context, blocks[before]);
+      }
+    }),
+  ],
+  ["image", inline(readImage)],
+  ["text", block(readBlock)],
+  ["script", SCRIPT],
+  ...["title", "desc", "style", "metadata"].map((name) => [name, inline(skip)] as const),
 ]);
 
-const readEach = (names: string, rule: Rule) =>
+const each = (names: string, rule: Rule) =>
   names.split(" ").map((name): [string, Rule] => [name, rule]);
 
-/** XHTML 요소를 읽는 법. 여기 없는 요소는 `structure-lowered` 다. */
+/** XHTML 요소를 읽는 법. 여기 없는 요소는 `UNKNOWN` 이다. */
 const RULES: ReadonlyMap<string, Rule> = new Map([
   // 서식과 배치만 담는 요소. 거의 모든 책에 있어 경고하지 않는다.
-  ...readEach(
+  ...each(
     "html body div section article main header footer nav aside address center hgroup li noscript",
-    readBlock,
+    block(readBlock),
   ),
-  ...readEach(
+  ...each(
     "rb rt rp rbc rtc span font small big abbr acronym time data bdi bdo label code kbd samp tt var wbr picture map",
-    readInline,
+    inline(readInline),
   ),
-  ["p", readLine],
-  ["figcaption", readLine],
-  ["h1", readHeading(1)],
-  ["h2", readHeading(2)],
-  ["h3", readHeading(3)],
-  ...readEach("h4 h5 h6", warned("structure-lowered", readHeading(3))),
-  ...readEach("b strong", readMark("bold")),
-  ...readEach("i em cite dfn", readMark("italic")),
-  ...readEach("u ins", readMark("underline")),
-  ...readEach("s strike del", readMark("strikethrough")),
-  ["a", readAnchor],
-  ["ruby", readRuby],
-  ...readEach("sub sup", readScript),
-  ...readEach("q mark", warned("formatting-removed", readInline)),
+  ...each("p figcaption", block(readLine)),
+  ["h1", heading(1)],
+  ["h2", heading(2)],
+  ["h3", heading(3)],
+  ...each("h4 h5 h6", heading(3, "structure-lowered")),
+  ...each("b strong", marked("bold")),
+  ...each("i em cite dfn", marked("italic")),
+  ...each("u ins", marked("underline")),
+  ...each("s strike del", marked("strikethrough")),
+  ["a", inline(readAnchor)],
+  ["ruby", inline(readRuby)],
+  ...each("sub sup", inline(readScript)),
+  ...each("q mark", inline(readInline, "formatting-removed")),
   [
     "br",
-    (_, { flow, ruby }) => {
+    inline((_, { flow, ruby }) => {
       if (ruby === undefined) {
         flow.pieces.push("break");
       }
-    },
+    }),
   ],
-  [
-    "hr",
-    (_, context) => {
-      flush(context);
-      emit({ type: "horizontal_rule" }, context);
-    },
-  ],
-  ["blockquote", readQuote],
-  ...readEach("ul ol menu", readList),
-  ["figure", readFigure],
-  ["img", readImage],
+  ["hr", block((_, context) => emit({ type: "horizontal_rule" }, context))],
+  ["blockquote", block(readQuote)],
+  ...each("ul ol menu", block(readList)),
+  ["figure", block(readFigure)],
+  ["img", inline(readImage)],
   [
     "pre",
-    warned("structure-lowered", (element, context) =>
-      readLine(element, { ...context, keepsWhitespace: true }),
+    block(
+      (element, context) => readLine(element, { ...context, keepsWhitespace: true }),
+      "structure-lowered",
     ),
   ],
-  ...readEach("dl details", warned("structure-lowered", readBlock)),
-  ...readEach("dt dd summary", readBlock),
-  ["table", warned("table-lowered", readBlock)],
-  ...readEach("caption thead tbody tfoot tr td th", readBlock),
-  ...readEach("audio video iframe object embed canvas", warned("media-removed", readInline)),
-  ["head", readHead],
-  ["script", readScripting],
-  ...readEach("style link meta title source track param col colgroup area", skip),
+  ...each("dl details dialog form fieldset legend option", block(readBlock, "structure-lowered")),
+  ...each("dt dd summary", block(readBlock)),
+  ["table", block(readBlock, "table-lowered")],
+  ...each("caption thead tbody tfoot tr td th", block(readBlock)),
+  ...each("audio video iframe object embed canvas", inline(readInline, "media-removed")),
+  ["head", inline(readHead)],
+  ["script", SCRIPT],
+  ...each("style link meta source track param col colgroup area", inline(skip)),
 ]);
+
+const UNKNOWN = inline(readInline, "structure-lowered");
+
+function ruleOf({ ns, name }: XmlElement): Rule {
+  if (ns === NS.svg) {
+    return DRAWING_RULES.get(name) ?? inline(readInline);
+  }
+  if (ns === MATHML) {
+    return name === "math" ? inline(readInline, "drawing-removed") : inline(readInline);
+  }
+  // `xmlns` 를 빠뜨린 오래된 책도 읽는다.
+  return (ns === NS.xhtml || ns === "" ? RULES.get(name) : undefined) ?? UNKNOWN;
+}
 
 function readNodes(nodes: readonly XmlNode[], context: Context): void {
   for (const node of nodes) {
@@ -471,8 +510,8 @@ function readNodes(nodes: readonly XmlNode[], context: Context): void {
       addText(node.text, context);
     } else if (node.kind === "element") {
       const id = context.chapter.footnoteIds.get(node);
-      if (id === undefined) {
-        ruleOf(node)(node, enter(node, context));
+      if (id === undefined || context.chapter.footnotes.has(id)) {
+        readElement(node, context);
       } else {
         readFootnote(node, id, context);
       }
@@ -480,29 +519,28 @@ function readNodes(nodes: readonly XmlNode[], context: Context): void {
   }
 }
 
-function ruleOf({ ns, name }: XmlElement): Rule {
-  if (ns === NS.svg) {
-    return readDrawing;
+function readElement(element: XmlElement, context: Context): void {
+  const { isBlock, mark, warning, read } = ruleOf(element);
+  if (isBlock) {
+    flush(context);
   }
-  if (ns === MATHML) {
-    return name === "math" ? warned("drawing-removed", readInline) : readInline;
+  if (warning !== undefined) {
+    warn(warning, context);
   }
-  // `xmlns` 를 빠뜨린 오래된 책도 읽는다.
-  const rule = ns === NS.xhtml || ns === "" ? RULES.get(name) : undefined;
-  return rule ?? warned("structure-lowered", readInline);
+  if (hasEventHandler(element)) {
+    warn("script-removed", context);
+  }
+  // `<b style="font-weight: normal">` 은 굵지 않다.
+  read(element, withStyles(element, mark === undefined ? context : withMark(context, mark)));
 }
 
 const MATHML = "http://www.w3.org/1998/Math/MathML";
 
 /** 따로 쌓이는 블록들. 인용, 목록 항목, 각주의 안쪽이다. */
 function readBlocks(nodes: readonly XmlNode[], context: Context): Block[] {
-  const inner: Context = {
-    ...context,
-    flow: { blocks: [], pieces: [] },
-    heading: undefined,
-    ruby: undefined,
-  };
+  const inner: Context = { ...context, flow: newFlow(), heading: undefined, ruby: undefined };
   readNodes(nodes, inner);
   flush(inner);
+  passWarnings(inner, context);
   return inner.flow.blocks;
 }

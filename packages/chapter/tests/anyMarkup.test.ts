@@ -1,10 +1,9 @@
 /** 누가 만들었는지 모르는 XHTML. 무엇이 들었든 글자를 잃지 않고, 위험한 것이 남지 않고, 결과가 챕터 문서다. */
 
-import { nodeXmlAdapter } from "@epub/xml/node";
 import { array, assert, constantFrom, letrec, oneof, property, record, tuple } from "fast-check";
 import { expect, it } from "vitest";
 import { type ChapterNode, readChapter, validateShape, writeChapter } from "../src/index.js";
-import { PAGE, page, plain } from "./xhtml.js";
+import { FILE, PAGE, page, plain } from "./xhtml.js";
 
 const TOKEN = /토큰\d+번/gu;
 
@@ -65,6 +64,7 @@ const leaf = constantFrom<Soup>(
   { name: "img", attributes: { src: "a.png", alt: "그림" }, children: [] },
   { name: "img", attributes: { src: "https://evil.example/a.png" }, children: [] },
   { name: "script", attributes: { src: "https://evil.example/steal.js" }, children: [] },
+  { name: "#script", attributes: {}, children: [] },
 );
 
 const { soup } = letrec<{ soup: Soup }>((tie) => ({
@@ -78,13 +78,20 @@ const { soup } = letrec<{ soup: Soup }>((tie) => ({
   ),
 }));
 
-/** 글자마다 다른 이름을 붙여 어느 것이 없어졌는지 안다. */
-function render(nodes: readonly Soup[]): string {
+/** 글자마다 다른 이름을 붙여 어느 것이 없어졌는지 안다. `plainTokens` 는 제목 요소 밖에 있던 글자다. */
+function render(nodes: readonly Soup[]) {
   let turn = 0;
-  const visit = ({ name, attributes: given, children }: Soup): string => {
+  const plainTokens: string[] = [];
+  const visit = ({ name, attributes: given, children }: Soup, isInHeading: boolean): string => {
     if (name === "#text") {
       turn += 1;
+      if (!isInHeading) {
+        plainTokens.push(`토큰${turn}번`);
+      }
       return ` 토큰${turn}번`;
+    }
+    if (name === "#script") {
+      return "<script>steal()</script>";
     }
     if (name === "#space") {
       return "\n  ";
@@ -92,9 +99,19 @@ function render(nodes: readonly Soup[]): string {
     const written = Object.entries(given)
       .map(([key, value]) => ` ${key}="${value}"`)
       .join("");
-    return `<${name}${written}>${children.map(visit).join("")}</${name}>`;
+    const isHeading = isInHeading || name === "h1" || name === "h4";
+    const inner = children.map((child) => visit(child, isHeading)).join("");
+    return `<${name}${written}>${inner}</${name}>`;
   };
-  return page(`<div xmlns:o="urn:o">${nodes.map(visit).join("")}</div>`);
+  const body = nodes.map((node) => visit(node, false)).join("");
+  return { source: page(`<div xmlns:o="urn:o">${body}</div>`), plainTokens };
+}
+
+function headingsOf(node: ChapterNode): ChapterNode[] {
+  if (node.type === "heading") {
+    return [node];
+  }
+  return "content" in node ? (node.content ?? []).flatMap(headingsOf) : [];
 }
 
 function tokensOf(node: ChapterNode): string[] {
@@ -117,10 +134,12 @@ function nodeAt(doc: ChapterNode, path: readonly number[]): ChapterNode | undefi
 it("글자를 잃지 않고 안전한 챕터 문서가 된다", async () => {
   await assert(
     property(array(soup, { maxLength: 6 }), (nodes) => {
-      const source = render(nodes);
-      const { doc, warnings } = readChapter(source, { xml: nodeXmlAdapter });
+      const { source, plainTokens } = render(nodes);
+      const { doc, warnings } = readChapter(source, FILE);
       expect(plain(validateShape(doc))).toStrictEqual(plain(doc));
       expect(tokensOf(doc)).toStrictEqual(expect.arrayContaining(source.match(TOKEN) ?? []));
+      const inHeadings = new Set(headingsOf(doc).flatMap(tokensOf));
+      expect(plainTokens.filter((token) => inHeadings.has(token))).toStrictEqual([]);
 
       const report = JSON.stringify(warnings);
       expect(report).not.toMatch(/토큰|그림|각주/u);
@@ -131,7 +150,7 @@ it("글자를 잃지 않고 안전한 챕터 문서가 된다", async () => {
 
       const xhtml = writeChapter(doc, PAGE);
       expect(xhtml).not.toMatch(/script|onclick|steal|evil/u);
-      const again = readChapter(xhtml, { xml: nodeXmlAdapter });
+      const again = readChapter(xhtml, FILE);
       expect(again.warnings).toStrictEqual([]);
       expect(tokensOf(again.doc)).toStrictEqual(tokensOf(doc));
     }),
