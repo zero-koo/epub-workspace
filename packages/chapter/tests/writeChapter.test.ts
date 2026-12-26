@@ -129,6 +129,7 @@ describe("마크", () => {
 
   it.each([
     "https://example.com/한글?a=1#b",
+    "https://user:pw@[::1]:80/a",
     "HTTP://example.com",
     "mailto:author@example.com",
     "http://[::1]:8080/a",
@@ -145,12 +146,17 @@ describe("마크", () => {
     expect(link(href)).toBe(`<p><a href="${written}">글</a></p>`);
   });
 
-  it.each(["https://", "https://.com", "https:e.com", "http://[", "http://a:99999/", "mailto:"])(
-    "URL 로 읽히지 않는 주소는 링크만 뺀다: %s",
-    (href) => {
-      expect(link(href)).toBe("<p>글</p>");
-    },
-  );
+  it.each([
+    "https://",
+    "https://.com",
+    "https:e.com",
+    "http://[",
+    "https://[@e",
+    "http://a:99999/",
+    "mailto:",
+  ])("URL 로 읽히지 않는 주소는 링크만 뺀다: %s", (href) => {
+    expect(link(href)).toBe("<p>글</p>");
+  });
 });
 
 describe("마크업처럼 생긴 글자", () => {
