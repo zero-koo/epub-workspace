@@ -1,11 +1,13 @@
 // biome-ignore-all lint/correctness/noNodejsModules: 테스트를 돌리는 Node 에서만 돈다
 import { Buffer } from "node:buffer";
+import { Readable } from "node:stream";
 import type { Block, ChapterDoc, FootnoteBlock, ListItem } from "@epub/chapter";
 import { chapterDocs } from "@epub/chapter/testing";
 import type { Book, BookAsset, BookMetadata, BookTocEntry } from "@epub/epub";
 import {
   type Arbitrary,
   array,
+  boolean,
   constant,
   constantFrom,
   nat,
@@ -23,7 +25,17 @@ const SPACES = /[ \t\r\n]+/gu;
 
 /** 양 끝에 공백이 없는 한 줄. 제목과 메타데이터는 읽을 때 이렇게 다듬는다. */
 const line = oneof(
-  constantFrom("1화", "검은 별 <&> 바다", "漢字", "각주".normalize("NFD"), "]]>", "\"'", "👩‍💻"),
+  constantFrom(
+    "1화",
+    "-",
+    "제목 없음",
+    "검은 별 <&> 바다",
+    "漢字",
+    "각주".normalize("NFD"),
+    "]]>",
+    "\"'",
+    "👩‍💻",
+  ),
   string({ unit: "binary", minLength: 1, maxLength: 12 }).map((text) =>
     text.replaceAll(NOT_XML, "").replaceAll(SPACES, " ").trim(),
   ),
@@ -43,20 +55,29 @@ const metadata: Arbitrary<BookMetadata> = record(
   { requiredKeys: ["subjects", "contributors"] },
 );
 
+const SVG = "image/svg+xml";
+
 /** 형식마다 파일의 앞부분. 그림은 그대로도 열린다. 끝 뒤에 붙은 바이트는 무시되므로 책마다 내용을 다르게 할 수 있다. */
 const FORMATS = {
   "image/png": png(1, 2, 3),
   "image/gif": GIF,
+  [SVG]: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>'),
   "font/woff2": Buffer.from("wOF2"),
 };
 
 const assetOf = (mediaType: Arbitrary<keyof typeof FORMATS>): Arbitrary<Omit<BookAsset, "id">> =>
-  tuple(mediaType, uint8Array({ maxLength: 40 })).map(([type, rest]) => ({
-    mediaType: type,
-    data: Buffer.concat([FORMATS[type], rest]),
-  }));
+  tuple(mediaType, uint8Array({ maxLength: 40 }), boolean()).map(([type, rest, isStreamed]) => {
+    // SVG 는 글이라 뒤에 아무 바이트나 붙일 수 없다.
+    const tail = type === SVG ? Buffer.from(" ".repeat(rest.length)) : rest;
+    const bytes = Buffer.concat([FORMATS[type], tail]);
+    return {
+      mediaType: type,
+      data: isStreamed ? () => Readable.from([bytes]) : bytes,
+      ...(type === SVG && { isUnsanitizedSvg: true as const }),
+    };
+  });
 
-const image = assetOf(constantFrom("image/png", "image/gif"));
+const image = assetOf(constantFrom("image/png", "image/gif", SVG));
 
 /** 생성한 문서의 이미지가 책에 있는 이미지를 가리키게 한다. */
 function withImages(doc: ChapterDoc, ids: readonly string[]): ChapterDoc {

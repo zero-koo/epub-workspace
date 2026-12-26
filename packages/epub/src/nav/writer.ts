@@ -1,3 +1,4 @@
+import { UNTITLED_ATTRIBUTE } from "@epub/chapter";
 import { NS, type XmlAttribute, type XmlElement, type XmlNode } from "@epub/xml";
 import { nodeXmlAdapter } from "@epub/xml/node";
 import { relativeHref } from "../href.js";
@@ -36,9 +37,6 @@ const ENGLISH: typeof KOREAN = {
 };
 
 const TOC_ID = "toc";
-
-/** 「제목 없음」이 작가가 지은 제목이 아니라는 표시. 다시 읽을 때 빈 제목으로 되돌린다. */
-export const UNTITLED_ATTRIBUTE = "data-untitled";
 
 /**
  * 목차 문서(`nav.xhtml`)를 쓴다. 제목이 빈 항목은 리더 앱에서 누를 수 없어 「제목 없음」으로 적고 `UNTITLED_ATTRIBUTE` 를 붙인다.

@@ -18,6 +18,12 @@ function isLicense(item: unknown): item is License {
   });
 }
 
+/** `folder` 와 그 하위 폴더에 든 `.epub` 의 상대 경로. */
+export const epubsIn = async (folder: string): Promise<string[]> =>
+  (await readdir(folder, { recursive: true }))
+    .filter((path) => path.toLowerCase().endsWith(".epub"))
+    .toSorted();
+
 /** `folder` 의 `.epub` 과 `LICENSES.json` 이 어긋난 곳. 맞으면 비어 있다. */
 export async function findLicenseProblems(folder: string): Promise<string[]> {
   const list: unknown = JSON.parse(await readFile(join(folder, LIST), "utf8"));
@@ -26,9 +32,7 @@ export async function findLicenseProblems(folder: string): Promise<string[]> {
   }
   const licenses = list.filter(isLicense);
   const names = licenses.map(({ filename }) => filename);
-  const files = (await readdir(folder, { recursive: true })).filter((path) =>
-    path.toLowerCase().endsWith(".epub"),
-  );
+  const files = await epubsIn(folder);
   const changed = await Promise.all(
     licenses
       .filter(({ filename }) => files.includes(filename))

@@ -25,13 +25,22 @@ const SIGNATURES: readonly (readonly [mediaType: string, start: RegExp])[] = [
   ["image/gif", /^474946383[79]61/u],
 ];
 
+/** SVG 의 `<svg` 가 나와야 하는 범위. 앞에 XML 선언, DOCTYPE, 주석이 올 수 있다. */
+const SVG_HEAD_BYTES = 4096;
+const SVG_HEAD = /^\s*<(?:.*<)?(?:\w+:)?svg[\s>]/su;
+
 /**
- * 매니페스트의 형식보다 바이트를 먼저 믿는다. JPEG 을 `.png` 로 적은 책이 있고, 그대로 두면 내보낸 책이 epubcheck 오류를 낸다.
- * 앞부분을 모르는 파일은 적힌 형식을 따른다.
+ * 매니페스트의 형식보다 바이트를 먼저 믿는다. JPEG 을 `.png` 로 적은 책이 있고, SVG 를 `.png` 로 적으면 정화를 비켜 간다.
+ * 바이트가 어느 형식도 아니면 `undefined` 다. 남기면 내보낸 책이 epubcheck 오류를 낸다. SVG 라고 적힌 것은 글이라 그대로 둔다.
  */
-function imageType(data: Uint8Array, declared: string): string {
+function imageType(data: Uint8Array, declared: string): string | undefined {
   const start = Buffer.from(data.subarray(0, 12)).toString("hex");
-  return SIGNATURES.find(([, signature]) => signature.test(start))?.[0] ?? declared;
+  const raster = SIGNATURES.find(([, signature]) => signature.test(start))?.[0];
+  if (raster !== undefined || declared === SVG) {
+    return raster ?? SVG;
+  }
+  const head = new TextDecoder().decode(data.subarray(0, SVG_HEAD_BYTES));
+  return SVG_HEAD.test(head) ? SVG : undefined;
 }
 
 const DOCUMENTS: ReadonlySet<string> = new Set([
@@ -84,6 +93,9 @@ export function readAssets(archive: Archive, opf: OpfContents, obfuscated: Obfus
     if (declared !== undefined) {
       const { data } = file;
       const image = imageType(data, declared);
+      if (image === undefined) {
+        return;
+      }
       return {
         id: file.path,
         data,

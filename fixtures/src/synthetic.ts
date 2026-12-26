@@ -403,7 +403,7 @@ ${GENERATOR}
 }
 
 /** `wOF2` 로 시작하는 임의의 바이트. epubcheck 와 `parseEpub` 은 앞부분만 본다. 글자를 그릴 수 있는 폰트는 아니다. */
-function font(): Buffer {
+export function font(): Buffer {
   const next = randomIntegers(FIXTURE_SEED);
   return Buffer.concat([Buffer.from("wOF2"), Buffer.from(numbered(2996, () => next() % 256))]);
 }

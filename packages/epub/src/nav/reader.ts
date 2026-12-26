@@ -1,3 +1,4 @@
+import { UNTITLED_ATTRIBUTE } from "@epub/chapter";
 import {
   attributeOf,
   childElements,
@@ -17,7 +18,6 @@ import {
   type TocEntry,
   type TocTarget,
 } from "./toc.js";
-import { UNTITLED_ATTRIBUTE } from "./writer.js";
 
 /**
  * 목차가 겹칠 수 있는 깊이. 더 깊은 항목은 이 깊이에 나란히 둔다. 목차 문서는 한 단계에 요소를 둘씩 써서,

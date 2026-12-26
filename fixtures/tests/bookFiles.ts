@@ -1,9 +1,10 @@
 // biome-ignore-all lint/correctness/noNodejsModules: 테스트를 돌리는 Node 에서만 돈다
 import type { Buffer } from "node:buffer";
-import { readdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
 import { type Book, bookIdentifier, buildEpub } from "@epub/epub";
+import { epubsIn } from "../src/licenses.js";
 import { FIXTURES, toEpub } from "../src/synthetic.js";
 
 const REAL = join(import.meta.dirname, "../real");
@@ -25,14 +26,14 @@ export function syntheticBook(name: string): Promise<Buffer> {
   return toEpub(fixture);
 }
 
-const realNames = (await readdir(REAL)).filter((name) => name.endsWith(".epub"));
-
 /** 읽을 수 있는 픽스처 전부. 새 픽스처는 저절로 들어온다. */
 export const READABLE: readonly (readonly [name: string, read: () => Promise<Buffer>])[] = [
   ...FIXTURES.filter(({ name }) => !Object.hasOwn(REFUSED, name)).map(
     (fixture) => [fixture.name, () => toEpub(fixture)] as const,
   ),
-  ...realNames.map((name) => [`real/${name}`, () => readFile(join(REAL, name))] as const),
+  ...(await epubsIn(REAL)).map(
+    (name) => [`real/${name}`, () => readFile(join(REAL, name))] as const,
+  ),
 ];
 
 export const build = (book: Book): Promise<Buffer> =>

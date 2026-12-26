@@ -458,7 +458,7 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 
 *쓰기*
 
-- **페이지의 제목, 언어, 스타일시트는 부르는 쪽이 준다.** 챕터 문서에는 없는 값이다. 코덱은 받은 것을 `<title>`, `lang`, `<link>` 로 적는다. `epub-build` 와 미리보기가 같은 스타일시트를 넘겨야 화면이 같다. 챕터 제목은 `<title>` 에만 들어가고 본문에는 나오지 않는다. 빈 `<title>` 은 epubcheck 오류라 제목이 비었으면 `-` 를 적고, 읽을 때 빈 제목으로 되돌린다.
+- **페이지의 제목, 언어, 스타일시트는 부르는 쪽이 준다.** 챕터 문서에는 없는 값이다. 코덱은 받은 것을 `<title>`, `lang`, `<link>` 로 적는다. `epub-build` 와 미리보기가 같은 스타일시트를 넘겨야 화면이 같다. 챕터 제목은 `<title>` 에만 들어가고 본문에는 나오지 않는다. 빈 `<title>` 은 epubcheck 오류라 제목이 비었으면 `-` 를 적고 `data-untitled` 를 붙인다. 읽을 때는 이 표시가 있는 것만 빈 제목으로 되돌린다.
 - **`image.src` 는 부르는 쪽이 준 함수로 바꾼다.** 내보내기는 아카이브 안의 상대 경로, 미리보기는 서명된 주소다. 읽을 때도 같다. 가져오기는 아카이브 안 경로를 주고, 책에 없는 이미지는 빼고 대체 텍스트를 남긴다.
 - **각주**는 `<a epub:type="noteref">` 와 `<aside epub:type="footnote">`, **루비**는 `<ruby>` 와 `<rt>`, **이미지**는 `<figure>` 와 `<figcaption>` 이다. 루비는 언제나 가장 바깥 마크다. 일부에만 굵게가 붙어도 `<ruby>` 하나로 남는다.
 - **화면에 보이는 줄과 공백을 지킨다.** HTML 은 줄 끝의 `<br/>` 하나를 그리지 않는다. 그래서 빈 문단은 `<p><br/></p>` 이고, 줄바꿈으로 끝나는 문단에는 `<br/>` 을 하나 더 적는다. 이어진 공백처럼 HTML 이 합치는 공백이 있는 문단에만 `style="white-space: pre-wrap"` 을 붙인다.
@@ -487,7 +487,7 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 - **세로쓰기**는 `html` 이나 `body` 에 걸린 `writing-mode`, 또는 OPF 의 `primary-writing-mode` 로 안다. 챕터 하나라도 세로쓰기면 책을 거절한다. 스타일시트에서 글자만 찾지 않는다. 가로쓰기 책도 세로쓰기 규칙을 함께 넣고 클래스로 고르는 경우가 많다. 선택자의 구체성과 `body` 를 감싼 `html` 의 조건까지 견준다. `alternate stylesheet`, 인쇄용이나 Kindle 전용 `media`, 걸리는지 알 수 없는 선택자(속성, 형제)는 보지 않는다. `!important` 도 따지지 않는다. 본문 안쪽 요소에만 건 세로쓰기는 알아보지 못한다.
 - **폰트**는 매니페스트에 적힌 형식 대신 첫 네 바이트로 알아본다. 난독화를 풀 열쇠가 맞는지도 이것으로 확인한다. 편집기가 받는 WOFF2 만 주고 TTF, OTF, WOFF 와 풀리지 않은 폰트는 빼고 경고한다. 남기면 내보내기가 `unsupported-asset` 으로 실패한다. 본문의 글꼴은 가져오지 않으므로(클래스 서식을 읽지 않는다) 화면이 달라지지는 않는다.
 - **언어**가 없거나 태그의 모양이 아니면 `und`(정해지지 않음)로 두고 `language-unknown` 을 알린다. `ko_KR` 은 `ko-KR` 로 고친다. **제목**이 없으면 빈 글자다. 내보내기 전에 작가가 채운다.
-- **이미지의 형식**은 매니페스트보다 첫 바이트를 먼저 믿는다. JPEG 을 `.png` 로 적은 책을 그대로 내보내면 epubcheck 오류가 난다. 모르는 바이트면 적힌 형식을 따른다.
+- **이미지의 형식**은 매니페스트보다 첫 바이트를 먼저 믿는다. JPEG 을 `.png` 로 적은 책을 그대로 내보내면 epubcheck 오류가 나고, SVG 를 `.png` 로 적은 책은 정화를 비켜 간다. PNG, JPEG, WebP, GIF, SVG 가운데 어느 것도 아닌 바이트는 `asset-skipped` 로 알리고 뺀다.
 - **SVG** 는 정화하지 않고 `isUnsanitizedSvg` 를 붙여 준다.
 - **경고**는 `{ code, chapter?, path?, count }` 이고 챕터와 코드마다 한 건이다. 책 전체의 일에는 `chapter` 가 없다. 500건까지 주고 나머지는 센다. 원고를 잃은 경고가 앞에 온다. 책 전체가 고정 레이아웃이면 챕터마다 알리지 않고 한 번만 알린다.
 
@@ -727,7 +727,7 @@ ADR-0011 의 요약.
 
 | 층 | 도구 | 증명하는 것 |
 |---|---|---|
-| 순수 모듈(`epub-parse`, `epub-build`, `chapter-codec`, `chapter-migrations`) | Vitest + `fast-check`(속성) | 왕복 `normalize(parse(build(parse(buf)))) === normalize(parse(buf))`. `normalize()` 자체는 세 법칙으로 테스트. (1) 멱등 `normalize(normalize(x)) === normalize(x)`, (2) 의미 동치와 합동 `eq(a,b) ⇒ normalize(a) === normalize(b)`, (3) 보존 `eq(x, normalize(x))`. §5.4 스키마 위의 fast-check 생성기로 돌림. 법칙이 없으면 "왕복이 의미를 보존한다"는 말이 공허하다. 책의 왕복은 `fixtures/tests/` 가 모든 픽스처와 임의의 책으로 본다. 견주지 않는 것은 `fixtures/src/comparable.ts` 에 이유와 함께 있다. 에셋의 `id`(내보낼 때 파일 이름을 새로 짓는다. 대신 본문과 표지가 가리키는 에셋의 순서를 본다), 없는 목차와 챕터 제목을 늘어놓은 목차의 차이, `Book` 에 없는 식별자와 수정 시각이다. |
+| 순수 모듈(`epub-parse`, `epub-build`, `chapter-codec`, `chapter-migrations`) | Vitest + `fast-check`(속성) | 왕복 `normalize(parse(build(parse(buf)))) === normalize(parse(buf))`. `normalize()` 자체는 세 법칙으로 테스트. (1) 멱등 `normalize(normalize(x)) === normalize(x)`, (2) 의미 동치와 합동 `eq(a,b) ⇒ normalize(a) === normalize(b)`, (3) 보존 `eq(x, normalize(x))`. §5.4 스키마 위의 fast-check 생성기로 돌림. 법칙이 없으면 "왕복이 의미를 보존한다"는 말이 공허하다. 책의 왕복은 `fixtures/tests/` 가 모든 픽스처와 임의의 책으로 본다. 견주지 않는 것은 `fixtures/src/comparable.ts` 에 이유와 함께 있다. 에셋의 `id`(내보낼 때 파일 이름을 새로 짓는다. 대신 본문과 표지가 가리키는 에셋의 순서를 본다), 없는 목차와 챕터 제목을 늘어놓은 목차의 차이, `Book` 에 없는 식별자와 수정 시각이다. 왕복은 처음 읽을 때 잃은 것을 보지 못하므로, 챕터 수, 제목, 목차, 표지, 경고를 책마다 `fixtures/tests/roundtrip.test.ts` 에 적어 견준다. |
 | 직렬화기 플랫폼 간 일치 | Vitest + jsdom + node | 같은 픽스처를 두 XML 어댑터와 `canonicalizeXHTML()` 에 돌려 바이트 일치. `canonicalizeXHTML()` 은 `(입력 XHTML, 기대 정규 XHTML)` 정답 쌍으로 따로 테스트(속성 순서, NFC 정규화, 자기 닫힘 형태, 엔티티 이스케이프). DOM 동치에서 `parse(canon(serialize(parse(x)))) ≡ parse(x)` 법칙. 정답 쌍이 없으면 두 어댑터가 똑같이 틀려도 통과한다. |
 | 보안 회귀 | Vitest | ZIP 폭탄, 경로 탈출, XXE OPF, billion laughs OPF, DRM EPUB, 80 MB 를 넘는 파일이 각각 기대한 하드 실패를 냄. 악성 SVG 의 정화 출력은 Phase 3. |
 | Convex 함수 | Vitest + `convex-test` | 함수마다 행위자 `{owner, stranger, 로그인 안 함}` 을 돌린다. `stranger` 는 "없음"과 같은 오류, 로그인 안 함은 예외. 래퍼를 쓰지 않은 함수, 신원을 읽는 두 번째 파일, 매트릭스에 빠진 공개 함수가 있으면 실패. 맨 `query` 는 린트도 잡지만(ADR-0024) 래퍼 안에서 `getOwned` 를 빠뜨린 것은 이 매트릭스만 잡는다. `@vercel/blob` 을 부르는 두 번째 파일이 있어도 실패. 정리 작업은 가짜 시각으로 확인. |

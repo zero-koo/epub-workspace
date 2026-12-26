@@ -24,7 +24,9 @@ describe("페이지", () => {
   });
 
   it("제목이 비어 있어도 `<title>` 을 비우지 않는다", () => {
-    expect(writeChapter(doc(line()), { ...PAGE, title: " \n" })).toContain("<title>-</title>");
+    expect(writeChapter(doc(line()), { ...PAGE, title: " \n" })).toContain(
+      '<title data-untitled="">-</title>',
+    );
   });
 });
 

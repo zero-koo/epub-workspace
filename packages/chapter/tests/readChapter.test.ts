@@ -87,8 +87,9 @@ describe("제목", () => {
     expect(read("<p/>", "<title/>").title).toBeUndefined();
   });
 
-  it("`writeChapter` 가 빈 제목 대신 적은 `-` 는 빈 제목이다", () => {
-    expect(read("<p/>", "<title>-</title>").title).toBe("");
+  it("`writeChapter` 가 빈 제목 대신 적은 `-` 만 빈 제목이다", () => {
+    expect(read("<p/>", '<title data-untitled="">-</title>').title).toBe("");
+    expect(read("<p/>", "<title>-</title>").title).toBe("-");
   });
 
   it("본문에 든 `<title>` 은 제목이 아니라 글이다", () => {
