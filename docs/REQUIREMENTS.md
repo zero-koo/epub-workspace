@@ -205,7 +205,7 @@
 
 | 단계 | 범위 | 상태 |
 |---|---|---|
-| Phase 1 — Convex 기반 | Convex 백엔드 패키지와 옛 뼈대 정리, 소유자 확인, 프로젝트·챕터 저장과 버전, 파일 수명주기(예약, 등록, 서명 주소, 지우기), 고아 이미지, 감사 로그, 휴지통과 영구 삭제, 로그인 배선. 화면 없음. | 진행 중. 레포 부트스트랩만 재사용한다. |
+| Phase 1 — Convex 기반 | Convex 백엔드 패키지와 옛 뼈대 정리, 소유자 확인, 프로젝트·챕터 저장과 버전, 파일 수명주기(예약, 등록, 서명 주소, 지우기), 고아 이미지, 감사 로그, 휴지통과 영구 삭제, 로그인 배선. 화면 없음. | 완료(2026-12-26). 운영에 배포했고, 아래 종료 조건을 모두 확인했다. |
 | Phase 2 — EPUB 모듈 | `chapter-codec`, `xml-adapter` 둘, `chapter-migrations`, `epub-parse`/`opf-reader`/`nav-reader`, `epub-build`/`opf-writer`/`nav-writer`/`epub-zip`, `epub-validate`. `validateShape`(문서 크기 상한 포함)를 챕터 저장에 연결한다. 왕복·정규화 법칙·플랫폼 일치·보안 회귀 테스트와 합성 픽스처 생성기. 순수 모듈이라 Phase 1 을 기다리지 않는다. | 시작 전. epubcheck 를 돌릴 곳은 정했다(ADR-0025). 나머지는 시작할 때 나눈다. |
 | Phase 3 — 가져오기·내보내기와 정리 | 작업 토큰과 마감, Vercel 작업자, `import.*`, `export.*`, SVG 정화, epubcheck 러너와 검증 한도·캐시 연결(카운터와 캐시 자체는 Phase 1 과 함께 만들 수 있다, epub-workspace#8), 내보낸 EPUB 최근 5개 보관, `chapter-ops`(순서 바꾸기, 복원), 사용량 한도 집행, 자동 저장 보존과 나머지 정리 작업, 관측(`docs/ARCHITECTURE.md` §13). | 시작 전. |
 | Phase 4 — 프론트엔드 | `apps/editor`. 로그인 화면, 편집기 화면, 챕터 사이드바, 미리보기 출처, 메타데이터·내보내기 대화상자, 가져오기 보고서, 버전 기록, IndexedDB 복구. Playwright·시각 회귀·접근성 게이트. | 시작 전. |
