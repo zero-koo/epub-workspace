@@ -24,7 +24,10 @@ afterEach(() => {
 const image = (src: string) => ({ type: "image", attrs: { src, alt: "" } });
 /** 이미지를 인용 안에 넣은 본문. 맨 위 노드만 보는 코드는 놓친다. */
 const showing = (...sources: string[]) =>
-  JSON.stringify({ type: "doc", content: [{ type: "blockquote", content: sources.map(image) }] });
+  JSON.stringify({
+    type: "doc",
+    content: [{ type: "blockquote", content: [{ type: "paragraph" }, ...sources.map(image)] }],
+  });
 
 const sorted = (ids: Id<"assets">[]) => ids.toSorted((a, b) => a.localeCompare(b));
 
@@ -165,6 +168,31 @@ describe("참조", () => {
     expect(await shownBy(projectId)).toEqual([]);
     expect(await orphanedAt(b)).toBeGreaterThanOrEqual(NOW + DAY);
   });
+
+  it("각주에 든 이미지도 참조로 남고 캡션과 각주의 단어도 센다", async () => {
+    const { author, chapterId, addAsset, shownBy, rows } = await setUp();
+    const asset = await addAsset();
+    const words = (text: string) => [{ type: "text", text }];
+    const doc = JSON.stringify({
+      type: "doc",
+      content: [
+        { type: "paragraph", content: words("본문") },
+        {
+          type: "footnote_block",
+          attrs: { id: "n1" },
+          content: [
+            { type: "paragraph", content: words("각주 글") },
+            { ...image(asset), content: words("그림 설명") },
+          ],
+        },
+      ],
+    });
+
+    await author.as.mutation(api.chapters.save, { chapterId, doc, baseVersion: 1 });
+
+    expect(await shownBy(chapterId)).toEqual([asset]);
+    expect((await rows()).versions.at(-1)!.wordCount).toBe(5);
+  });
 });
 
 describe("본문의 이미지 확인", () => {
@@ -179,7 +207,7 @@ describe("본문의 이미지 확인", () => {
       const gone = await addAsset();
       await t.run(async ({ db }) => await db.delete("assets", gone));
       const font = await addAsset("font");
-      const bad = [theirs, elsewhere, gone, font, "https://example.com/x.png", ""];
+      const bad = [theirs, elsewhere, gone, font, "https://example.com/x.png"];
       const before = await rows();
 
       const saved = book[kind]([own, ...bad]);

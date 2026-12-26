@@ -218,14 +218,25 @@ function withBrokenSignature(url: string): string {
 
 // --- 확인할 것
 
-/** 1 000 000바이트짜리 본문. 글자 수 한도(25만 자) 안에서 한글로 채우고 나머지는 속성으로 맞춘다. */
+/** 1 000 000바이트짜리 본문. 글자 수 한도(25만 자) 안에서 한글로 채우고 나머지는 글자로 세지 않는 링크 주소로 맞춘다. */
 function largestBody(): string {
   const paragraph = {
     type: "paragraph",
     content: [{ type: "text", text: "가나다라 ".repeat(200) }],
   };
   const content = Array.from({ length: 200 }, () => paragraph);
-  const bodyOf = (pad: string) => JSON.stringify({ type: "doc", attrs: { pad }, content });
+  const linked = (pad: string) => ({
+    type: "paragraph",
+    content: [
+      {
+        type: "text",
+        marks: [{ type: "link", attrs: { href: `https://example.com/${pad}` } }],
+        text: "링크",
+      },
+    ],
+  });
+  const bodyOf = (pad: string) =>
+    JSON.stringify({ type: "doc", content: [...content, linked(pad)] });
   return bodyOf("x".repeat(MB - Buffer.byteLength(bodyOf(""))));
 }
 
