@@ -4,6 +4,7 @@
     { "path": "./packages/backend" },
     { "path": "./packages/chapter" },
     { "path": "./packages/epub" },
+    { "path": "./packages/epub-validate" },
     { "path": "./packages/xml" }
   ]
 }
