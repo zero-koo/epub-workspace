@@ -45,26 +45,6 @@ jobs:
       - name: epubcheck 와 JRE 설치
         run: pnpm --filter @epub/epub-validate toolchain
 
-      - name: 임시 측정
-        run: |
-          nproc
-          cat > /tmp/measure.ts <<'END'
-          import { randomBytes } from "node:crypto"; import { crc32, deflateRawSync, createInflateRaw, inflateRawSync } from "node:zlib"; import { Buffer } from "node:buffer";
-          const t=async(n:string,f:()=>any)=>{const xs=[];let r;for(let i=0;i<5;i++){const s=performance.now();r=await f();xs.push(performance.now()-s)}xs.sort((a,b)=>a-b);console.log(n,'중앙',xs[2]!.toFixed(0),'최대',xs[4]!.toFixed(0),'ms');return r};
-          const bulky=(n:number)=>{const d=Buffer.alloc(n);randomBytes(Math.ceil(n/80)).copy(d);return d};
-          const ten=bulky(1e7);
-          const packed:any=await t('픽스처: 10 MB 압축',()=>deflateRawSync(ten));console.log('압축 크기',packed.length);
-          const inf=async(collect:boolean,chunkSize?:number)=>{let n=0;for(let i=0;i<20;i++){const e=createInflateRaw({chunkSize});e.end(packed);const c:Buffer[]=[];for await(const x of e){n++;if(collect)c.push(x as Buffer)}if(collect)Buffer.concat(c)}return n};
-          console.log('조각 수',await t('비동기로 풀기 200 MB',()=>inf(false)));
-          await t('풀고 이어 붙이기 200 MB',()=>inf(true));
-          await t('동기로 풀기 200 MB (순수 CPU)',()=>{for(let i=0;i<20;i++)inflateRawSync(packed)});
-          await t('crc 200 MB',()=>{for(let i=0;i<20;i++)crc32(ten)});
-          await t('무압축 200 MB 할당+복사',()=>Buffer.concat(Array(20).fill(ten)));
-          END
-          node /tmp/measure.ts
-          pnpm --filter @epub/epub exec vitest run --reporter=verbose
-          pnpm -r run test --reporter=verbose || true
-
       - name: 린트
         run: pnpm lint
 

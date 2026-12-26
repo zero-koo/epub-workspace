@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import process from "node:process";
 import { describe, expect, it } from "vitest";
 import {
   attributeOf,
@@ -9,6 +10,16 @@ import {
   type XmlElement,
 } from "../src/index.js";
 import { ADAPTERS, attribute, element, errorCodeOf } from "./adapters.js";
+
+/**
+ * `run` 이 이 스레드에서 쓴 CPU 시간(ms). 벽시계로 재면 CI 에서 함께 도는 다른 패키지의 테스트만큼 늘어난다.
+ */
+function cpuTimeOf(run: () => void): number {
+  const before = process.threadCpuUsage();
+  run();
+  const { user, system } = process.threadCpuUsage(before);
+  return (user + system) / 1000;
+}
 
 const { xhtml, epub, opf, dc, ncx, xlink, svg } = NS;
 
@@ -228,23 +239,23 @@ describe.each(ADAPTERS)("parseXML ($platform)", ({ adapter: { parseXML } }) => {
   });
 
   it("닫지 않은 구간을 되풀이해도 입력 길이만큼만 걸린다", () => {
-    const started = performance.now();
-    for (const opening of ["<!--", "<![CDATA[", "<?a ", "&a", "<!DOCTYPE a "]) {
-      expect(errorCodeOf(() => parseXML(`<p>${opening.repeat(100_000)}`))).not.toBe("no error");
-      expect(errorCodeOf(() => parseXML(opening.repeat(100_000)))).not.toBe("no error");
-    }
+    const spent = cpuTimeOf(() => {
+      for (const opening of ["<!--", "<![CDATA[", "<?a ", "&a", "<!DOCTYPE a "]) {
+        expect(errorCodeOf(() => parseXML(`<p>${opening.repeat(100_000)}`))).not.toBe("no error");
+        expect(errorCodeOf(() => parseXML(opening.repeat(100_000)))).not.toBe("no error");
+      }
+    });
     // 제곱으로 늘면 한 줄에 몇 분이 걸린다.
-    expect(performance.now() - started).toBeLessThan(10_000);
+    expect(spent).toBeLessThan(10_000);
   });
 
   it("이름공간 선언이 많아도 입력 길이만큼만 걸린다", () => {
     const count = 10_000;
     const declarations = Array.from({ length: count }, (_, i) => ` xmlns:a${i}="u"`).join("");
     const source = `<r${declarations}>${'<b xmlns:c="v"/>'.repeat(count)}</r>`;
-    const started = performance.now();
-    expect(parseXML(source).children).toHaveLength(count);
+    const spent = cpuTimeOf(() => expect(parseXML(source).children).toHaveLength(count));
     // 요소마다 바깥 선언을 복사하면 10초를 넘긴다.
-    expect(performance.now() - started).toBeLessThan(3000);
+    expect(spent).toBeLessThan(3000);
   });
 });
 
