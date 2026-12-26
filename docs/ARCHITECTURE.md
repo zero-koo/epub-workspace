@@ -78,11 +78,11 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 
 | 모듈 | 도는 곳 | 책임 |
 |---|---|---|
-| `epub-parse` | Vercel | `Buffer → Project`(순수). 파싱 파이프라인을 조율하고 `opf-reader`, `nav-reader`, `chapter-codec` 에 맡긴다. |
-| `opf-reader` | Vercel | OPF XML → `{ metadata, spine, manifest }`(순수). OPF2 ↔ OPF3 대응을 안다. |
+| `epub-parse` | Vercel | `.epub` 바이트 → `Book`(순수). 파싱 파이프라인을 조율하고 `opf-reader`, `nav-reader`, `chapter-codec` 에 맡긴다. |
+| `opf-reader` | Vercel | OPF XML → `{ title, language, metadata, manifest, spine, coverPath, toc }` 와 식별자(순수). OPF2 의 표기를 OPF3 의 뜻으로 읽는다. `href` 를 아카이브 안 경로로 풀어 주고, 원격 리소스와 아카이브 밖의 경로를 구별되는 `OpfError` 로 거절한다. 매니페스트에 없는 스파인 항목은 빼고 그 수를 준다. 저자 칸이 하나라 첫 저자만 두고 나머지 `dc:creator` 는 역할과 함께 기여자로 옮긴다. |
 | `nav-reader` | Vercel | NCX 또는 `nav.xhtml` → 순서 있는 목차. 없으면 스파인과 제목으로 만든다. |
-| `epub-build` | Vercel | `Project → Buffer`(순수). 빌드 파이프라인을 조율하고 `opf-writer`, `nav-writer`, `epub-zip` 에 맡긴다. |
-| `opf-writer` | Vercel | `{ metadata, spine, manifest }` → OPF3 XML. |
+| `epub-build` | Vercel | `Book` → `.epub` 바이트 스트림(순수). 빌드 파이프라인을 조율하고 `opf-writer`, `nav-writer`, `epub-zip` 에 맡긴다. |
+| `opf-writer` | Vercel | 같은 값에 식별자, 고친 시각, 목차 문서의 경로를 더한 것 → OPF3 XML(순수). 시각은 밖에서 받아 같은 입력이면 결과가 같다. 제목이나 언어가 비었으면 깨진 OPF 를 쓰지 않고 `OpfError` 를 던진다. |
 | `nav-writer` | Vercel | 목차 → `nav.xhtml`(랜드마크 포함). |
 | `epub-zip` | Vercel | 쓰기는 순서 있는 파일 목록 → `.epub` 바이트 스트림. 파일의 내용도 스트림으로 받아 하나씩 흘린다. `mimetype` 이 첫 항목, STORED, extra field 없음, 나머지는 DEFLATE. 같은 입력이면 바이트까지 같다. 읽기는 `.epub` 바이트 → 경로와 내용의 사전. 상한(§11)을 넘거나 경로가 위험하면 구별되는 `ZipError` 를 던진다. ZIP 배치 불변식을 소유한다. |
 | `epub-validate` | 격리 러너 | 고정 버전 epubcheck jar 를 `.epub` 에 돌려 구조화된 이슈를 돌려준다. 자격 증명도 외부 네트워크도 없는 Vercel Sandbox 에서 돈다(ADR-0012, ADR-0025). |
@@ -98,6 +98,8 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 | `chapter-ops` | Convex | 간격을 둔 위치로 순서 바꾸기, 초안 표시, 현재로 복원과 새 챕터로 복원, 분할 시 각주 무결성, `assets` 를 조회하는 `validateReferences(doc, projectId)`. |
 | `audit` | Convex | 감사 로그(`auditLog`)에 쓰는 유일한 곳(epub-workspace#9). |
 | `crons` | Convex | 정리 작업(§5.7). |
+
+`epub-parse` 가 내놓고 `epub-build` 가 받는 책의 타입은 `packages/epub` 의 `Book` 이다. `metadata` 는 `projects.metadata` 와 같은 모양이다. 이미지와 폰트는 바이트 대신 바이트를 여는 함수로도 줄 수 있어 책 전체를 메모리에 올리지 않는다.
 
 워크스페이스는 pnpm 모노레포다. Convex 함수는 `packages/backend`, EPUB 모듈은 Phase 2 에서 만드는 `packages/*`, 편집기는 `apps/editor`, 작업자 함수는 `apps/worker` 에 둔다. 작업자는 배포 키도 Blob 연결도 없는 별도 Vercel 프로젝트다(ADR-0021). 도메인 타입은 Convex 가 `schema.ts` 에서 만든 `Doc<…>` 과 `Id<…>` 를 쓴다. 따로 관리하는 타입 패키지는 두지 않는다.
 
@@ -769,7 +771,7 @@ MVP 가 안고 가는 부채다. 어느 것도 MVP 를 막지 않지만 출시 �
 | D15 | 버전 기록의 데이터베이스 증가. | 단계별 보존은 개수를 묶지 바이트를 묶지 않는다. 25 KB × 보존 약 25개 × 1 000 챕터 = 프로젝트 하나에 약 625 MB 다(계산값). 정리 전에 쌓이는 자동 저장도 있다. 25 KB 챕터를 쉬지 않고 쓰면 한 시간에 약 11 MB, 1 MB 챕터면 약 450 MB 다. Starter 요금은 GB 당 월 $0.22 다. 작가당 5 GB 한도는 파일만 센다. | 첫 저장 비용 급증. 작가별 본문 바이트 한도를 그때 더한다. |
 | D16 | 소프트 삭제된 원본 `.epub` 의 보관. | 해결됨. 휴지통에 있는 동안 남고 영구 삭제 때 함께 지운다(§7.5). | 개인정보 감사. 삭제 런북(D4)에 명시. |
 | D17 | 정리 작업의 자격 증명. | 행 정리는 Convex 내부 함수라 자격 증명이 없다. 파일 지우기는 서명에 쓰는 것과 같은 저장소 토큰을 쓴다. Blob 에는 삭제만 되는 장기 토큰이 없다. | 토큰이 샜을 때. 교체 런북(D20)을 따른다. |
-| D18 | OPF `dc:identifier` 의 출처. | 원 설계는 프로젝트 id 가 UUID 라고 가정했다. Convex id 는 UUID 가 아니다. | Phase 2 에서 `opf-writer` 를 만들 때 프로젝트마다 `urn:uuid` 를 둘지 정한다. |
+| D18 | OPF `dc:identifier` 의 출처. | 해결됨. 프로젝트 id 에서 계산한 UUIDv5 를 `urn:uuid:` 로 쓴다(`packages/epub` 의 `bookIdentifier`). 저장할 것이 없고, 다시 내보내도 같아 리더 앱이 같은 책으로 본다. ISBN 은 `urn:isbn:` 식별자로 따로 적는다. 가져온 책의 원래 식별자는 ISBN 만 남는다. | 계산에 쓰는 이름공간 UUID 나 프로젝트 id 가 바뀔 때. 이미 내보낸 책이 리더 앱에서 다른 책이 된다. |
 | D19 | 가져오기 전 덮어쓰기 기록을 만드는 곳. | 가져오기는 언제나 새 프로젝트를 만들므로 MVP 에는 기존 챕터를 덮는 경로가 없다. 원 스펙의 용어와 값만 남아 있다. | 기존 프로젝트로 가져오는 기능을 넣을 때. 넣지 않기로 하면 용어와 값을 뺀다. |
 | D20 | Blob 토큰 교체 런북. | 토큰은 Convex 환경 변수 한 곳에만 있다. | 토큰 유출이 의심될 때. 출시 전에 쓴다. 교체하는 동안 서명이 실패하는 시간을 잰다. |
 
