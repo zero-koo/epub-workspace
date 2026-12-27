@@ -1,0 +1,95 @@
+import { api } from "@epub/backend/convex/_generated/api.js";
+import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
+import { useAction } from "convex/react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+
+type AssetId = Id<"assets">;
+
+/** 주소는 15분 뒤에 죽는다. 이만큼 지난 뒤 창에 돌아오면 새로 받는다(docs/SCREENS.md §5). */
+const STALE_AFTER_MS = 10 * 60 * 1000;
+
+interface Covers {
+  /** 표지를 읽는 주소. 아직 없거나 받지 못했으면 비어 있다. */
+  urls: ReadonlyMap<AssetId, string>;
+  /** 주소는 받았는데 그림이 열리지 않았다. */
+  onBroken: (assetId: AssetId) => void;
+  onLoaded: (assetId: AssetId) => void;
+}
+
+/**
+ * 서재에 보일 표지의 주소를 한 번에 받는다. 하나라도 지워졌으면 서버가 전체를 거절하므로, 목록이 바뀌면 새 목록으로
+ * 다시 묻는다. 받지 못해도 던지지 않는다.
+ */
+export function useCoverUrls(assetIds: readonly AssetId[]): Covers {
+  const getUrls = useAction(api.assets.getUrls);
+  const [urls, setUrls] = useState<ReadonlyMap<AssetId, string>>(new Map());
+  const receivedAt = useRef(Number.NEGATIVE_INFINITY);
+  /** 마지막으로 물은 것만 받아들인다. 기다리는 답이 없으면 `null` 이다. */
+  const pending = useRef<symbol | null>(null);
+  /** 그림이 열리지 않아 이미 새로 물은 표지. 다시 열리지 않으면 더 묻지 않는다. */
+  const retried = useRef(new Set<AssetId>());
+
+  const ask = async () => {
+    const turn = Symbol("ask");
+    pending.current = turn;
+    try {
+      const received = await getUrls({ assetIds: [...assetIds] });
+      if (pending.current === turn) {
+        receivedAt.current = Date.now();
+        setUrls(new Map(assetIds.map((id, index) => [id, received[index] ?? ""])));
+      }
+    } catch {
+      // 표지는 제목으로 대신한다. 목록이 바뀌거나 창에 돌아오면 다시 묻는다.
+    }
+    if (pending.current === turn) {
+      pending.current = null;
+    }
+  };
+
+  const askForMissing = useEffectEvent(() => {
+    if (assetIds.some((id) => !urls.has(id))) {
+      void ask();
+    }
+  });
+  const key = assetIds.join();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 목록이 바뀔 때만 다시 본다
+  useEffect(() => askForMissing(), [key]);
+
+  const onReturn = useEffectEvent(() => {
+    const isStale = Date.now() - receivedAt.current > STALE_AFTER_MS;
+    if (
+      document.visibilityState === "visible" &&
+      isStale &&
+      pending.current === null &&
+      assetIds.length > 0
+    ) {
+      retried.current.clear();
+      void ask();
+    }
+  });
+  useEffect(() => {
+    const listener = () => onReturn();
+    window.addEventListener("focus", listener);
+    document.addEventListener("visibilitychange", listener);
+    return () => {
+      window.removeEventListener("focus", listener);
+      document.removeEventListener("visibilitychange", listener);
+    };
+  }, []);
+
+  return {
+    urls,
+    onLoaded: (id) => {
+      retried.current.delete(id);
+    },
+    onBroken: (id) => {
+      if (retried.current.has(id)) {
+        return;
+      }
+      retried.current.add(id);
+      if (pending.current === null) {
+        void ask();
+      }
+    },
+  };
+}

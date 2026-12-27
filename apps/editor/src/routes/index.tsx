@@ -1,6 +1,4 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { ComingSoon } from "../comingSoon.js";
+import { Library } from "../features/library/index.js";
 
-export const Route = createFileRoute("/")({
-  component: () => <ComingSoon title="서재" />,
-});
+export const Route = createFileRoute("/")({ component: Library });
