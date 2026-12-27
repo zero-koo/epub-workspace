@@ -1,8 +1,13 @@
 import type { ReactNode } from "react";
+import type { ErrorCode, ExportFailure } from "../../lib/messages.js";
 import { Button } from "../../ui/button.js";
 
 /** 책 정보를 고치면 풀리는 이유(docs/SCREENS.md §16). */
-const FIXED_IN_BOOK_INFO = new Set(["missing-title", "missing-language", "invalid-language"]);
+const FIXED_IN_BOOK_INFO = new Set<string>([
+  "missing-title",
+  "missing-language",
+  "invalid-language",
+] satisfies (ErrorCode | ExportFailure)[]);
 
 interface RefusalProps {
   code: string | null;

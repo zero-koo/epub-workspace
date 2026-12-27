@@ -47,6 +47,7 @@ function Screen() {
       <button onClick={() => setOpen(!open)} type="button">
         여닫기
       </button>
+      <ExportingMark projectId={projectId} />
       <Exporting book={book} onClose={onClose} open={open} />
     </>
   );
@@ -89,15 +90,13 @@ describe("지난 파일", () => {
     expect(text()).not.toContain(EMPTY);
   });
 
-  it("불러오지 못하면 알리고, 다시 시도하면 구독을 새로 연다", async () => {
+  it("불러오지 못하면 알리고, 위 막대의 점과 함께 구독해도 「다시 시도」가 듣는다", async () => {
     await convex.reply({ "exports:list": new Error("서버의 글") });
     await show(convex, <Screen />);
+    convex.server["exports:list"] = [];
     expect(text()).toContain("지난 파일을 불러오지 못했습니다. 만든 파일은 그대로 있습니다.");
     expect(text()).not.toContain("서버의 글");
-    const before = convex.subscriptions["exports:list"] ?? 0;
     await press("다시 시도");
-    expect(convex.subscriptions["exports:list"]).toBe(before + 1);
-    await convex.reply({ "exports:list": [] });
     expect(text()).toContain(EMPTY);
   });
 
@@ -138,18 +137,26 @@ describe("검사 결과", () => {
     expect([...document.querySelectorAll("li p")].map((p) => p.textContent)).toContain(result);
   });
 
+  it("통과했어도 참고할 것이 있으면 펼칠 수 있고, 줄마다 시각이 있다", async () => {
+    await convex.reply({ "exports:list": [row("1", done({ warnings: 1 }))] });
+    await show(convex, <Screen />);
+    expect(control("button", "자세히").getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector("li")?.textContent).toMatch(/^\d{2}:\d{2}내려받기/u);
+  });
+
   it("어긋난 곳을 펼치면 epubcheck 의 글을 그대로 보이고, 책을 쓸 수 있는지 알린다", async () => {
     const issue = { severity: "error", code: "RSC-005", message: "element missing" };
+    const detail = row("1", {
+      ...done(),
+      validation: {
+        status: "fail",
+        issues: [{ ...issue, path: "EPUB/c1.xhtml", line: 7 }, issue],
+        omittedIssues: 4,
+      },
+    } as never);
     await convex.reply({
-      "exports:list": [row("1", done({ status: "fail", errors: 2 }))],
-      "exports:get": row("1", {
-        ...done(),
-        validation: {
-          status: "fail",
-          issues: [{ ...issue, path: "EPUB/c1.xhtml", line: 7 }, issue],
-          omittedIssues: 4,
-        },
-      } as never),
+      "exports:list": [row("0", done()), row("1", done({ status: "fail", errors: 2 }))],
+      "exports:get": ({ exportId }: ExportRow) => (exportId === "1" ? detail : undefined),
     });
     await show(convex, <Screen />);
     expect(text()).toContain("책은 받을 수 있지만 일부 앱에서 열리지 않을 수 있습니다.");
@@ -215,6 +222,18 @@ describe("내보내기", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it("다시 누른 것이 막히면 앞의 결과를 방금 만든 것처럼 보이지 않는다", async () => {
+    await convex.reply({ "exports:list": [row("1", pending)] });
+    await show(convex, <Screen />);
+    await convex.reply({ "exports:list": [row("1", done())] });
+    expect(text()).toContain("다 만들었습니다.");
+    unsaved = [{ chapterId: chapterId("a"), reason: "offline" }];
+    await press("내보내기");
+    expect(text()).toContain("저장하지 못한 챕터가 있어 내보낼 수 없습니다.");
+    expect(text()).not.toContain("다 만들었습니다.");
+    expect(document.querySelectorAll("li button")).toHaveLength(1);
+  });
+
   it("이미 지운 챕터의 저장하지 못한 글은 막지 않는다", async () => {
     unsaved = [{ chapterId: chapterId("gone"), reason: "rejected" }];
     await show(convex, <Screen />);
@@ -239,6 +258,8 @@ describe("내보내기", () => {
     await press("내보내기");
     await press("책 정보 열기");
     expect(openBookInfo).toHaveBeenCalledOnce();
+    // 고치고 돌아오면 옛 이유가 없다.
+    expect(document.querySelector("[role=alert]")).toBeNull();
   });
 });
 
@@ -269,6 +290,30 @@ describe("진행", () => {
       "책의 언어가 올바르지 않습니다.",
     );
     expect(control("button", "책 정보 열기")).toBeDefined();
+  });
+
+  it.each([
+    ["missing-title", "책 제목이 없습니다."],
+    ["missing-language", "책의 언어가 없습니다."],
+    ["no-chapters", "책에 넣을 챕터가 없습니다. 초안을 포함하거나 초안 표시를 지워 주세요."],
+    [
+      "file-quota-exceeded",
+      "저장 공간 5 GB를 다 썼습니다. 쓰지 않는 책을 휴지통에서 영구 삭제하면 공간이 생깁니다.",
+    ],
+    ...["missing-chapter", "missing-image", "missing-cover", "asset-unavailable"].map((code) => [
+      code,
+      "내보내는 동안 책이 바뀌었습니다. 다시 내보내 주세요.",
+    ]),
+    ["unsupported-asset", "책에 쓸 수 없는 이미지가 있습니다."],
+    ["project-trashed", "책이 휴지통으로 옮겨져 멈췄습니다."],
+    ...["deadline-exceeded", "worker-unreachable", "worker-never-claimed", "worker-failed"].map(
+      (code) => [code, "내보내지 못했습니다. 잠시 뒤에 다시 시도해 주세요."],
+    ),
+    ["worker-not-configured", "지금은 내보낼 수 없습니다."],
+  ] as [string, string][])("%s 로 실패하면 §16.3 의 문구가 나온다", async (code, message) => {
+    await convex.reply({ "exports:list": [row("1", failed(code))] });
+    await show(convex, <Screen />);
+    expect(document.querySelector("li")?.textContent).toContain(message);
   });
 
   it("닫은 사이에 끝나도 다시 열면 결과가 진행 자리에 있다", async () => {
@@ -344,6 +389,15 @@ describe("내려받기", () => {
     expect(clicked).toEqual([{ href: "blob:file", download: "봄밤.epub", target: "" }]);
     await settle();
     expect(text()).not.toContain("내려받는 중");
+    expect(text()).toContain("파일을 내려받았습니다.");
+  });
+
+  it("누른 줄의 파일을 받는다", async () => {
+    respond("epub");
+    await show(convex, <Screen />);
+    await settle(() => document.querySelectorAll<HTMLElement>("li button")[1]?.click());
+    await vi.waitFor(() => expect(clicked).toHaveLength(1));
+    expect(convex.calls).toEqual([{ name: "exports:getDownloadUrl", args: { exportId: "0" } }]);
   });
 
   it.each([

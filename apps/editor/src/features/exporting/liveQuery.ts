@@ -6,7 +6,7 @@ import {
   getFunctionName,
   makeFunctionReference,
 } from "convex/server";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { errorCode } from "../../lib/messages.js";
 
 export interface Live<Value> {
@@ -14,6 +14,29 @@ export interface Live<Value> {
   value: Value | undefined;
   hasFailed: boolean;
   retry: () => void;
+}
+
+/**
+ * 끊어 둔 질의. Convex 는 같은 질의의 구독이 모두 끊길 때까지 실패한 답을 그대로 준다. 창과 위 막대의 점이 같은 목록을
+ * 구독하므로 함께 끊었다가 다시 묻는다.
+ */
+const cut = new Set<string>();
+const listeners = new Set<() => void>();
+
+function setCut(key: string, isCut: boolean): void {
+  if (isCut) {
+    cut.add(key);
+  } else {
+    cut.delete(key);
+  }
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
+function subscribeToCuts(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
 }
 
 /**
@@ -26,11 +49,11 @@ export function useLiveQuery<Query extends FunctionReference<"query">>(
   query: Query,
   args: FunctionArgs<Query>,
 ): Live<FunctionReturnType<Query>> {
-  // Convex 는 실패한 답을 구독이 모두 끊길 때까지 그대로 준다. 한 번 끊었다가 다시 묻는다.
-  const [isCut, setIsCut] = useState(false);
   // `api.…` 와 인자는 그릴 때마다 새 객체다. 그대로 주면 `useQueries` 가 끝없이 다시 구독한다.
   const name = getFunctionName(query);
   const argsKey = JSON.stringify(args);
+  const key = `${name} ${argsKey}`;
+  const isCut = useSyncExternalStore(subscribeToCuts, () => cut.has(key));
   const queries = useMemo(() => {
     const latest = { query: makeFunctionReference<"query">(name), args: JSON.parse(argsKey) };
     return isCut ? {} : { latest };
@@ -39,9 +62,9 @@ export function useLiveQuery<Query extends FunctionReference<"query">>(
   const [kept, setKept] = useState<FunctionReturnType<Query> | undefined>();
   useEffect(() => {
     if (isCut) {
-      setIsCut(false);
+      setCut(key, false);
     }
-  }, [isCut]);
+  }, [key, isCut]);
 
   const hasAnswer = latest !== undefined && !(latest instanceof Error);
   if (hasAnswer && latest !== kept) {
@@ -50,6 +73,6 @@ export function useLiveQuery<Query extends FunctionReference<"query">>(
   return {
     value: hasAnswer ? latest : kept,
     hasFailed: latest instanceof Error && errorCode(latest) !== "unauthenticated",
-    retry: () => setIsCut(true),
+    retry: () => setCut(key, true),
   };
 }

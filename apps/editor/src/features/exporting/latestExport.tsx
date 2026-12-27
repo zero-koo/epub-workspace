@@ -17,43 +17,39 @@ interface LatestExportProps {
 
 /** 방금 누른 내보내기의 진행과 결과. */
 export function LatestExport({ row, isStarting, download, onOpenBookInfo }: LatestExportProps) {
-  const progress = row?.progress;
-  const text = isStarting ? "내보내기를 시작하는 중" : progressText(row);
+  const waiting = isStarting ? "내보내기를 시작하는 중" : waitingText(row);
+  const status = row?.progress.status === "done" ? "다 만들었습니다." : waiting;
   return (
     <div className="flex flex-col items-start gap-2">
       <p className="font-medium empty:hidden" role="status">
-        {text}
+        {status}
       </p>
-      {isStarting || (progress !== undefined && isRunning(progress)) ? (
+      {waiting !== null && (
         <div className="w-full">
-          <ProgressBar label={text} ratio={null} />
+          <ProgressBar label={waiting} ratio={null} />
         </div>
-      ) : null}
-      {!isStarting && progress?.status === "failed" ? (
-        <Refusal code={progress.error} onOpenBookInfo={onOpenBookInfo}>
-          {exportFailureMessage(progress.error)}
+      )}
+      {row?.progress.status === "failed" && (
+        <Refusal code={row.progress.error} onOpenBookInfo={onOpenBookInfo}>
+          {exportFailureMessage(row.progress.error)}
         </Refusal>
-      ) : null}
-      {!isStarting && row !== undefined && progress?.status === "done" ? (
+      )}
+      {row?.progress.status === "done" && (
         <>
           <ValidationResult
             exportId={row.exportId}
             key={row.exportId}
-            validation={progress.validation}
+            validation={row.progress.validation}
           />
-          {progress.hasFile ? (
+          {row.progress.hasFile ? (
             <DownloadButton download={download} exportId={row.exportId} isPrimary={true} />
           ) : null}
           <DownloadProblem download={download} exportId={row.exportId} />
         </>
-      ) : null}
+      )}
     </div>
   );
 }
 
-function progressText(row: ExportRow | undefined): string {
-  if (row === undefined || row.progress.status === "failed") {
-    return "";
-  }
-  return isRunning(row.progress) ? runningText(row.progress) : "다 만들었습니다.";
-}
+const waitingText = (row: ExportRow | undefined): string | null =>
+  row !== undefined && isRunning(row.progress) ? runningText(row.progress) : null;

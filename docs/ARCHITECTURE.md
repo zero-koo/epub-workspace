@@ -802,7 +802,7 @@ Convex 에 저장하는 모든 본문은 두 단계를 통과한다. 모양 검�
 2. exports.begin(projectId, options) → 멱등·밀어내기 판단(§10.3), 하루 한도 확인
                                 exports 행에 projectVersion, exportParts 에 그 순간의 책 기록
                                 마감 함수와 작업자 호출 예약    →          202 로 답하고 이어서 처리
-3. exports.get(exportId) 구독 ← status 갱신                    ←          단계마다 jobMutation
+3. exports.list(projectId) 구독 ← status 갱신                    ←          단계마다 jobMutation
 4. done → exports.getDownloadUrl(exportId) + 검증 요약
 ```
 

@@ -5,12 +5,12 @@ import { useMutation } from "convex/react";
 import { useState } from "react";
 import type { BookSession, PanelProps } from "../../contracts.js";
 import { formatCount } from "../../lib/format.js";
-import { errorCode, errorMessage } from "../../lib/messages.js";
+import { type ErrorCode, errorCode, errorMessage } from "../../lib/messages.js";
 import { Banner } from "../../ui/banner.js";
 import { Button } from "../../ui/button.js";
 import { Dialog } from "../../ui/dialog.js";
 import { SwitchField } from "../../ui/field.js";
-import { useDownload } from "./download.js";
+import { type DownloadStep, useDownload } from "./download.js";
 import { isRunning } from "./exportRow.js";
 import { LatestExport } from "./latestExport.js";
 import { useLiveQuery } from "./liveQuery.js";
@@ -31,7 +31,13 @@ type Press =
   | { kind: "idle" }
   | { kind: "starting" }
   | { kind: "unsaved"; chapterIds: Id<"chapters">[] }
-  | { kind: "refused"; code: string | null; message: string };
+  | { kind: "refused"; code: ErrorCode | null; message: string };
+
+/** 버튼의 글이 바뀌는 것은 읽어 주지 않아 따로 알린다. 실패는 그 자리의 `alert` 가 알린다. */
+const DOWNLOAD_NEWS: Partial<Record<DownloadStep["kind"], string>> = {
+  receiving: "파일을 내려받는 중",
+  saved: "파일을 내려받았습니다.",
+};
 
 function ExportWindow({ book, open, onClose }: ExportingProps) {
   const { projectId } = book;
@@ -57,6 +63,8 @@ function ExportWindow({ book, open, onClose }: ExportingProps) {
 
   const start = async () => {
     setPress({ kind: "starting" });
+    // 옛 결과를 「지난 파일」로 내린다. 시작하지 못했을 때 방금 만든 것으로 보이면 안 된다.
+    setIsFollowing(false);
     try {
       const { unsaved } = await book.flushAll();
       // 지운 챕터는 책에 없으므로 막지 않는다. 막으면 영영 내보낼 수 없다.
@@ -78,7 +86,14 @@ function ExportWindow({ book, open, onClose }: ExportingProps) {
     if (!isStarting) {
       setPress({ kind: "idle" });
     }
+    // 바로 여는 주소는 15분 뒤에 죽는다.
+    download.clear();
     onClose();
+  };
+
+  const openBookInfo = () => {
+    close();
+    book.openBookInfo();
   };
 
   return (
@@ -115,21 +130,21 @@ function ExportWindow({ book, open, onClose }: ExportingProps) {
             />
           )}
           {press.kind === "refused" && (
-            <Refusal code={press.code} onOpenBookInfo={book.openBookInfo}>
+            <Refusal code={press.code} onOpenBookInfo={openBookInfo}>
               {press.message}
             </Refusal>
           )}
           <LatestExport
             download={download}
             isStarting={isStarting}
-            onOpenBookInfo={book.openBookInfo}
-            row={latest}
+            onOpenBookInfo={openBookInfo}
+            row={isStarting ? undefined : latest}
           />
         </div>
         <PastFiles download={download} exports={exports} shownAbove={latest?.exportId} />
       </div>
       <p className="sr-only" role="status">
-        {download.step.kind === "receiving" && "파일을 내려받는 중"}
+        {DOWNLOAD_NEWS[download.step.kind]}
       </p>
     </Dialog>
   );

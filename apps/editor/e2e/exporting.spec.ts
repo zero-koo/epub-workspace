@@ -178,6 +178,7 @@ test("키보드만으로 내보내고 책 제목으로 된 파일을 받으면 �
 
   await expect(exportWindow(page).getByText(FINISHED)).toBeVisible({ timeout: EXPORT_MS });
   await expect(exportWindow(page).getByText(NOT_CHECKED)).toBeVisible();
+  await expectAccessible(page);
   await tabTo(page, downloadButton(page));
   const download = await receive(page, async () => await page.keyboard.press("Enter"));
   // Mac 의 webkit 은 한글을 자모로 풀어 준다.
@@ -206,6 +207,7 @@ test("저장하지 못한 글이 있으면 내보내지 않고, 이어지면 그
   await expect(
     exportWindow(page).getByText("저장하지 못한 챕터가 있어 내보낼 수 없습니다."),
   ).toBeVisible();
+  await expectAccessible(page);
   expect(await author.convex.query(api.exports.list, { projectId })).toEqual([]);
   await exportWindow(page).getByRole("link", { name: "1화" }).press("Enter");
   await expect(exportWindow(page)).toBeHidden();
@@ -251,7 +253,10 @@ test("초안 포함을 켜면 초안까지 들어간다", async ({ page, author 
   await expect(exportWindow(page).getByRole("listitem")).toHaveCount(1);
 });
 
-test("창을 닫고 새로고침해도 진행이 이어지고 막대에 표시가 있다", async ({ page, author }) => {
+test("창을 닫았다 열어도 진행이 이어지고 막대에 표시가 있으며, 새로고침하면 지난 파일에 있다", async ({
+  page,
+  author,
+}) => {
   test.setTimeout(2 * EXPORT_MS);
   const release = await holdFinish(page);
   await openBook(page, author);
@@ -280,23 +285,28 @@ test("창을 닫고 새로고침해도 진행이 이어지고 막대에 표시�
   await expect(exportWindow(page).getByRole("listitem")).toContainText(NOT_CHECKED);
 });
 
-test("다른 곳에서 새로 내보내면 그것을 따라간다", async ({ page, author }) => {
+test("내용을 바꿔 다시 누르면 새 내보내기를 따라간다", async ({ page, author }) => {
   test.setTimeout(2 * EXPORT_MS);
-  const { projectId } = await openBook(page, author);
+  await openBook(page, author);
   await openWindow(page);
   await exportButton(page).press("Enter");
-  await expect
-    .poll(async () => (await author.convex.query(api.exports.list, { projectId })).length)
-    .toBe(1);
-  await author.convex.mutation(api.exports.begin, {
-    projectId,
-    options: { includeDrafts: false, validate: false },
-  });
-  // 「표준 검사 안 함」은 둘째 내보내기에만 있다.
-  await expect(exportWindow(page).getByText("표준 검사 안 함").first()).toBeVisible({
-    timeout: EXPORT_MS,
-  });
-  await expect(exportWindow(page).getByText(FINISHED)).toBeVisible();
+  await expect(exportWindow(page).getByRole("progressbar")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await write(page, "바꾼 글 ");
+  await openWindow(page);
+  await exportWindow(page).getByRole("switch", { name: "표준 검사" }).press("Space");
+  // 서버가 첫 내보내기를 받기 전에는 버튼이 눌리지 않는다.
+  await expect(exportButton(page)).toBeEnabled();
+  await exportButton(page).press("Enter");
+  // 둘째 것에만 있는 결과가 「지난 파일」이 아니라 진행 자리에 나온다.
+  await expect(exportWindow(page).getByText("표준 검사 안 함")).toBeVisible({ timeout: EXPORT_MS });
+  await expect(
+    exportWindow(page).getByRole("listitem").filter({ hasText: "표준 검사 안 함" }),
+  ).toHaveCount(0);
+  const epub = await read(
+    await receive(page, async () => await downloadButton(page).press("Enter")),
+  );
+  expect(wordsIn(epub)).toContain("바꾼 글");
 });
 
 test("내용을 읽지 못하면 서명 주소를 바로 열어 받는다", async ({ context, page, author }) => {
@@ -316,6 +326,7 @@ test("내용을 읽지 못하면 서명 주소를 바로 열어 받는다", asyn
   expect(download.suggestedFilename()).toMatch(/^[0-9a-z]+\.epub$/u);
   expect(wordsIn(await read(download))).toContain("첫 문단");
   await expect(exportWindow(page).getByRole("link", { name: "파일 열기" })).toBeVisible();
+  await expectAccessible(page);
 });
 
 test("모든 결과가 보이는 창이 두 화면색과 세 폭에서 접근성을 지키고 밀리지 않는다", async ({

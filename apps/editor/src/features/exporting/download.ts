@@ -11,6 +11,7 @@ export type DownloadStep =
   | { kind: "idle" }
   /** 크기를 모르면 `percent` 가 `null` 이다. */
   | { kind: "receiving"; exportId: ExportId; percent: number | null }
+  | { kind: "saved" }
   /** 서버가 주소를 주지 않았다. */
   | { kind: "refused"; exportId: ExportId; message: string }
   /** 내용을 읽지 못해 주소를 바로 열었다. */
@@ -19,6 +20,8 @@ export type DownloadStep =
 export interface Download {
   step: DownloadStep;
   start: (exportId: ExportId) => void;
+  /** 끝난 일의 자취를 지운다. 받는 중이면 그대로 둔다. */
+  clear: () => void;
 }
 
 /** 파일 하나를 받는다. 책 전체를 메모리에 올리므로 한 번에 하나만 받는다. */
@@ -38,13 +41,17 @@ export function useDownload(title: string): Download {
     }
     try {
       saveAs(await readFile(url, report), epubFileName(title));
-      setStep({ kind: "idle" });
+      setStep({ kind: "saved" });
     } catch {
       openAddress(url);
       setStep({ kind: "opened", exportId, url });
     }
   };
-  return { step, start: (exportId) => void receive(exportId) };
+  return {
+    step,
+    start: (exportId) => void receive(exportId),
+    clear: () => setStep((now) => (now.kind === "receiving" ? now : { kind: "idle" })),
+  };
 }
 
 async function readFile(url: string, onPercent: (percent: number) => void): Promise<Blob> {
