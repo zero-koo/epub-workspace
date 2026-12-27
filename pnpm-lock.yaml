@@ -75,12 +75,18 @@ importers:
       '@edge-runtime/vm':
         specifier: 5.0.0
         version: 5.0.0
+      '@epub/epub':
+        specifier: workspace:*
+        version: link:../epub
       '@types/node':
         specifier: 24.0.0
         version: 24.0.0
       convex-test:
         specifier: 0.0.76
         version: 0.0.76(convex@1.52.0)
+      fast-check:
+        specifier: 5.0.1
+        version: 5.0.1
       typescript:
         specifier: 7.1.2
         version: 7.1.2

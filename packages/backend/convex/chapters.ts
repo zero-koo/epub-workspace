@@ -1,9 +1,11 @@
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel.js";
-import { dropRefs, findImages, refsOf, setBodyRefs } from "./lib/assetRefs.js";
+import { dropRefs, findImages, imageNotFound, refsOf, setBodyRefs } from "./lib/assetRefs.js";
 import { checkChapterTitle } from "./lib/bookFields.js";
-import { checkBody, EMPTY_BODY } from "./lib/chapterBody.js";
+import { checkBody, dropImages, EMPTY_BODY } from "./lib/chapterBody.js";
+import { lastPosition } from "./lib/chapterOrder.js";
 import { bumpProjectVersion } from "./lib/projectRevision.js";
+import { addToToc, removeFromToc } from "./lib/toc.js";
 import {
   getOwned,
   type OwnerMutationCtx,
@@ -12,7 +14,6 @@ import {
   ownerQuery,
 } from "./owner.js";
 
-const POSITION_GAP = 1024;
 /** Convex 배열이 담는 가장 많은 수. 내보내기도 이만큼까지 적는다(docs/ARCHITECTURE.md §5.1). */
 const LIST_SIZE = 8192;
 /** 진행 중인 내보내기가 지운 챕터의 본문을 읽을 수 있는 시간(docs/ARCHITECTURE.md §5.7). */
@@ -36,26 +37,11 @@ export const create = ownerMutation({
   handler: async (ctx, { projectId, title }): Promise<Id<"chapters">> => {
     await getOwned(ctx, "projects", projectId);
     checkChapterTitle(title);
-    const last = await ctx.db
-      .query("chapters")
-      .withIndex("by_project_and_position", (q) => q.eq("projectId", projectId))
-      .order("desc")
-      .first();
-    const chapterId = await ctx.db.insert("chapters", {
-      projectId,
-      position: (last?.position ?? 0) + POSITION_GAP,
-      title,
-      isDraft: false,
-    });
-    await insertVersion(ctx, {
-      projectId,
-      chapterId,
-      version: 1,
-      doc: EMPTY_BODY,
-      source: "autosave",
-      savedAt: Date.now(),
-    });
-    await bumpProjectVersion(ctx, projectId);
+    const { chapterId } = await addChapter(
+      ctx,
+      { projectId, title, isDraft: false },
+      { doc: EMPTY_BODY, source: "autosave" },
+    );
     return chapterId;
   },
 });
@@ -99,8 +85,10 @@ const saveArgs = { chapterId: v.id("chapters"), doc: v.string(), baseVersion: v.
 /** 자동 저장. */
 export const save = ownerMutation({
   args: saveArgs,
-  handler: async (ctx, edit): Promise<SaveResult> =>
-    await saveBody(ctx, { ...edit, source: "autosave" }),
+  handler: async (ctx, edit): Promise<SaveResult> => {
+    const { stale, version } = await saveBody(ctx, { ...edit, source: "autosave" });
+    return { stale, version };
+  },
 });
 
 /** 작가가 직접 남기는 저장. 정리 작업이 지우지 않는다. */
@@ -110,7 +98,8 @@ export const saveManual = ownerMutation({
     if (Array.from(edit.memo ?? "").length > MAX_MEMO_CHARACTERS) {
       throw new ConvexError({ code: "memo-too-long" });
     }
-    return await saveBody(ctx, { ...edit, source: "manual" });
+    const { stale, version } = await saveBody(ctx, { ...edit, source: "manual" });
+    return { stale, version };
   },
 });
 
@@ -143,8 +132,10 @@ export const setDraft = ownerMutation({
 export const remove = ownerMutation({
   args: { chapterId: v.id("chapters") },
   handler: async (ctx, { chapterId }): Promise<null> => {
-    const { projectId } = await getOwned(ctx, "chapters", chapterId);
+    const chapter = await getOwned(ctx, "chapters", chapterId);
+    const { projectId } = chapter;
     await ctx.db.delete("chapters", chapterId);
+    await removeFromToc(ctx, chapter);
     await dropRefs(ctx, await refsOf(ctx, chapterId).collect());
     await ctx.db.insert("chapterPurges", { projectId, chapterId, dueAt: Date.now() + PURGE_DELAY });
     await bumpProjectVersion(ctx, projectId);
@@ -152,7 +143,7 @@ export const remove = ownerMutation({
   },
 });
 
-async function currentVersionOf(
+export async function currentVersionOf(
   { db }: Pick<OwnerQueryCtx, "db">,
   chapterId: Id<"chapters">,
 ): Promise<Doc<"chapterVersions">> {
@@ -170,16 +161,30 @@ async function currentVersionOf(
 type NewVersion = Pick<
   Doc<"chapterVersions">,
   "projectId" | "chapterId" | "version" | "source" | "memo" | "savedAt"
-> & { doc: string };
+> & {
+  doc: string;
+  /** 켜면 없는 이미지를 빼고 저장하고, 아니면 거절한다. 옛 본문을 되살릴 때만 켠다. */
+  dropsMissingImages?: boolean;
+};
+
+/** `omittedImages` 는 없어서 뺀 이미지의 수다. */
+export interface Inserted {
+  omittedImages: number;
+}
 
 /** 저장할 수 없는 본문이면 쓰기 전에 예외를 던진다. */
 async function insertVersion(
   ctx: OwnerMutationCtx,
-  { doc: received, ...version }: NewVersion,
-): Promise<void> {
+  { doc: received, dropsMissingImages = false, ...version }: NewVersion,
+): Promise<Inserted> {
   const { projectId } = version;
-  const { doc, docSchemaVersion, wordCount, imageSources } = checkBody(received);
-  const images = await findImages(ctx, projectId, imageSources);
+  const checked = checkBody(received);
+  const { images, missing } = await findImages(ctx, projectId, checked.imageSources);
+  if (missing.size > 0 && !dropsMissingImages) {
+    throw imageNotFound(missing);
+  }
+  const { doc, docSchemaVersion, wordCount } =
+    missing.size > 0 ? checkBody(dropImages(checked.doc, missing)) : checked;
   const bodyId = await ctx.db.insert("chapterBodies", { projectId, doc });
   const versionId = await ctx.db.insert("chapterVersions", {
     ...version,
@@ -188,24 +193,41 @@ async function insertVersion(
     wordCount,
   });
   await setBodyRefs(ctx, { ...version, _id: versionId }, images);
+  return { omittedImages: missing.size };
 }
 
-async function saveBody(
+/** 책의 맨 끝에 챕터를 만들고 `projectVersion` 을 올린다. 제목은 부르는 쪽이 확인한다. */
+export async function addChapter(
+  ctx: OwnerMutationCtx,
+  chapter: Pick<Doc<"chapters">, "projectId" | "title" | "isDraft">,
+  body: Pick<NewVersion, "doc" | "source" | "dropsMissingImages">,
+): Promise<Inserted & { chapterId: Id<"chapters"> }> {
+  const { projectId } = chapter;
+  const position = await lastPosition(ctx, projectId);
+  const chapterId = await ctx.db.insert("chapters", { ...chapter, position });
+  const savedAt = Date.now();
+  const inserted = await insertVersion(ctx, { ...body, projectId, chapterId, version: 1, savedAt });
+  await addToToc(ctx, { _id: chapterId, projectId, position });
+  await bumpProjectVersion(ctx, projectId);
+  return { ...inserted, chapterId };
+}
+
+export async function saveBody(
   ctx: OwnerMutationCtx,
   {
     baseVersion,
     ...edit
-  }: Pick<NewVersion, "chapterId" | "doc" | "source" | "memo"> & { baseVersion: number },
-): Promise<SaveResult> {
+  }: Omit<NewVersion, "projectId" | "version" | "savedAt"> & { baseVersion: number },
+): Promise<SaveResult & Inserted> {
   const { projectId } = await getOwned(ctx, "chapters", edit.chapterId);
   const current = await currentVersionOf(ctx, edit.chapterId);
   if (current.version !== baseVersion) {
-    return { stale: true, version: current.version };
+    return { stale: true, version: current.version, omittedImages: 0 };
   }
   const version = current.version + 1;
   const savedAt = Date.now();
-  await insertVersion(ctx, { ...edit, projectId, version, savedAt });
+  const inserted = await insertVersion(ctx, { ...edit, projectId, version, savedAt });
   await ctx.db.patch("chapterVersions", current._id, { supersededAt: savedAt });
   await bumpProjectVersion(ctx, projectId);
-  return { stale: false, version };
+  return { ...inserted, stale: false, version };
 }

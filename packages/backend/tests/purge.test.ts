@@ -101,7 +101,7 @@ async function setUp() {
   /** 책에 딸릴 수 있는 테이블마다 행이 있는 책. 챕터 하나는 작가가 지워 정리를 기다린다. */
   const addBook = async (who = author, lifecycle: Lifecycle = { state: "active" }) => {
     const book = await seedBook(t, who.id, lifecycle);
-    const { projects: projectId, files } = book;
+    const { projects: projectId, files, chapters } = book;
     const pathname = `files/${files}.png`;
     blob.files.set(pathname, { bytes: new Uint8Array(1), etag: "seed" });
     const images = await addImages(who.id, projectId, 3);
@@ -115,6 +115,7 @@ async function setUp() {
       await (usage === null
         ? db.insert("ownerUsage", { ownerId: who.id, fileBytes })
         : db.patch("ownerUsage", usage._id, { fileBytes }));
+      await db.insert("tocs", { projectId, entries: [{ depth: 0, chapterId: chapters }] });
       await db.insert("validationRuns", { projectId, date: "2026-12-26", count: 1 });
 
       const chapterId = await db.insert("chapters", {
