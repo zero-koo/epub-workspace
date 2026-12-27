@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
+    "@epub/svg-sanitize": "workspace:*",
     "@vercel/functions": "4.0.8"
   },
   "devDependencies": {
