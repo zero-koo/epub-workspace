@@ -15,3 +15,7 @@ coverage/
 
 # 테스트용 epubcheck 와 JRE(약 230 MB). Vercel CLI 는 루트의 이 파일만 읽어, 여기 없으면 배포할 때 올린다
 packages/epub-validate/.toolchain/
+
+# 브라우저 테스트의 결과
+test-results/
+playwright-report/

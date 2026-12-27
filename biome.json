@@ -12,6 +12,11 @@
     "indentStyle": "space",
     "lineWidth": 100
   },
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
+  },
   "linter": {
     "domains": {
       "vue": "none",
@@ -189,6 +194,45 @@
           },
           "suspicious": {
             "noEmptyBlockStatements": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["apps/editor/src/styles.css"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noHexColors": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["apps/editor/src/routes/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "useFilenamingConvention": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["**/e2e/**"],
+      "linter": {
+        "domains": {
+          "playwright": "all"
+        },
+        "rules": {
+          "correctness": {
+            "noNodejsModules": "off"
+          },
+          "performance": {
+            "useTopLevelRegex": "off"
+          },
+          "style": {
+            "noNonNullAssertion": "off"
           }
         }
       }

@@ -36,19 +36,21 @@
 | `noQwikUseVisibleTask`, `useQwikClasslist`, `useQwikLoaderLocation`, `useQwikMethodUsage`, `useQwikValidLexicalScope` | Qwik 의 규칙이다 |
 | `noImgElement`, `noHeadElement` | Next 의 `<Image>` 와 `<Head>` 를 쓰라고 한다 |
 
-없는 프레임워크는 묶음(`domains`)째 끈다. **`next`, `solid`, `qwik` 은 묶음으로 끄지 않는다.** React 와 함께 쓰는 규칙(`useHookAtTopLevel`, `useExhaustiveDependencies`, `useJsxKeyInIterable`, `noDuplicatedSpreadProps`)까지 조용히 꺼진다. 묶음을 바꾸면 `pnpm biome rage --linter` 의 켜진 규칙을 앞뒤로 비교한다. `test` 는 테스트에서만 켠다. `playwright` 는 브라우저 테스트가 생기면 그 폴더에서 켠다.
+없는 프레임워크는 묶음(`domains`)째 끈다. **`next`, `solid`, `qwik` 은 묶음으로 끄지 않는다.** React 와 함께 쓰는 규칙(`useHookAtTopLevel`, `useExhaustiveDependencies`, `useJsxKeyInIterable`, `noDuplicatedSpreadProps`)까지 조용히 꺼진다. 묶음을 바꾸면 `pnpm biome rage --linter` 의 켜진 규칙을 앞뒤로 비교한다. `test` 는 테스트에서만, `playwright` 는 브라우저 테스트(`**/e2e/**`)에서만 켠다.
 
 ### 일부에서만 끈 규칙
 
 | 곳 | 규칙 | 이유 |
 |---|---|---|
-| 테스트 | `noNonNullAssertion` | 없으면 그 줄에서 터지는 것이 곧 테스트의 실패다 |
-| 테스트 | `useTopLevelRegex` | 한 번 도는 코드라 빨라질 것이 없고, 찾는 글이 확인하는 줄에서 멀어진다 |
+| 테스트, `**/e2e/**` | `noNonNullAssertion` | 없으면 그 줄에서 터지는 것이 곧 테스트의 실패다 |
+| 테스트, `**/e2e/**` | `useTopLevelRegex` | 한 번 도는 코드라 빨라질 것이 없고, 찾는 글이 확인하는 줄에서 멀어진다 |
 | 테스트 | `noEmptyBlockStatements` | 아무 일도 하지 않는 가짜 함수다 |
-| 테스트, `*.config.ts`, `.githooks/`, `biome/` | `noNodejsModules` | Node 에서 돈다 |
+| 테스트, `**/e2e/**`, `*.config.ts`, `.githooks/`, `biome/` | `noNodejsModules` | Node 에서 돈다 |
 | `*.config.ts`, `.githooks/`, `biome/` | `noProcessEnv` | 설정을 환경에서 읽는다 |
 | `.githooks/`, `biome/` | `noConsole` | 출력이 화면이다 |
 | `*.config.ts`, Convex 의 `schema.ts`·`http.ts`·`crons.ts` | `noDefaultExport` | 도구가 기본 내보내기를 읽는다 |
+| `apps/editor/src/routes/` | `useFilenamingConvention` | TanStack Router 가 파일 이름을 주소로 읽는다(`books.$projectId.index.tsx`) |
+| `apps/editor/src/styles.css` | `noHexColors` | 색을 값으로 적는 하나뿐인 곳이다. `docs/SCREENS.md` §2.1 의 표와 같은 모양으로 적어 견준다 |
 | `packages/*/src/index.ts` | `noBarrelFile`, `noReExportAll` | 패키지의 입구다. 안쪽 파일을 모아 내보내는 것이 하는 일이다 |
 
 ### 기본값으로 두어 zk-note 보다 엄격한 것

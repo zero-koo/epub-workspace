@@ -1,0 +1,96 @@
+@import "tailwindcss";
+@import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
+
+/*
+ * 색, 글자, 모서리의 이름은 docs/SCREENS.md §2 의 것뿐이다. Tailwind 의 기본 색은 지웠다(ADR-0027).
+ * `light-dark()` 의 앞이 밝은 화면, 뒤가 어두운 화면이다. 어느 쪽인지는 아래의 `color-scheme` 이 정한다.
+ */
+@theme static {
+  --color-*: initial;
+  --color-bg: light-dark(#ffffff, #17181a);
+  --color-panel: light-dark(#fafafa, #1e1f22);
+  --color-line: light-dark(#e4e4e7, #303236);
+  --color-text: light-dark(#18181b, #e6e6e4);
+  --color-muted: light-dark(#63636b, #a0a3a8);
+  --color-selected: light-dark(#ededf0, #2c2e32);
+  --color-preview: light-dark(#f1f1f3, #121315);
+  --color-primary: light-dark(#18181b, #e6e6e4);
+  --color-on-primary: light-dark(#ffffff, #17181a);
+  --color-control: light-dark(#85858d, #777b82);
+  --color-focus: light-dark(#18181b, #e6e6e4);
+  --color-danger: light-dark(#b42318, #ff9b90);
+  --color-danger-bg: light-dark(#fef3f2, #3a1f1d);
+  --color-warning: light-dark(#8a4b00, #f2b866);
+  --color-warning-bg: light-dark(#fff8eb, #33280f);
+  --color-success: light-dark(#15703f, #6ccb95);
+  --color-found: light-dark(#fde68a, #5a4a12);
+  --color-found-current: light-dark(#f5b840, #f2b866);
+  /* `found-current` 위의 글은 두 화면에서 모두 어둡다(docs/SCREENS.md §2.2). */
+  --color-on-found-current: light-dark(#18181b, #17181a);
+
+  --font-*: initial;
+  --font-sans: "Pretendard Variable", system-ui, sans-serif;
+  --font-serif: "Noto Serif KR Variable", serif;
+
+  --text-*: initial;
+  --text-label: 0.6875rem;
+  --text-label--line-height: 1.3;
+  --text-status: 0.8125rem;
+  --text-status--line-height: 1.5;
+  --text-ui: 0.84375rem;
+  --text-ui--line-height: 1.5;
+  --text-title: 1.25rem;
+  --text-title--line-height: 1.4;
+  --text-manuscript: 1.0625rem;
+  --text-manuscript--line-height: 1.95;
+  --text-chapter-title: 1.625rem;
+  --text-chapter-title--line-height: 1.4;
+
+  --radius-*: initial;
+  --radius-cover: 0.25rem;
+  --radius-row: 0.375rem;
+  --radius-control: 0.4375rem;
+  --radius-panel: 0.75rem;
+
+  --shadow-*: initial;
+  --shadow-floating: 0 8px 24px rgb(0 0 0 / 0.14);
+}
+
+@layer base {
+  :root {
+    color-scheme: light dark;
+  }
+
+  :root[data-theme="light"] {
+    color-scheme: light;
+  }
+
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+  }
+
+  body {
+    background-color: var(--color-bg);
+    color: var(--color-text);
+    font-family: var(--font-sans);
+    font-size: var(--text-ui);
+    line-height: var(--text-ui--line-height);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after,
+    ::backdrop {
+      /* biome-ignore lint/complexity/noImportantStyles: Tailwind 의 클래스는 뒤의 레이어라, 이 표시가 없으면 움직임이 남는다 */
+      animation: none !important;
+      /* biome-ignore lint/complexity/noImportantStyles: Tailwind 의 클래스는 뒤의 레이어라, 이 표시가 없으면 움직임이 남는다 */
+      transition: none !important;
+    }
+  }
+}
