@@ -103,6 +103,12 @@ jobs:
 
       - uses: ./.github/actions/setup
 
+      # 로컬 Convex 백엔드. 쓰기 전마다 sha256 을 확인한다.
+      - uses: actions/cache@v6
+        with:
+          path: apps/editor/.convex/downloads
+          key: convex-backend-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/editor/e2e/support/stack/convexBinary.ts') }}
+
       # 새 앱도 `test:browser` 를 두면 저절로 여기 들어온다.
       - name: 브라우저 테스트
         run: pnpm -r run test:browser
