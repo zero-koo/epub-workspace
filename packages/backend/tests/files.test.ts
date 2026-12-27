@@ -646,6 +646,7 @@ describe("어긋남 점검", () => {
     expect(drift).toEqual({ filesWithoutRow: 2, rowsWithoutFile: 1 });
     expect(logs.info.calls).toEqual([
       ['{"event":"files.drift","filesWithoutRow":2,"rowsWithoutFile":1}'],
+      ['{"event":"files.stored","kind":"image","files":2,"bytes":20}'],
     ]);
     expect({ rows: await allRows(), files: [...blob.files.keys()] }).toEqual(before);
   });

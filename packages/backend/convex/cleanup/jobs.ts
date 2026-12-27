@@ -3,7 +3,8 @@ import type { Doc } from "../_generated/dataModel.js";
 import type { MutationCtx } from "../_generated/server.js";
 import { internalMutation } from "../_generated/server.js";
 import { isRunning, type RunningJob } from "../jobAccess.js";
-import { failOverdue } from "../jobs.js";
+import { failJob } from "../jobs.js";
+import { recordDeletions } from "../log.js";
 
 const FINISHED_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 /**
@@ -17,10 +18,10 @@ export const run = internalMutation({
   args: {},
   handler: async (ctx): Promise<null> => {
     const overdue = await findOverdue(ctx);
-    if (overdue.length > 0) {
-      await failOverdue(ctx, overdue);
-    }
-    if (overdue.length > 0 || (await deleteOldImports(ctx)) > 0) {
+    await Promise.all(overdue.map(async (job) => await failJob(ctx, job, "deadline-exceeded")));
+    const deleted = overdue.length > 0 ? 0 : await deleteOldImports(ctx);
+    recordDeletions("jobs", deleted);
+    if (overdue.length > 0 || deleted > 0) {
       await ctx.scheduler.runAfter(0, internal.cleanup.jobs.run, {});
     }
     return null;

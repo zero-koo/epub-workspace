@@ -8,6 +8,7 @@ import { EXPORT_STATUSES } from "./cleanup/jobs.js";
 import { isRunning } from "./jobAccess.js";
 import { failJob, startJob } from "./jobs.js";
 import { saveSnapshot } from "./lib/exportSnapshot.js";
+import { recordJobEnd } from "./lib/jobEnd.js";
 import {
   getOwned,
   internalOwnerQuery,
@@ -75,6 +76,9 @@ export const begin = ownerMutation({
       ),
     );
     await startJob(ctx, exportId);
+    for (const row of running) {
+      recordJobEnd({ kind: "export", row, userId: ctx.owner._id, end: { result: "superseded" } });
+    }
     return exportId;
   },
 });

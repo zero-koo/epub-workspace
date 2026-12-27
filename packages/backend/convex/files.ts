@@ -10,6 +10,7 @@ import { literals } from "convex-helpers/validators";
 import { internal } from "./_generated/api.js";
 import type { Doc, Id } from "./_generated/dataModel.js";
 import type { MutationCtx } from "./_generated/server.js";
+import { recordJobEnd } from "./lib/jobEnd.js";
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -207,11 +208,20 @@ async function detachImport(ctx: MutationCtx, fileId: Id<"files">, now: number):
   if (waiting === null) {
     return;
   }
+  if (waiting.progress.status !== "awaiting-upload") {
+    await ctx.db.patch("imports", waiting._id, { fileId: undefined });
+    return;
+  }
+  const error = "upload-not-finished";
   await ctx.db.patch("imports", waiting._id, {
     fileId: undefined,
-    ...(waiting.progress.status === "awaiting-upload" && {
-      progress: { status: "failed", finishedAt: now, error: "upload-not-finished" },
-    }),
+    progress: { status: "failed", finishedAt: now, error },
+  });
+  recordJobEnd({
+    kind: "import",
+    row: waiting,
+    userId: waiting.ownerId,
+    end: { result: "failed", error },
   });
 }
 
@@ -242,11 +252,11 @@ export async function claimDeletions(
   );
 }
 
-/** Blob 에서 지운 파일은 행을 없애고 사용량에서 뺀다. 나머지는 다음 시도를 뒤로 미루고 시도 횟수를 돌려준다. */
+/** Blob 에서 지운 파일은 행을 없애고 사용량에서 뺀다. 나머지는 다음 시도를 뒤로 미룬다. 지운 수와 미룬 것의 시도 횟수를 준다. */
 export async function settleDeletions(
   ctx: MutationCtx,
   results: readonly { fileId: Id<"files">; isDeleted: boolean }[],
-): Promise<{ failedAttempts: number[] }> {
+): Promise<{ deleted: number; failedAttempts: number[] }> {
   const now = Date.now();
   const removed: Doc<"files">[] = [];
   const retries: { attempts: number; nextAttemptAt: number }[] = [];
@@ -272,7 +282,7 @@ export async function settleDeletions(
     ctx,
     retries.map(({ nextAttemptAt }) => nextAttemptAt),
   );
-  return { failedAttempts: retries.map(({ attempts }) => attempts) };
+  return { deleted: removed.length, failedAttempts: retries.map(({ attempts }) => attempts) };
 }
 
 /** 가장 이른 때에 지우기 작업을 부른다. 나머지와 놓친 것은 한 시간에 한 번 도는 작업이 찾는다. */

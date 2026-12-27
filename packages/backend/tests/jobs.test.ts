@@ -4,7 +4,8 @@ import { api, internal } from "../convex/_generated/api.js";
 import type { Doc, Id } from "../convex/_generated/dataModel.js";
 import { internalMutation } from "../convex/_generated/server.js";
 import { hashToken, type JobId } from "../convex/jobAccess.js";
-import { failUnclaimed, JOB_TIME_LIMIT_MS, storeTokenHash } from "../convex/jobs.js";
+import { failUnclaimed, storeTokenHash } from "../convex/jobs.js";
+import { JOB_TIME_LIMIT_MS } from "../convex/lib/jobEnd.js";
 import schema from "../convex/schema.js";
 import { seedBook, twoAuthors } from "./fixtures.js";
 import { memoryBlob } from "./memoryBlob.js";
@@ -70,6 +71,8 @@ function failing(
 }
 
 const logs: string[] = [];
+const ends = () =>
+  logs.map((line) => JSON.parse(line)).filter(({ event }) => event === "job.ended");
 
 beforeEach(() => {
   // Convex 는 앞의 커밋보다 늦은 시각에 다음 함수를 돌린다. 준비를 먼저 끝내야 NOW 가 그대로 보인다.
@@ -314,7 +317,7 @@ describe("작업자 부르기", () => {
       finishedAt: expect.any(Number),
       error: "worker-not-configured",
     });
-    expect(logs.join("\n")).toContain("jobs.worker_not_configured");
+    expect(ends()).toMatchObject([{ jobId, result: "failed", error: "worker-not-configured" }]);
     const kept = `${await everything()}${logs.join("\n")}`;
     expect(kept).not.toContain(WORKER_URL);
     expect(kept).not.toContain(encodeURIComponent(WORKER_SECRET));
@@ -615,9 +618,9 @@ describe("마감", () => {
   });
 
   it("시작할 때 예약한 함수가 마감에 작업을 실패로 끝낸다", async () => {
-    const { t, start, progressOf, addExport } = await setUp();
+    const { t, author, start, progressOf, addExport } = await setUp();
     const sent = fakeWorker(202);
-    const { exports: jobId } = await addExport();
+    const { exports: jobId, projects: projectId } = await addExport();
     await start(jobId);
     await t.mutation(api.jobs.claim, { jobId, token: sent[0]!.body.token });
 
@@ -628,7 +631,12 @@ describe("마감", () => {
     vi.advanceTimersByTime(1);
     await t.finishInProgressScheduledFunctions();
     expect(await progressOf(jobId)).toEqual(expired(deadlineAt));
-    expect(logs.join("\n")).toContain("jobs.deadline_exceeded");
+    expect(ends()).toEqual([
+      {
+        ...{ event: "job.ended", kind: "export", jobId, projectId, userId: author.id },
+        ...{ result: "failed", error: "deadline-exceeded", ms: JOB_TIME_LIMIT_MS },
+      },
+    ]);
   });
 
   it("끝난 작업과 마감이 남은 작업은 그대로 둔다", async () => {

@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { internal } from "../_generated/api.js";
 import type { Doc } from "../_generated/dataModel.js";
 import { internalMutation, type MutationCtx } from "../_generated/server.js";
+import { recordDeletions } from "../log.js";
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -41,14 +42,14 @@ export const run = internalMutation({
       page.map(async (version) => ((await isKept(ctx, version, now)) ? [] : [version])),
     );
     const expired = checked.flat();
+    const deleted = expired.slice(0, DELETE_BATCH);
     await Promise.all(
-      expired
-        .slice(0, DELETE_BATCH)
-        .flatMap(({ _id, bodyId }) => [
-          ctx.db.delete("chapterBodies", bodyId),
-          ctx.db.delete("chapterVersions", _id),
-        ]),
+      deleted.flatMap(({ _id, bodyId }) => [
+        ctx.db.delete("chapterBodies", bodyId),
+        ctx.db.delete("chapterVersions", _id),
+      ]),
     );
+    recordDeletions("autosaves", deleted.length);
     const hasMoreHere = expired.length > DELETE_BATCH;
     if (hasMoreHere || !isDone) {
       await ctx.scheduler.runAfter(0, internal.cleanup.autosaves.run, {

@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { internal } from "../_generated/api.js";
 import { env, internalAction, internalMutation } from "../_generated/server.js";
 import { claimDeletions, FILE_BATCH, settleDeletions } from "../files.js";
-import { record } from "../log.js";
+import { record, recordDeletions } from "../log.js";
 
 /** 이만큼 넘게 실패하면 오류로 알린다(ADR-0023). */
 const STUCK_ATTEMPTS = 10;
@@ -50,13 +50,14 @@ export const erase = internalAction({
 export const settle = internalMutation({
   args: { results: v.array(v.object({ fileId: v.id("files"), isDeleted: v.boolean() })) },
   handler: async (ctx, { results }): Promise<void> => {
-    const { failedAttempts } = await settleDeletions(ctx, results);
+    const { deleted, failedAttempts } = await settleDeletions(ctx, results);
+    recordDeletions("files", deleted);
     const stuck = failedAttempts.filter((attempts) => attempts > STUCK_ATTEMPTS);
     if (failedAttempts.length > 0) {
-      record("info", "files.delete_retries", { files: failedAttempts.length });
+      record({ event: "files.delete_retries", files: failedAttempts.length });
     }
     if (stuck.length > 0) {
-      record("error", "files.delete_stuck", { files: stuck.length });
+      record({ event: "files.delete_stuck", files: stuck.length });
     }
   },
 });

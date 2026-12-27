@@ -19,17 +19,11 @@ import {
   type RunningJob,
 } from "./jobAccess.js";
 import type { ReportedError } from "./lib/importErrors.js";
+import { JOB_TIME_LIMIT_MS, recordJobEnd } from "./lib/jobEnd.js";
 import { connectWorker, type PostToWorker } from "./lib/workerCall.js";
 import { record } from "./log.js";
 
 const SECOND = 1000;
-const MINUTE = 60 * SECOND;
-
-/**
- * 작업자가 쓸 수 있는 가장 긴 시간(Vercel Pro 의 800초)에 호출 두 번을 더한 860초보다 길다. 사라져서 다시 부른 작업은
- * 그만큼 짧게 쓴다. 진행 중인 내보내기가 읽는 버전을 지우지 않으려면 1시간보다 짧아야 한다(ADR-0023 결정 7).
- */
-export const JOB_TIME_LIMIT_MS = 15 * MINUTE;
 
 const CALL_ATTEMPTS = 2;
 /** `callWorker` 가 해시를 적기까지 기다리는 시간. 지나면 작업자에게 닿지 않은 것으로 본다. */
@@ -45,7 +39,9 @@ const TOKEN_BYTES = 32;
 export type JobError =
   | ReportedError
   | "deadline-exceeded"
+  | "file-empty"
   | "project-trashed"
+  | "upload-not-finished"
   | "worker-never-claimed"
   | "worker-not-configured"
   | "worker-unreachable"
@@ -115,6 +111,8 @@ export async function failJob(
   const progress = { status: "failed", finishedAt: Date.now(), error } as const;
   if (kind === "export") {
     await ctx.db.patch("exports", row._id, { progress });
+    const userId = (await ctx.db.get("projects", row.projectId))?.ownerId;
+    recordJobEnd({ kind, row, userId, end: { result: "failed", error } });
     return;
   }
   await ctx.db.patch("imports", row._id, { progress, projectId: undefined });
@@ -131,6 +129,7 @@ export async function failJob(
   if (row.fileId !== undefined) {
     await deleteFiles(ctx, [row.fileId]);
   }
+  recordJobEnd({ kind, row, userId: row.ownerId, end: { result: "failed", error } });
 }
 
 /** 작업자가 가장 먼저 부른다. `pending` 을 바꾼 쪽만 일하고 나머지는 「끝남」을 받는다. */
@@ -174,7 +173,7 @@ export const recallIfLost = internalMutation({
     if (job?.row.progress.status !== "pending" || job.row.progress.tokenHash !== tokenHash) {
       return null;
     }
-    record("error", "jobs.worker_call_lost", { round });
+    record({ event: "jobs.worker_call_lost", round });
     await (round < CALL_ROUNDS
       ? scheduleCall(ctx, { ...call, round: round + 1 })
       : failJob(ctx, job, "worker-never-claimed"));
@@ -189,7 +188,6 @@ export const callWorker = internalAction({
     const { jobId } = call;
     const post = connectWorker();
     if (post === null) {
-      record("error", "jobs.worker_not_configured", { jobs: 1 });
       await ctx.runMutation(internal.jobs.failUnclaimed, { jobId, error: "worker-not-configured" });
       return null;
     }
@@ -243,7 +241,7 @@ async function callUntilAccepted(
     if (status === ACCEPTED) {
       return true;
     }
-    record("error", "jobs.worker_call_failed", { attempt, status });
+    record({ event: "jobs.worker_call_failed", attempt, status });
   }
   return false;
 }
@@ -294,13 +292,8 @@ export const expire = internalMutation({
   handler: async (ctx, { jobId }): Promise<null> => {
     const job = await findRunningJob(ctx, jobId);
     if (job !== null && job.row.progress.deadlineAt <= Date.now()) {
-      await failOverdue(ctx, [job]);
+      await failJob(ctx, job, "deadline-exceeded");
     }
     return null;
   },
 });
-
-export async function failOverdue(ctx: MutationCtx, jobs: readonly RunningJob[]): Promise<void> {
-  await Promise.all(jobs.map(async (job) => await failJob(ctx, job, "deadline-exceeded")));
-  record("error", "jobs.deadline_exceeded", { jobs: jobs.length });
-}

@@ -33,7 +33,9 @@ import {
   snapshotChapters,
   snapshotToc,
 } from "./lib/exportSnapshot.js";
+import { recordJobEnd } from "./lib/jobEnd.js";
 import type { FlatTocEntry } from "./lib/toc.js";
+import { epubcheckCode, record } from "./log.js";
 import { validationIssueValidator } from "./schema.js";
 
 /** 프로젝트마다 남기는 파일(docs/REQUIREMENTS.md §5.6). */
@@ -160,6 +162,10 @@ export const startValidation = jobMutation({
     const isCached = (await ctx.runQuery(internal.validation.cachedResult, { sha256 })) !== null;
     const skipped =
       progress.status === "validating" ? progress.skipped : await whySkipped(ctx, row, isCached);
+    if (progress.status !== "validating") {
+      const answer = skipped ?? (isCached ? "cached" : "run");
+      record({ event: "epubcheck.requested", jobId: row._id, answer });
+    }
     const { deadlineAt, tokenHash } = progress;
     await ctx.db.patch("exports", row._id, {
       progress: {
@@ -205,11 +211,15 @@ export const saveValidation = jobMutation({
       throw new ConvexError({ code: "validation-skipped" });
     }
     const { issues, omittedIssues } = result;
-    return await ctx.runMutation(internal.validation.storeResult, {
-      sha256,
-      issues,
-      omittedIssues,
-    });
+    await ctx.runMutation(internal.validation.storeResult, { sha256, issues, omittedIssues });
+    const byCode = issues
+      .filter(isFailing)
+      .map(({ code }) => ({ code: epubcheckCode(code), count: 1 }));
+    if (byCode.length > 0) {
+      const { _id: jobId } = exportOf(ctx.job).row;
+      record({ event: "epubcheck.errors_by_code", jobId, byCode, omitted: omittedIssues });
+    }
+    return null;
   },
 });
 
@@ -312,22 +322,25 @@ export const complete = internalJobMutation({
       uploadFileId: fileId,
       contentType,
     });
+    const validation = await validationOf(ctx, progress);
     await ctx.db.patch("exports", row._id, {
-      progress: {
-        status: "done",
-        finishedAt: Date.now(),
-        assetId,
-        validation: await validationOf(ctx, progress),
-      },
+      progress: { status: "done", finishedAt: Date.now(), assetId, validation },
     });
     await dropOldFiles(ctx, project._id);
+    recordJobEnd({
+      kind: "export",
+      row,
+      userId: project.ownerId,
+      end: { result: "done", validation: validation.status },
+    });
     return null;
   },
 });
 
 type Validation = Extract<Doc<"exports">["progress"], { status: "done" }>["validation"];
 
-const FAILING: readonly Infer<typeof validationIssueValidator>["severity"][] = ["fatal", "error"];
+const isFailing = ({ severity }: Infer<typeof validationIssueValidator>) =>
+  severity === "fatal" || severity === "error";
 
 async function validationOf(
   ctx: MutationCtx,
@@ -344,7 +357,7 @@ async function validationOf(
     return { status: "failed-to-run", issues: [], omittedIssues: 0 };
   }
   // 심각한 것부터 남기므로 잘린 문제에만 오류가 있는 일은 없다.
-  const hasError = result.issues.some(({ severity }) => FAILING.includes(severity));
+  const hasError = result.issues.some(isFailing);
   return { status: hasError ? "fail" : "pass", ...result };
 }
 

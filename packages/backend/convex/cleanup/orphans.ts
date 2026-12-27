@@ -2,6 +2,7 @@ import { internal } from "../_generated/api.js";
 import { internalMutation } from "../_generated/server.js";
 import { deleteFiles, FILE_BATCH } from "../files.js";
 import { isShown } from "../lib/assetRefs.js";
+import { recordDeletions } from "../log.js";
 
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -28,6 +29,7 @@ export const run = internalMutation({
       }),
     );
     await deleteFiles(ctx, deleted.flat());
+    recordDeletions("orphans", deleted.flat().length);
     if (expired.length === FILE_BATCH) {
       await ctx.scheduler.runAfter(0, internal.cleanup.orphans.run, {});
     }

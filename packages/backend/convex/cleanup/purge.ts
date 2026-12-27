@@ -7,6 +7,7 @@ import type { MutationCtx } from "../_generated/server.js";
 import { internalMutation } from "../_generated/server.js";
 import { deleteFiles } from "../files.js";
 import { dropRefs } from "../lib/assetRefs.js";
+import { recordDeletions } from "../log.js";
 
 /** 본문 하나가 1 MB 까지라 한 트랜잭션(읽기 16 MiB)에 이만큼만 지운다. 본문은 읽지 않고 id 로 지운다(ADR-0023). */
 const VERSION_BATCH = 10;
@@ -192,7 +193,9 @@ export const purgeProject = internalMutation({
     }
     for (const deleteBatch of Object.values(emptyTable)) {
       // biome-ignore lint/performance/noAwaitInLoops: 앞의 테이블이 비었을 때만 다음 테이블을 지운다
-      if ((await deleteBatch(ctx, projectId)) > 0) {
+      const deleted = await deleteBatch(ctx, projectId);
+      if (deleted > 0) {
+        recordDeletions("purge", deleted);
         await ctx.scheduler.runAfter(0, internal.cleanup.purge.purgeProject, { projectId });
         return null;
       }
@@ -213,6 +216,7 @@ export const purgeProject = internalMutation({
       });
     } else if (page.length === 0 && filesCursor === undefined) {
       await ctx.db.delete("projects", projectId);
+      recordDeletions("purge", 1);
     }
     return null;
   },

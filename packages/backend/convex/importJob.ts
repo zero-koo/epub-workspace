@@ -49,11 +49,14 @@ import {
   importWarning,
   locationOf,
   reportedWarningValidator,
+  storedCodes,
   withWarnings,
 } from "./lib/importWarnings.js";
+import { recordJobEnd } from "./lib/jobEnd.js";
 import { runningImportsOf } from "./lib/projectLimit.js";
 import { startProjectRevision } from "./lib/projectRevision.js";
 import { saveToc } from "./lib/toc.js";
+import { record } from "./log.js";
 import { projectMetadataValidator } from "./schema.js";
 
 const SHA256 = /^[0-9a-f]{64}$/u;
@@ -161,6 +164,7 @@ export const recordHash = jobMutation({
       progress: { status: "duplicate", finishedAt: Date.now(), duplicateOf: first._id },
     });
     await deleteFiles(ctx, [sourceIdOf(job)]);
+    recordJobEnd({ kind: "import", row: job.row, userId: ownerId, end: { result: "duplicate" } });
     return ENDED;
   },
 });
@@ -491,6 +495,12 @@ export const finish = jobMutation({
         omittedWarnings,
       ),
     });
+    const byCode = [...storedCodes(row), ...warnings];
+    const omitted = row.omittedWarnings + omittedWarnings;
+    if (byCode.length > 0 || omitted > 0) {
+      record({ event: "import.warnings_by_code", jobId: row._id, byCode, omitted });
+    }
+    recordJobEnd({ kind: "import", row, userId: row.ownerId, end: { result: "done" } });
     return null;
   },
 });

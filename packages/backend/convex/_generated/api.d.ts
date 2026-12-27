@@ -40,6 +40,7 @@ import type * as lib_chapterOrder from "../lib/chapterOrder.js";
 import type * as lib_exportSnapshot from "../lib/exportSnapshot.js";
 import type * as lib_importErrors from "../lib/importErrors.js";
 import type * as lib_importWarnings from "../lib/importWarnings.js";
+import type * as lib_jobEnd from "../lib/jobEnd.js";
 import type * as lib_projectLimit from "../lib/projectLimit.js";
 import type * as lib_projectRevision from "../lib/projectRevision.js";
 import type * as lib_sniffImage from "../lib/sniffImage.js";
@@ -91,6 +92,7 @@ declare const fullApi: ApiFromModules<{
   "lib/exportSnapshot": typeof lib_exportSnapshot;
   "lib/importErrors": typeof lib_importErrors;
   "lib/importWarnings": typeof lib_importWarnings;
+  "lib/jobEnd": typeof lib_jobEnd;
   "lib/projectLimit": typeof lib_projectLimit;
   "lib/projectRevision": typeof lib_projectRevision;
   "lib/sniffImage": typeof lib_sniffImage;
