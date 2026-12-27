@@ -6,24 +6,26 @@
  *   pnpm verify-sandbox <스냅샷 id> <.epub>...
  *
  * 1. 파일마다 로컬 러너와 같은 결과를 주는지 본다.
- * 2. 첫 파일을 검증하는 JVM 옆에서 환경 변수와 네트워크를 보고, JVM 을 멈춰 세워 60초에 끝나는지 본다.
+ * 2. 첫 파일을 검증하는 JVM 을 멈춰 세워 60초에 끝나는지 본다. 그동안 환경 변수, 밖으로 나가는 길, 포트로 들어오는 길을 본다.
  * 3. 없는 스냅샷이 실행 실패인지, 켜진 Sandbox 가 남지 않았는지 본다.
  *
  * Sandbox 는 `VERCEL_OIDC_TOKEN` 의 프로젝트에 만든다. 같은 프로젝트에서 다른 검증이 돌고 있으면 쓰지 않는다. 그것도 남은
- * 것으로 센다. 파일은 이 컴퓨터에서 올리므로 걸린 시간은 운영의 것이 아니다.
+ * 것으로 센다. 파일 이름과 문구는 출력하지 않는다. 파일은 이 컴퓨터에서 올리므로 걸린 시간은 운영의 것이 아니다.
  */
 
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { createReadStream } from "node:fs";
-import { basename } from "node:path";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import { Sandbox } from "@vercel/sandbox";
 import { validateInSandbox } from "../src/sandbox.js";
 import { openToolchain } from "../src/toolchain.js";
 import { validateEpub } from "../src/validate.js";
 
 const FIND_TRIES = 60;
+/** 러너가 파일을 받는 포트. */
+const PORT = 3000;
 
 const OUTSIDE = ["https://example.com", "http://example.com", "http://1.1.1.1"];
 const SECRET_NAME = /TOKEN|SECRET|VERCEL|BLOB|CONVEX/u;
@@ -48,7 +50,7 @@ ok(snapshotId && first, "스냅샷 id 와 .epub 을 준다");
 
 const stops: Promise<unknown>[] = [];
 const validate = (file: string, id = snapshotId) =>
-  validateInSandbox(createReadStream(file), {
+  validateInSandbox(() => createReadStream(file), {
     snapshotId: id,
     waitUntil: (work) => {
       stops.push(work);
@@ -75,10 +77,31 @@ async function findRunning(tries = FIND_TRIES): Promise<Sandbox> {
   return findRunning(tries - 1);
 }
 
+/** 안에서 다시 서버를 켜고, 닫기 전에 알던 주소로 밖에서 불러 본다. */
+async function reachPort(sandbox: Sandbox, address: string): Promise<boolean> {
+  const server = await sandbox.currentSession().runCommand({
+    cmd: "node",
+    args: [
+      "--eval",
+      `require("http").createServer((_, r) => r.end("leak")).listen(${PORT}, () => console.log("ready"))`,
+    ],
+    detached: true,
+  });
+  for await (const { data } of server.logs()) {
+    if (data.includes("ready")) {
+      break;
+    }
+  }
+  const response = await fetch(address, { signal: AbortSignal.timeout(10_000) });
+  console.log(`닫은 포트: ${response.status}`);
+  return (await response.text()).includes("leak");
+}
+
 async function checkFrozenJvm(file: string) {
   const start = performance.now();
   const validation = validate(file);
   const sandbox = await findRunning();
+  const port = sandbox.domain(PORT);
   const probe = await sandbox.currentSession().runCommand("bash", ["-c", PROBE]);
   const seen = (await probe.stdout()).trim().split("\n");
   console.log(seen.join("\n"));
@@ -94,6 +117,7 @@ async function checkFrozenJvm(file: string) {
   const curls = seen.filter((line) => line.startsWith("curl "));
   strictEqual(curls.length, OUTSIDE.length);
   ok(curls.every((line) => BLOCKED.has(line.split(" ")[1] ?? "")));
+  strictEqual(await reachPort(sandbox, port), false, "닫은 포트로 닿았다");
   deepStrictEqual(await validation, { status: "timed-out" });
   console.log(`멈춘 JVM: ${seconds(start)}초에 시간 초과`);
 }
@@ -105,14 +129,17 @@ await checkFrozenJvm(first);
 
 const toolchain = await openToolchain();
 await Promise.all(
-  files.map(async (file) => {
+  files.map(async (file, index) => {
     const start = performance.now();
     const outcome = await validate(file);
     const elapsed = seconds(start);
-    deepStrictEqual(outcome, await validateEpub(toolchain, file));
+    ok(
+      isDeepStrictEqual(outcome, await validateEpub(toolchain, file)),
+      `${index}번이 로컬과 다르다`,
+    );
     ok(outcome.status === "checked", outcome.status);
     const codes = outcome.issues.map(({ severity, code }) => `${severity} ${code}`);
-    console.log(`${basename(file)}: ${elapsed}초, 로컬과 같음, [${codes.join(", ")}]`);
+    console.log(`${index}번: ${elapsed}초, 로컬과 같음, [${codes.join(", ")}]`);
   }),
 );
 

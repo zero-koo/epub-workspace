@@ -20,7 +20,7 @@ const BOOK = "/vercel/sandbox/book.epub";
 const OUTCOME = "/vercel/sandbox/outcome.json";
 const PORT = 3000;
 
-/** 작업자가 죽어도 Sandbox 는 이만큼만 돈다. 작업자도 이보다 오래 기다리지 않는다. */
+/** 작업자가 죽어도 Sandbox 는 이만큼만 돈다. 작업자도 만들기부터 결과 읽기까지 이보다 오래 기다리지 않는다. */
 const SANDBOX_MS = 90_000;
 /** 안의 러너가 60초에 JVM 을 끝내고 결과를 적는다. 그러지 못하면 Sandbox 가 밖에서 끝낸다. */
 const COMMAND_MS = 70_000;
@@ -56,10 +56,10 @@ class SetupError extends Error {
 /**
  * `.epub` 의 바이트를 Sandbox 에 넣어 검증한다. 어떻게 끝나도 Sandbox 를 멈춘다.
  *
- * 실행 실패는 결과로 주고, `epub` 을 읽다 난 오류만 그대로 던진다.
+ * 실행 실패는 결과로 주고, `epub` 을 열거나 읽다 난 오류만 그대로 던진다. `epub` 은 보낼 준비가 끝난 뒤에 한 번 부른다.
  */
 export async function validateInSandbox(
-  epub: AsyncIterable<Uint8Array>,
+  epub: () => AsyncIterable<Uint8Array>,
   { snapshotId, waitUntil }: SandboxOptions,
 ): Promise<SandboxOutcome> {
   const signal = AbortSignal.timeout(SANDBOX_MS);
@@ -100,12 +100,12 @@ export async function validateInSandbox(
  * 켜서 이어 간다.
  */
 
-async function send(sandbox: Sandbox, epub: AsyncIterable<Uint8Array>, signal: AbortSignal) {
+async function send(sandbox: Sandbox, epub: () => AsyncIterable<Uint8Array>, signal: AbortSignal) {
   const token = randomBytes(16).toString("hex");
   const source = { bytes: 0, error: null as { cause: unknown } | null };
   async function* read() {
     try {
-      for await (const chunk of epub) {
+      for await (const chunk of epub()) {
         source.bytes += chunk.length;
         yield chunk;
       }
@@ -178,7 +178,9 @@ async function check(sandbox: Sandbox, signal: AbortSignal): Promise<ValidationO
         : { status: "failed-to-run", reason: "bad-exit" };
     }
   } catch {
-    return { status: "failed-to-run", reason: "bad-exit" };
+    return signal.aborted
+      ? { status: "timed-out" }
+      : { status: "failed-to-run", reason: "bad-exit" };
   }
   try {
     const file = await session.readFile({ path: OUTCOME }, { signal });

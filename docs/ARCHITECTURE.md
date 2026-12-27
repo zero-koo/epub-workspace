@@ -664,7 +664,7 @@ Convex 에 저장하는 모든 본문은 두 단계를 통과한다. 모양 검�
 | 2 | **챕터 직렬화** | `chapter-codec`(`node-xml-adapter`). 먼저 `chapter-migrations` 가 오래된 문서를 이전 | 미리보기와 같은 코드 경로. |
 | 3 | **패키징** | `epub-build` | `container.xml`, OPF3(매니페스트, 스파인, Dublin Core), `nav.xhtml`(목차, 랜드마크) 합성. 이미지·폰트는 `jobAction` 이 준 읽기 주소로 Blob 에서 하나씩 흘려 읽는다. 초안 챕터는 옵션이 꺼져 있으면 스파인·목차에서 뺀다. |
 | 4 | **압축** | `epub-zip` | `mimetype` 이 첫 항목, STORED(무압축, extra field 없음), 나머지는 DEFLATE. |
-| 5 | **검증** | `epub-validate` | 결과물의 sha256 으로 `validationResults` 캐시 조회(작업자만 볼 수 있고 작가는 자기 내보내기로만 결과를 본다). 없으면 프로젝트별·작가별 하루 상한 안에서 epubcheck 실행. 상한에 걸리면 `'skipped-rate-limited'`, 옵션이 꺼져 있으면 `'skipped-by-user'`, 러너가 죽거나 시간을 넘기면 한 번 더 시도한 뒤 `'failed-to-run'`. 러너는 `@epub/epub-validate/sandbox` 의 `validateInSandbox` 다. 실행 실패를 이슈와 구별되는 결과로 주고, `.epub` 스트림을 읽다 난 오류만 던진다. 응답한 뒤 Sandbox 를 멈추는 일은 `waitUntil` 로 맡긴다. 스냅샷 id 는 환경 변수 `EPUBCHECK_SNAPSHOT_ID` 에 있다. 어느 경우든 내보내기는 끝난다. |
+| 5 | **검증** | `epub-validate` | 결과물의 sha256 으로 `validationResults` 캐시 조회(작업자만 볼 수 있고 작가는 자기 내보내기로만 결과를 본다). 없으면 프로젝트별·작가별 하루 상한 안에서 epubcheck 실행. 상한에 걸리면 `'skipped-rate-limited'`, 옵션이 꺼져 있으면 `'skipped-by-user'`, 러너가 죽거나 시간을 넘기면 한 번 더 시도한 뒤 `'failed-to-run'`. 러너는 `@epub/epub-validate/sandbox` 의 `validateInSandbox` 다. 실행 실패를 이슈와 구별되는 결과로 주고, `.epub` 스트림을 열거나 읽다 난 오류만 던진다. 스트림은 여는 함수로 받아 보낼 준비가 끝난 뒤에 연다. 응답한 뒤 Sandbox 를 멈추는 일은 `waitUntil` 로 맡긴다. 스냅샷 id 는 환경 변수 `EPUBCHECK_SNAPSHOT_ID` 에 있다. 어느 경우든 내보내기는 끝난다. |
 | 6 | **저장** | `jobMutation` | `jobAction` 에서 결과물 크기만큼의 올리기 주소를 받아 PUT 한 번으로 Blob 에 올린다. 크기에 상관없이 나눠 올리지 않는다(ADR-0020). `jobAction` 이 `head()` 로 확인한 뒤 mutation 하나가 밀려났는지 확인하고, 파일을 `stored` 로 바꾸고, `assets` 행을 만들고, `status='done'` 으로 바꾼다. |
 
 **`epub-build` 의 규칙**(`packages/epub` 의 `buildEpub`)

@@ -40,8 +40,8 @@ export async function createSnapshot(): Promise<string> {
     const { snapshotId } = await sandbox.snapshot({ expiration: 0 });
     return snapshotId;
   } catch (error) {
-    // 스냅샷을 뜨면 Sandbox 가 저절로 멈춘다. 실패했을 때만 여기서 멈춘다.
-    await sandbox.stop();
+    // 스냅샷을 뜨면 Sandbox 가 저절로 멈춘다. 실패했을 때만 여기서 멈추고, 멈추지 못해도 원래 오류를 알린다.
+    await sandbox.stop().catch(() => undefined);
     throw error;
   }
 }

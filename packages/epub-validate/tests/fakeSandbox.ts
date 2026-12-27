@@ -21,17 +21,19 @@ const HOME = "/vercel/sandbox";
 const INSTALLED = join(import.meta.dirname, "../.toolchain");
 const PORT = 3000;
 
-interface CreateParams {
+interface CreateParams extends Signalled {
   source?: { type: "snapshot"; snapshotId: string };
   ports?: number[];
 }
 
-interface CommandParams {
+interface CommandParams extends Signalled {
   cmd: string;
   args?: string[];
   detached?: boolean;
   timeoutMs?: number;
 }
+
+type Call = "create" | "receive" | "logs" | "update" | "check" | "wait" | "readFile";
 
 /** 시험하려는 고장. 적지 않은 것은 실제와 같이 돈다. */
 export interface Faults {
@@ -39,13 +41,21 @@ export interface Faults {
   update?: Error;
   /** `update` 가 성공했다고 하고 포트를 닫지 않는다. */
   isPortStuck?: boolean;
-  stop?: Error;
-  /** 이 글자가 든 명령은 `timeoutMs` 에 강제로 끝날 때까지 답이 없다. */
-  hang?: string;
+  /** 포트를 닫은 뒤 Sandbox 가 저절로 멈춘다. */
+  diesAfterUpdate?: boolean;
+  stop?: () => Promise<void>;
+  /** 이 호출은 신호가 중단될 때까지 답이 없다. */
+  stall?: { call: Call; onStall: () => void };
+  /** 안의 러너가 끝나지 않아 `timeoutMs` 가 끝낸다. */
+  isCheckStuck?: boolean;
   /** 모든 명령이 먼저 돌리는 코드. */
   preload?: string;
   /** Sandbox 안의 파일 대신 돌려줄 내용. */
   file?: () => AsyncIterable<string>;
+}
+
+interface Signalled {
+  signal?: AbortSignal;
 }
 
 export type FakeVercel = ReturnType<typeof fakeVercel>;
@@ -62,6 +72,17 @@ export function fakeVercel() {
     snapshots: new Map<string, string>(),
     running: 0,
 
+    /** `stall` 로 고른 호출이면 신호가 중단될 때까지 붙잡는다. 신호가 없으면 끝나지 않는다. */
+    answer: async (call: Call, { signal }: Signalled = {}) => {
+      const { stall } = state.faults;
+      if (stall?.call === call) {
+        await new Promise((_, reject) => {
+          signal?.addEventListener("abort", () => reject(signal.reason));
+          stall.onStall();
+        });
+      }
+    },
+
     folder: async () => {
       const folder = await mkdtemp(join(tmpdir(), "fake-sandbox-"));
       folders.push(folder);
@@ -70,6 +91,7 @@ export function fakeVercel() {
 
     create: async (params: CreateParams) => {
       state.created.push(params);
+      await state.answer("create", params);
       if (state.faults.create) {
         throw state.faults.create;
       }
@@ -115,8 +137,33 @@ class FakeSandbox {
     return this.#ports.map((port) => ({ port }));
   }
 
+  /** 멈춘 뒤에는 거절한다. `sandbox` 에 바로 부르면 실제 SDK 처럼 다시 켜서 이어 간다. */
   currentSession() {
-    return this;
+    const assertRunning = () => {
+      if (!this.#isRunning) {
+        throw apiError(410);
+      }
+    };
+    return {
+      runCommand: async (params: CommandParams) => {
+        assertRunning();
+        return this.#run(params);
+      },
+      readFile: async (file: { path: string }, options?: Signalled) => {
+        assertRunning();
+        return this.#read(file, options);
+      },
+    };
+  }
+
+  async runCommand(command: string | CommandParams, args: string[] = []) {
+    this.#resume();
+    return this.#run(typeof command === "string" ? { cmd: command, args } : command);
+  }
+
+  async readFile(file: { path: string }, options?: Signalled) {
+    this.#resume();
+    return this.#read(file, options);
   }
 
   domain(port: number) {
@@ -126,12 +173,16 @@ class FakeSandbox {
     return `http://localhost:${this.#localPort}`;
   }
 
-  async update({ ports }: { ports: number[] }) {
+  async update({ ports }: { ports: number[] }, options?: Signalled) {
+    await this.#vercel.answer("update", options);
     if (this.#vercel.faults.update) {
       throw this.#vercel.faults.update;
     }
     if (!this.#vercel.faults.isPortStuck) {
       this.#ports = ports;
+    }
+    if (this.#vercel.faults.diesAfterUpdate) {
+      this.#shutDown();
     }
   }
 
@@ -145,20 +196,25 @@ class FakeSandbox {
     );
   }
 
-  async readFile({ path }: { path: string }) {
+  async #read({ path }: { path: string }, options?: Signalled) {
+    await this.#vercel.answer("readFile", options);
     const { file } = this.#vercel.faults;
     return file ? Readable.from(file()) : createReadStream(this.#local(path));
   }
 
-  async runCommand(command: string | CommandParams, commandArgs: string[] = []) {
-    const params: CommandParams =
-      typeof command === "string" ? { cmd: command, args: commandArgs } : command;
+  async #run(params: CommandParams) {
     const { args = [], timeoutMs } = params;
-    const { commands, faults } = this.#vercel;
+    const { answer, commands, faults } = this.#vercel;
     const line = [params.cmd, ...args].join(" ");
     commands.push({ line, openPorts: this.#ports.length, params });
-    if (faults.hang !== undefined && line.includes(faults.hang)) {
-      return { wait: () => (timeoutMs === undefined ? new Promise(() => undefined) : KILLED) };
+    if (line.includes("receive.js")) {
+      await answer("receive", params);
+    }
+    if (line.includes("check.js")) {
+      await answer("check", params);
+      if (faults.isCheckStuck && timeoutMs !== undefined) {
+        return { wait: async () => ({ exitCode: 137 }) };
+      }
     }
     if (args.includes(String(PORT))) {
       this.#localPort = await freePort();
@@ -177,12 +233,16 @@ class FakeSandbox {
     const closed = once(child, "close");
     const stderr = text(child.stderr);
     const running = {
-      async *logs() {
+      async *logs(options?: Signalled) {
+        await answer("logs", options);
         for await (const data of child.stdout) {
           yield { stream: "stdout", data: String(data) };
         }
       },
-      wait: async () => ({ exitCode: (await closed)[0], stderr: () => stderr }),
+      wait: async (options?: Signalled) => {
+        await answer("wait", options);
+        return { exitCode: (await closed)[0], stderr: () => stderr };
+      },
     };
     return params.detached ? running : running.wait();
   }
@@ -197,10 +257,15 @@ class FakeSandbox {
   }
 
   async stop() {
-    if (this.#vercel.faults.stop) {
-      throw this.#vercel.faults.stop;
-    }
+    await this.#vercel.faults.stop?.();
     this.#shutDown();
+  }
+
+  #resume() {
+    if (!this.#isRunning) {
+      this.#isRunning = true;
+      this.#vercel.running += 1;
+    }
   }
 
   #shutDown() {
@@ -214,8 +279,6 @@ class FakeSandbox {
     return path.replaceAll(HOME, this.#folder);
   }
 }
-
-const KILLED = Promise.resolve({ exitCode: 137 });
 
 async function freePort(): Promise<number> {
   const server = createServer().listen(0);

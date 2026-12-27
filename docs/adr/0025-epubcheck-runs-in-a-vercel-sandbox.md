@@ -13,7 +13,7 @@ epubcheck 는 신뢰할 수 없는 EPUB 을 여는 JVM 도구다. ADR-0012 는 �
 1. **검증마다 Sandbox 를 새로 만들고 끝나면 버린다.** `region: "sin1"`, `networkPolicy: "deny-all"`, `persistent: false`, 2 vCPU(4 GB)다. 환경 변수는 넣지 않는다. 다른 작가의 파일과 VM 을 함께 쓰지 않는다.
 2. **JRE 와 epubcheck 는 스냅샷에 미리 담는다.** 이 패키지의 러너와 이슈 추리기도 함께 담아 로컬과 같은 코드가 돈다. 만드는 스크립트가 jar 와 JRE 의 sha256 을 확인하고, 다르면 만들지 않는다. 스냅샷은 만료 없이 두고, 버전을 올리면 새로 만들어 id 를 바꾼 뒤 옛것을 지운다. jar 와 JRE 는 레포에 커밋하지 않는다. 버전과 sha256 만 `packages/epub-validate/src/toolchain.ts` 에 두고 공식 배포처에서 받는다. epubcheck 는 jar 40개에 33 MB 이고 JRE 는 플랫폼마다 42~62 MB 라, 커밋하면 버전을 올릴 때마다 모든 clone 이 그만큼 커진다. 로컬과 CI 의 테스트도 같은 것을 쓴다.
 3. **작업자가 Sandbox 의 포트로 파일을 PUT 한다.** Sandbox 안의 작은 서버가 한 번만 쓰는 무작위 토큰을 확인하고, 파일 하나를 받으면 끝난다. 작업자는 JVM 을 켜기 전에 `update({ ports: [] })` 로 포트를 닫고, 닫지 못하면 검증하지 않고 실패로 다룬다. SDK 의 `writeFiles` 는 쓰지 않는다.
-4. **시간 제한은 세 겹이다.** 안의 러너가 60초에 JVM 을 강제로 끝내고 결과를 적는다. 러너까지 멈추면 명령에 건 `timeoutMs: 70_000` 이 끝낸다. Sandbox 자체의 `timeout: 90_000` 은 작업자가 죽어 남은 Sandbox 를 멈춘다. 앞의 둘은 `timed-out` 이다. 한 번 더 시도해도 함수의 300초 안에 든다.
+4. **시간 제한은 세 겹이다.** 안의 러너가 60초에 JVM 을 강제로 끝내고 결과를 적는다. 러너까지 멈추면 명령에 건 `timeoutMs: 70_000` 이 끝낸다. Sandbox 자체의 `timeout: 90_000` 은 작업자가 죽어 남은 Sandbox 를 멈춘다. 작업자도 만들기부터 결과 읽기까지 90초에 그만둔다. 어느 것이든 검증 중에 걸리면 `timed-out` 이다. 한 번 더 시도해도 함수의 300초 안에 든다.
 5. **이슈만 추려 받고, 받은 것도 믿지 않는다.** epubcheck 의 JSON 보고서는 파일마다 항목이 있어 큰 책에서 656 KB 이고 읽는 데 4.7초가 걸렸다. Sandbox 안에서 이슈 목록만 남겨 읽는다. 러너가 뚫리면 출력은 공격자의 것이다. 작업자는 크기를 제한해 읽고 모양을 검사한 뒤 쓴다. 명령의 출력은 크기를 제한할 수 없어 받지 않는다.
 6. **작업자는 결과를 받으면 바로 다음 단계로 간다.** `stop()` 은 약 4.6초 걸리므로 응답을 막지 않고 함수가 끝나기 전에만 마친다.
 7. **멈춘 Sandbox 를 다시 켜지 않는다.** SDK 의 `sandbox.runCommand()` 와 `sandbox.readFile()` 은 멈춘 Sandbox 를 만나면 새로 켜서 이어 간다. 러너는 `sandbox.currentSession()` 의 것을 쓴다. 멈춘 Sandbox 를 일부러 다시 켜 보니 스냅샷 상태로 시작했고 넣었던 책은 없었다(2026-12-27).
@@ -30,7 +30,7 @@ epubcheck 는 신뢰할 수 없는 EPUB 을 여는 JVM 도구다. ADR-0012 는 �
    VERCEL_OIDC_TOKEN=$(npx vercel project token epub-worker --scope zerokoos-projects) pnpm --silent snapshot
    ```
 
-2. 같은 토큰으로 `pnpm --silent verify-sandbox <id> <올바른 .epub> <깨진 .epub>` 을 돌린다. 로컬과 같은 이슈인지, 네트워크와 환경 변수가 막혔는지, 60초에 끝나는지, 남은 Sandbox 가 없는지 본다. 약 1분 30초 걸린다. 다른 검증이 도는 프로젝트에서는 돌리지 않는다.
+2. 같은 토큰으로 `pnpm --silent verify-sandbox <id> <올바른 .epub> <깨진 .epub>` 을 돌린다. 로컬과 같은 이슈인지, 네트워크, 닫은 포트, 환경 변수가 막혔는지, 60초에 끝나는지, 남은 Sandbox 가 없는지 본다. 약 1분 30초 걸린다. 다른 검증이 도는 프로젝트에서는 돌리지 않는다.
 3. 프로젝트의 `EPUBCHECK_SNAPSHOT_ID` 를 새 id 로 바꾸고 다시 배포한다.
 4. 옛 스냅샷을 지운다. 먼저 지우면 배포가 끝날 때까지 모든 검증이 실패한다.
 
