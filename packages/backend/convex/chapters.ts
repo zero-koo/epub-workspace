@@ -14,8 +14,8 @@ import {
   ownerQuery,
 } from "./owner.js";
 
-/** Convex 배열이 담는 가장 많은 수. 내보내기도 이만큼까지 적는다(docs/ARCHITECTURE.md §5.1). */
-const LIST_SIZE = 8192;
+/** Convex 배열이 담는 가장 많은 수. 목록이 이만큼만 읽으므로 넘으면 보이지 않는 챕터가 생긴다. 내보내기도 이만큼까지 적는다(docs/ARCHITECTURE.md §5.1). */
+export const MAX_CHAPTERS = 8192;
 /** 진행 중인 내보내기가 지운 챕터의 본문을 읽을 수 있는 시간(docs/ARCHITECTURE.md §5.7). */
 const PURGE_DELAY = 60 * 60 * 1000;
 
@@ -54,7 +54,7 @@ export const list = ownerQuery({
     return await ctx.db
       .query("chapters")
       .withIndex("by_project_and_position", (q) => q.eq("projectId", projectId))
-      .take(LIST_SIZE);
+      .take(MAX_CHAPTERS);
   },
 });
 

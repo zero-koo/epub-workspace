@@ -502,7 +502,7 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 | 5 | **챕터 저장** | 챕터를 여러 `jobMutation` 으로 나눠 쓴다. 한 번에 약 2 MB 까지. 버전의 출처는 `import` 다. mutation 마다 `validateShape` 와 `validateReferences` 를 다시 돌고, 현재 본문과 `import` 버전 두 곳의 이미지 참조를 함께 적는다. | 하드 실패. |
 | 6 | **드러내기** | mutation 하나가 원본 EPUB 을 `source-epub` 에셋으로 붙이고, 표지가 있으면 `coverAssetId` 와 표지 참조를 적고, 프로젝트를 `active` 로, 가져오기를 `done` 으로 바꾼다. | 하드 실패. |
 
-**작업자가 부르는 함수.** `jobs.claim` 말고는 모두 `importJobs` 에 있다(`packages/backend/convex/importJobs.ts`). 모든 호출에 `{ jobId, token }` 을 함께 넣는다. 답은 `{ ended: false, value }` 이거나 `{ ended: true }` 이고, 뒤의 것이면 아무 단계에서나 멈춘다(§5.2). 적힌 순서대로 부른다.
+**작업자가 부르는 함수.** `jobs.claim` 말고는 모두 `importJob` 에 있다(`packages/backend/convex/importJob.ts`). 모든 호출에 `{ jobId, token }` 을 함께 넣는다. 답은 `{ ended: false, value }` 이거나 `{ ended: true }` 이고, 뒤의 것이면 아무 단계에서나 멈춘다(§5.2). 적힌 순서대로 부른다.
 
 | # | 함수 | 인자 | `value` 와 규칙 |
 |---|---|---|---|
@@ -510,14 +510,17 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 | 2 | `getSource` (action) | 없음 | `{ url, etag, byteSize }`. 주소는 마감까지 듣는다 |
 | 3 | `recordHash` (mutation) | `sha256`: 소문자 16진수 64자 | `null`. 같은 작가의 진행 중인 가져오기가 같은 파일이면 `duplicate` 로 바꾸고 「끝남」으로 답한다(§7.4) |
 | 4 | `createProject` (mutation) | `title`, `language`, `metadata`: `Book` 의 것 그대로 | `null`. 상태가 `persisting` 이 된다. 상한을 넘는 필드는 줄이고 경고한다 |
-| 5 | `requestAssetUploads` (action) | `uploads`: `{ kind, contentType, byteSize }` 를 **50개까지**. `kind` 는 `image`, `cover`, `font` | 순서대로 `{ fileId, uploadUrl }` 이나 `{ error }`. 주소는 10분 동안 듣는다. `contentType` 과 같은 형식으로 PUT 한다. 오류는 `file-empty`, `file-too-large`, `file-type-not-allowed` |
-| 6 | `registerAssets` (action) | `fileIds`: 서로 다른 것 **50개까지** | 순서대로 `{ assetId }` 나 `{ error }`. 크기와 형식을 Blob 에서 확인한다(§8.1) |
+| 5 | `requestAssetUploads` (action) | `uploads`: `{ kind, contentType, byteSize }` 를 **50개까지**. `kind` 는 `image`, `cover`, `font` | 순서대로 `{ fileId, uploadUrl }` 이나 `{ error }`. 주소는 마감까지 듣는다. `contentType` 과 같은 형식으로 PUT 한다. 오류는 `file-empty`, `file-too-large`, `file-type-not-allowed`. 작가의 저장 한도를 넘으면 묶음 전체가 `file-quota-exceeded` 예외다. 그 코드로 `fail` 을 부른다 |
+| 6 | `registerAssets` (action) | `fileIds`: 서로 다른 것 **50개까지** | 순서대로 `{ assetId }` 나 `{ error }`. 크기와 형식을 Blob 에서 확인한다(§8.1). 오류는 `file-not-uploaded`(다시 올리고 다시 부를 수 있다), `file-empty`, `file-too-large`, `file-type-mismatch`, `image-size-unknown`, `image-too-many-pixels`(거절하고 지운다), `file-not-reserved`(이미 지운 파일) |
 | 7 | `writeChapters` (mutation) | `first`: 첫 챕터의 번호(0부터), `chapters`: `{ title, doc }`. `doc` 은 본문의 JSON 글자 | `null`. 한 번에 **100챕터, `doc` 합계 UTF-8 2 000 000바이트, 챕터마다 센 이미지의 합 500장**까지. 책 전체는 8 192챕터까지 |
 | 8 | `writeToc` (mutation) | `entries`: `flattenToc(book.toc)` | `null`. 챕터를 모두 쓴 뒤 한 번. `Book.toc` 가 없으면 부르지 않는다 |
 | 9 | `finish` (mutation) | `chapterCount`, `coverAssetId?`, `warnings`: `{ code, chapter?, path?, count }`, `omittedWarnings` | `null`. 책을 드러낸다. `chapterCount` 가 저장된 수와 다르면 `wrong-import-step` 이다 |
 | - | `fail` (mutation) | `error`: 정해진 코드 | `null`. 책을 가져올 수 없을 때 어느 단계에서든 부른다 |
 
-- **다시 부르기.** 답을 잃으면 같은 인자로 다시 부른다. `writeChapters` 는 이미 쓴 번호를 지나가고, 나머지도 결과가 같다. `requestAssetUploads` 는 부를 때마다 새 파일을 예약한다. 쓰지 않은 예약은 정리가 지운다(§5.7). `finish` 와 `fail` 은 두 번째부터 「끝남」이다.
+- **다시 부르기.** 답을 잃으면 같은 인자로 다시 부른다. `writeChapters` 는 이미 쓴 번호를 지나가고, `registerAssets` 는 등록한 파일의 같은 id 를 준다. 거절된 파일의 이유는 두 번째부터 `file-not-reserved` 다. `requestAssetUploads` 는 부를 때마다 새 파일을 예약하고 용량을 잡는다. 쓰지 않은 예약은 정리가 지운다(§5.7). `finish` 와 `fail` 은 두 번째부터 「끝남」이다.
+- **`jobs.claim` 은 다시 부르지 않는다.** 두 번째부터 「끝남」이라 자기가 잡았는지 알 수 없다. 답을 잃으면 `getSource` 를 부르지 말고 멈춘다. 다른 호출이 잡았을 수 있다. 마감에 실패로 끝난다.
+- **올리기 주소는 한 번만 듣는다.** 덮어쓰기를 막아 두었다. PUT 의 답을 잃으면 다시 올리지 말고 `registerAssets` 로 확인한다. `file-not-uploaded` 면 같은 주소로 다시 올린다.
+- **마감이 지나면** `job-deadline-exceeded` 예외다. 멈추고 `fail` 도 부르지 않는다. Convex 가 스스로 실패로 끝낸다.
 - **쓰기 속도.** 배포 하나가 1초에 4 MiB 까지 쓴다. 넘으면 `ConvexError` 가 아닌 `TooManyWrites` 오류가 온다. 책 하나를 쉬지 않고 써도 걸린다. 작업자는 0.5초쯤 쉬고 같은 인자로 다시 부른다. 챕터는 한 번에 하나씩 순서대로 보낸다.
 - **이미지.** 챕터 문서의 `image.src` 는 `registerAssets` 가 준 id 로 바꿔 보낸다. 받지 못한 이미지는 작업자가 본문에서 빼고 대체 텍스트를 남기고 `asset-skipped` 로 알린다. 빼지 않으면 `image-not-found` 로 챕터를 쓰지 못한다.
 - **표지**는 `cover` 로 올린 에셋이다. 본문에도 나오면 같은 id 를 쓴다. 표지가 될 수 없는 형식(GIF, SVG)은 본문에 나올 때만 `image` 로 올리고, `coverAssetId` 를 비우고 `cover-skipped` 로 알린다.
@@ -526,7 +529,7 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 - **저장할 수 없는 목차는 버린다.** 저장하는 크기(§5.1)를 넘으면 `toc-too-large`, 모양이 틀리면 `toc-unusable` 경고를 남기고, 내보낼 때 챕터 제목으로 만든다. 목차 때문에 책을 거절하는 것보다 낫다. 8 192줄을 넘는 목차는 Convex 가 인자로 받지 않는다. 작업자가 `writeToc` 를 부르지 않고 `finish` 의 경고에 `toc-too-large` 를 넣는다.
 - **경고**의 `code` 는 `BookWarningCode` 와 위의 `cover-skipped`, `toc-too-large` 다. `chapter` 는 0부터 센 번호, `path` 는 챕터 문서 안의 자리다. 문구는 서버가 코드로 만든다(`lib/importWarnings.ts`). 원고 글자와 파일 이름이 들어올 자리가 없다. 500건을 넘는 것은 서버가 세므로 `Book` 의 경고와 `omittedWarnings` 를 그대로 넘긴다. 배열은 8 192개까지다.
 - **`fail` 의 코드**는 `lib/importErrors.ts` 에 있다. `EpubError` 의 코드는 그대로, `ZipError`, `OpfError`, `XmlError` 의 코드는 앞에 `zip-`, `opf-`, `xml-` 을 붙인다. 원본을 읽는 문제는 `source-changed`(ETag 가 다르다)와 `source-unreadable`, 상한은 `too-many-chapters` 와 `file-quota-exceeded`, 나머지는 모두 `internal-error` 다. 오류의 글은 보내지 않는다.
-- **작업자의 버그를 알리는 오류**는 `wrong-import-step`(단계를 건너뜀), `chapter-batch-too-large`, `too-many-files`, `invalid-cover`, `invalid-job-arguments`, `not-found` 다. 다시 불러도 같다.
+- **작업자의 버그를 알리는 오류**는 `wrong-import-step`(단계를 건너뜀), `chapter-batch-too-large`, `too-many-files`, `file-repeated`, `invalid-file-size`, `invalid-cover`, `invalid-job-arguments`, `not-found` 다. 다시 불러도 같다.
 
 **잰 값**(2026-12-27, 로컬 Convex 백엔드, Apple silicon, 한 번씩, 벽시계). 챕터 1 000개(26 KB 씩)와 이미지 500장인 책은 잡기부터 드러내기까지 13.3초이고, `writeChapters` 14번은 중앙값 0.79초, 최대 1.7초다. 그 가운데 한 번은 쓰기 속도 한도에 걸려 다시 불렀다. 제목이 가장 긴 8 192챕터 책은 13.3초, `finish` 0.24초다. 이미지 500장을 한 번에 쓰는 챕터와 빈 문단으로만 채운 본문도 들어갔다. 트랜잭션 한도에 걸린 호출은 없었다. Blob 은 가짜였으므로 파일을 올리는 시간은 들어 있지 않다.
 

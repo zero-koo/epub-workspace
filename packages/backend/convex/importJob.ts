@@ -4,10 +4,10 @@
  * `jobs.claim` → `getSource` → `recordHash` → `createProject` → `requestAssetUploads`·`registerAssets` →
  * `writeChapters` → `writeToc` → `finish`. 책을 가져올 수 없으면 어느 단계에서든 `fail` 을 부른다.
  *
- * 답을 잃고 같은 인자로 다시 불러도 결과가 같다.
+ * 답을 잃으면 같은 인자로 다시 불러도 된다. `jobs.claim` 만 아니다. 먼저 잡은 것이 자기였는지 알 수 없다.
  */
 
-import { ConvexError, v } from "convex/values";
+import { ConvexError, type Infer, v } from "convex/values";
 import { internal } from "./_generated/api.js";
 import type { Doc, Id } from "./_generated/dataModel.js";
 import {
@@ -20,15 +20,14 @@ import {
   type Registration,
   settleUploads,
   UPLOAD_RULES,
-  UPLOAD_TTL_MS,
   type Upload,
   uploadKindValidator,
 } from "./assets.js";
-import { insertVersion } from "./chapters.js";
+import { insertVersion, MAX_CHAPTERS } from "./chapters.js";
 import {
   attachSource,
   deleteFiles,
-  type FileUpload,
+  fileContentTypeValidator,
   type ReservedFile,
   reserveFiles,
 } from "./files.js";
@@ -58,8 +57,6 @@ import { saveToc } from "./lib/toc.js";
 import { projectMetadataValidator } from "./schema.js";
 
 const SHA256 = /^[0-9a-f]{64}$/u;
-/** 목록이 한 번에 읽는 수(`chapters.list`). 넘으면 보이지 않는 챕터가 생긴다. */
-const MAX_CHAPTERS = 8192;
 
 /** `writeChapters` 한 번의 상한. 저장이 1초와 조회 4 096번 안에 끝나게 한다(docs/ARCHITECTURE.md §9.3). */
 const MAX_BATCH_CHAPTERS = 100;
@@ -80,7 +77,7 @@ function importOf({ job }: { job: Job }): ImportJob {
   return job;
 }
 
-function draftOf(ctx: { job: Job }) {
+function importingProjectOf(ctx: { job: Job }) {
   const { row, project } = importOf(ctx);
   if (project === null) {
     throw wrongStep();
@@ -97,7 +94,7 @@ export const getSource = jobAction({
   args: {},
   handler: async (ctx): Promise<Ended | (Omit<Source, "pathname"> & { url: string })> => {
     const { deadlineAt } = importOf(ctx).row.progress;
-    const step = await ctx.runMutation(internal.importJobs.findSource, ctx.credentials);
+    const step = await ctx.runMutation(internal.importJob.findSource, ctx.credentials);
     if (step.ended) {
       return step;
     }
@@ -145,7 +142,14 @@ export const recordHash = jobMutation({
     if (!SHA256.test(sha256)) {
       throw invalidArguments();
     }
-    const { _id: importId, ownerId } = job.row;
+    const { _id: importId, ownerId, progress } = job.row;
+    if (job.row.sha256 === sha256) {
+      return null;
+    }
+    // 내용을 쓴 뒤에 `duplicate` 로 끝나면 만들던 프로젝트를 지울 길이 없다.
+    if (progress.status !== "parsing" || job.project !== null) {
+      throw wrongStep();
+    }
     const running = await runningImportsOf(ctx, ownerId);
     const first = running.find((other) => other._id !== importId && other.sha256 === sha256);
     if (first === undefined) {
@@ -193,15 +197,6 @@ export const createProject = jobMutation({
   },
 });
 
-const assetUploadsFields = {
-  uploads: v.array(
-    v.object({ kind: uploadKindValidator, contentType: v.string(), byteSize: v.number() }),
-  ),
-};
-type AssetUpload = Pick<FileUpload, "byteSize"> & {
-  kind: keyof typeof UPLOAD_RULES;
-  contentType: string;
-};
 interface Rejection {
   error: "file-empty" | "file-too-large" | "file-type-not-allowed";
 }
@@ -210,58 +205,59 @@ interface UploadUrl {
   uploadUrl: string;
 }
 
-/** 파일마다 10분 올리기 주소나 받지 않는 이유를 받은 순서대로 준다. 이유를 받은 파일은 빼고 경고한다. */
+/** 파일마다 마감까지 듣는 올리기 주소나 받지 않는 이유를 받은 순서대로 준다. 이유를 받은 파일은 빼고 경고한다. */
 export const requestAssetUploads = jobAction({
-  args: assetUploadsFields,
+  args: {
+    uploads: v.array(
+      v.object({ kind: uploadKindValidator, contentType: v.string(), byteSize: v.number() }),
+    ),
+  },
   handler: async (ctx, { uploads }): Promise<Ended | (Rejection | UploadUrl)[]> => {
     assertUploadCount(uploads);
-    const step = await ctx.runMutation(internal.importJobs.reserveAssets, {
+    const checked = uploads.map(checkUpload);
+    const step = await ctx.runMutation(internal.importJob.reserveAssets, {
       ...ctx.credentials,
-      uploads,
+      uploads: checked.flatMap((upload) => ("error" in upload ? [] : [upload])),
     });
     if (step.ended) {
       return step;
     }
-    const reserved = step.value.flatMap((answer) => ("put" in answer ? [answer] : []));
     const urls = await ctx.runAction(internal.blobStore.signPuts, {
-      puts: reserved.map(({ put }) => put),
+      puts: step.value.map(({ put }) => put),
     });
-    const signed = new Map(
-      paired(reserved, urls).map(({ item, answer: uploadUrl }) => [
-        item,
-        { fileId: item.fileId, uploadUrl },
-      ]),
-    );
-    return step.value.flatMap((answer) => ("put" in answer ? (signed.get(answer) ?? []) : answer));
+    const signed = paired(step.value, urls).map(({ item: { fileId }, answer: uploadUrl }) => ({
+      fileId,
+      uploadUrl,
+    }));
+    return checked.flatMap((upload) => ("error" in upload ? upload : (signed.shift() ?? [])));
   },
 });
 
+const assetUploadValidator = v.object({
+  kind: uploadKindValidator,
+  contentType: fileContentTypeValidator,
+  byteSize: v.number(),
+});
+
 export const reserveAssets = internalJobMutation({
-  args: assetUploadsFields,
-  handler: async (ctx, { uploads }): Promise<(Rejection | ReservedFile)[]> => {
-    const { row, projectId } = draftOf(ctx);
-    const checked = uploads.map(checkUpload);
-    const reserved = await reserveFiles(
-      ctx,
-      { ownerId: row.ownerId, projectId, uploadExpiresAt: Date.now() + UPLOAD_TTL_MS },
-      checked.flatMap((upload) => ("error" in upload ? [] : [upload])),
-    );
-    const next = reserved.values();
-    return checked.map((upload) => {
-      if ("error" in upload) {
-        return upload;
-      }
-      const { value } = next.next();
-      if (value === undefined) {
-        throw new Error("예약한 수가 물은 수와 다르다");
-      }
-      return value;
-    });
+  args: { uploads: v.array(assetUploadValidator) },
+  handler: async (ctx, { uploads }): Promise<ReservedFile[]> => {
+    const { row, projectId } = importingProjectOf(ctx);
+    const uploadExpiresAt = row.progress.deadlineAt;
+    return await reserveFiles(ctx, { ownerId: row.ownerId, projectId, uploadExpiresAt }, uploads);
   },
 });
 
 /** 편집기의 규칙에, 작업자가 정화한 본문 SVG 를 더 받는다. */
-function checkUpload({ kind, contentType, byteSize }: AssetUpload): FileUpload | Rejection {
+function checkUpload({
+  kind,
+  contentType,
+  byteSize,
+}: {
+  kind: keyof typeof UPLOAD_RULES;
+  contentType: string;
+  byteSize: number;
+}): Infer<typeof assetUploadValidator> | Rejection {
   const { contentTypes, maxBytes } = UPLOAD_RULES[kind];
   const allowed = kind === "image" ? ([...contentTypes, "image/svg+xml"] as const) : contentTypes;
   const type = allowed.find((each) => each === contentType);
@@ -278,14 +274,14 @@ const assetFilesFields = { fileIds: v.array(v.id("files")) };
 
 /**
  * 올린 파일의 크기와 형식을 Blob 에서 확인해 에셋으로 만든다. 파일마다 에셋의 id 나 실패한 이유를 받은 순서대로 준다.
- * `file-not-uploaded` 말고는 다시 불러도 같다.
+ * 다시 부르면 등록한 파일은 같은 id 를, 거절해 지운 파일은 `file-not-reserved` 를 준다.
  */
 export const registerAssets = jobAction({
   args: assetFilesFields,
   handler: async (ctx, { fileIds }): Promise<Ended | Registration[]> => {
     assertDistinctFiles(fileIds);
     const { credentials } = ctx;
-    const found = await ctx.runMutation(internal.importJobs.assetsToRegister, {
+    const found = await ctx.runMutation(internal.importJob.assetsToRegister, {
       ...credentials,
       fileIds,
     });
@@ -293,7 +289,7 @@ export const registerAssets = jobAction({
       return found;
     }
     const files = await checkUploads(ctx, found.value);
-    const step = await ctx.runMutation(internal.importJobs.finishAssets, { ...credentials, files });
+    const step = await ctx.runMutation(internal.importJob.finishAssets, { ...credentials, files });
     return step.ended ? step : step.value;
   },
 });
@@ -301,7 +297,7 @@ export const registerAssets = jobAction({
 export const assetsToRegister = internalJobMutation({
   args: assetFilesFields,
   handler: async (ctx, { fileIds }): Promise<Upload[]> => {
-    const { projectId } = draftOf(ctx);
+    const { projectId } = importingProjectOf(ctx);
     return await Promise.all(
       fileIds.map(async (fileId) => await getUpload(ctx, { projectId, fileId }, fileGetter(ctx))),
     );
@@ -311,7 +307,7 @@ export const assetsToRegister = internalJobMutation({
 export const finishAssets = internalJobMutation({
   args: { files: v.array(checkedFileValidator) },
   handler: async (ctx, { files }): Promise<Registration[]> => {
-    const { projectId } = draftOf(ctx);
+    const { projectId } = importingProjectOf(ctx);
     return await settleUploads(ctx, { projectId, files }, fileGetter(ctx));
   },
 });
@@ -331,7 +327,7 @@ export const writeChapters = jobMutation({
     chapters: v.array(v.object({ title: v.string(), doc: v.string() })),
   },
   handler: async (ctx, { first, chapters }) => {
-    const { row, projectId } = draftOf(ctx);
+    const { row, projectId } = importingProjectOf(ctx);
     if (!isCount(first)) {
       throw invalidArguments();
     }
@@ -423,7 +419,7 @@ export const writeToc = jobMutation({
     ),
   },
   handler: async (ctx, { entries }) => {
-    const { row, projectId } = draftOf(ctx);
+    const { row, projectId } = importingProjectOf(ctx);
     try {
       await saveToc(ctx, projectId, entries);
     } catch (error) {
@@ -457,7 +453,7 @@ export const finish = jobMutation({
     omittedWarnings: v.number(),
   },
   handler: async (ctx, { chapterCount, coverAssetId, warnings, omittedWarnings }) => {
-    const { row, projectId } = draftOf(ctx);
+    const { row, projectId } = importingProjectOf(ctx);
     const cover = coverAssetId && (await getInJob(ctx, "assets", coverAssetId));
     if (cover && cover.kind !== "cover") {
       throw new ConvexError({ code: "invalid-cover" });
@@ -473,11 +469,12 @@ export const finish = jobMutation({
       throw invalidArguments();
     }
 
-    await addSourceAsset(ctx, projectId);
+    const sourceAssetId = await addSourceAsset(ctx, projectId);
     if (cover) {
       await setImageRefs(ctx, { projectId, holderIds: [projectId] }, [cover]);
     }
     await ctx.db.patch("projects", projectId, {
+      sourceAssetId,
       ...(cover && { coverAssetId: cover._id }),
       lifecycle: { state: "active" },
     });
@@ -507,13 +504,22 @@ function chapterAt(chapters: readonly Doc<"chapters">[], number: number): Id<"ch
   return chapter._id;
 }
 
-async function addSourceAsset(ctx: JobMutationCtx, projectId: Id<"projects">): Promise<void> {
+async function addSourceAsset(
+  ctx: JobMutationCtx,
+  projectId: Id<"projects">,
+): Promise<Id<"assets">> {
   const {
     _id: fileId,
     kind,
     contentType,
   } = await getInJob(ctx, "files", sourceIdOf(importOf(ctx)));
-  await ctx.db.insert("assets", { projectId, kind, contentType, fileId, uploadFileId: fileId });
+  return await ctx.db.insert("assets", {
+    projectId,
+    kind,
+    contentType,
+    fileId,
+    uploadFileId: fileId,
+  });
 }
 
 /** 책을 가져올 수 없을 때 부른다. 만들던 프로젝트와 원본을 지우고 이유만 남긴다. */

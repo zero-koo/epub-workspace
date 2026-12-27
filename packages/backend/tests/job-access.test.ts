@@ -287,19 +287,19 @@ type Book = Awaited<ReturnType<typeof seedBook>>;
  * 빠뜨린 함수를 잡는다.
  */
 const extraArgs: Record<string, (book: Book) => Record<string, unknown>> = {
-  "importJobs:getSource": () => ({}),
-  "importJobs:recordHash": () => ({ sha256: "0".repeat(64) }),
-  "importJobs:createProject": () => ({
+  "importJob:getSource": () => ({}),
+  "importJob:recordHash": () => ({ sha256: "0".repeat(64) }),
+  "importJob:createProject": () => ({
     ...{ title: "책", language: "ko", metadata: { subjects: [], contributors: [] } },
   }),
-  "importJobs:requestAssetUploads": () => ({ uploads: [] }),
-  "importJobs:registerAssets": ({ files }) => ({ fileIds: [files] }),
-  "importJobs:writeChapters": () => ({ first: 0, chapters: [] }),
-  "importJobs:writeToc": () => ({ entries: [] }),
-  "importJobs:finish": ({ assets }) => ({
+  "importJob:requestAssetUploads": () => ({ uploads: [] }),
+  "importJob:registerAssets": ({ files }) => ({ fileIds: [files] }),
+  "importJob:writeChapters": () => ({ first: 0, chapters: [] }),
+  "importJob:writeToc": () => ({ entries: [] }),
+  "importJob:finish": ({ assets }) => ({
     ...{ chapterCount: 1, coverAssetId: assets, warnings: [], omittedWarnings: 0 },
   }),
-  "importJobs:fail": () => ({ error: "internal-error" }),
+  "importJob:fail": () => ({ error: "internal-error" }),
   "jobs:claim": () => ({}),
   "exportJob:readBook": () => ({}),
   "exportJob:readChapters": () => ({ from: 0 }),
@@ -341,7 +341,7 @@ describe("작업 함수의 거부 매트릭스", async () => {
       const { t, addBook, everything } = await setUp();
       const [mine, other] = [await addBook(), await addBook()];
       // 가져오기 함수는 내보내기의 작업으로 부를 수 없다.
-      const isImport = name.startsWith("importJobs:");
+      const isImport = name.startsWith("importJob:");
       const jobId = isImport ? mine.imports : mine.exports;
       const argsOf = { ...extraArgs, ...probeArgs }[name]!;
       const isQuery = "isQuery" in definition;

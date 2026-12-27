@@ -144,18 +144,18 @@ function worker({ t, blob }: World, credentials: Credentials) {
   };
   const steps = {
     claim: async () => await t.mutation(api.jobs.claim, credentials),
-    getSource: async () => await t.action(api.importJobs.getSource, credentials),
+    getSource: async () => await t.action(api.importJob.getSource, credentials),
     recordHash: async () =>
-      await t.mutation(api.importJobs.recordHash, { ...credentials, sha256: hash("a") }),
+      await t.mutation(api.importJob.recordHash, { ...credentials, sha256: hash("a") }),
     createProject: async () =>
-      await t.mutation(api.importJobs.createProject, {
+      await t.mutation(api.importJob.createProject, {
         ...credentials,
         ...{ title: "가져온 책", language: "ko" },
         metadata: { author: "작가", subjects: ["무협"], contributors: [] },
       }),
     requestAssetUploads: async () => {
       const answers = unwrap(
-        await t.action(api.importJobs.requestAssetUploads, {
+        await t.action(api.importJob.requestAssetUploads, {
           ...credentials,
           uploads: uploads.map(({ bytes: _, ...upload }) => upload),
         }),
@@ -173,12 +173,12 @@ function worker({ t, blob }: World, credentials: Credentials) {
         blob.upload(url, uploads[index]!.bytes);
       }
       const answers = unwrap(
-        await t.action(api.importJobs.registerAssets, { ...credentials, fileIds: made.fileIds }),
+        await t.action(api.importJob.registerAssets, { ...credentials, fileIds: made.fileIds }),
       );
       made.assetIds = answers.map((answer) => ("assetId" in answer ? answer.assetId : missing()));
     },
     writeChapters: async () =>
-      await t.mutation(api.importJobs.writeChapters, {
+      await t.mutation(api.importJob.writeChapters, {
         ...credentials,
         first: 0,
         chapters: [
@@ -187,9 +187,9 @@ function worker({ t, blob }: World, credentials: Credentials) {
         ],
       }),
     writeToc: async () =>
-      await t.mutation(api.importJobs.writeToc, { ...credentials, entries: flattenToc(toc) }),
+      await t.mutation(api.importJob.writeToc, { ...credentials, entries: flattenToc(toc) }),
     finish: async () =>
-      await t.mutation(api.importJobs.finish, {
+      await t.mutation(api.importJob.finish, {
         ...credentials,
         ...{ chapterCount: 2, coverAssetId: made.assetIds[0]!, omittedWarnings: 0 },
         warnings: [
@@ -221,13 +221,13 @@ async function draft(world: World, key = "파일") {
   const fake = worker(world, credentials);
   await fake.runUntil("registerAssets");
   const write = async (
-    chapters: FunctionArgs<typeof api.importJobs.writeChapters>["chapters"],
+    chapters: FunctionArgs<typeof api.importJob.writeChapters>["chapters"],
     first = 0,
-  ) => await world.t.mutation(api.importJobs.writeChapters, { ...credentials, first, chapters });
+  ) => await world.t.mutation(api.importJob.writeChapters, { ...credentials, first, chapters });
   const finish = async (
-    given: Partial<FunctionArgs<typeof api.importJobs.finish>> & { chapterCount: number },
+    given: Partial<FunctionArgs<typeof api.importJob.finish>> & { chapterCount: number },
   ) =>
-    await world.t.mutation(api.importJobs.finish, {
+    await world.t.mutation(api.importJob.finish, {
       ...credentials,
       ...{ warnings: [], omittedWarnings: 0 },
       ...given,
@@ -303,6 +303,7 @@ describe("처음부터 끝까지", () => {
     const source = (await rows("assets")).find(({ kind }) => kind === "source-epub");
     const file = (await rows("files")).find(({ kind }) => kind === "source-epub");
     expect(source).toMatchObject({ projectId, fileId: file!._id });
+    expect(await rows("projects")).toMatchObject([{ sourceAssetId: source!._id }]);
     expect(file).toMatchObject({ projectId, sha256: hash("a"), state: { kind: "stored" } });
 
     expect(await rows("tocs")).toMatchObject([
@@ -351,7 +352,7 @@ describe("처음부터 끝까지", () => {
     await steps.createProject();
     await steps.requestAssetUploads();
     await steps.registerAssets();
-    const again = await world.t.action(api.importJobs.registerAssets, {
+    const again = await world.t.action(api.importJob.registerAssets, {
       ...credentials,
       fileIds: made.fileIds,
     });
@@ -379,7 +380,7 @@ it("작업자는 마감까지 듣는 원본의 주소와, 등록할 때의 ETag 
   const { blob, start, t } = await setUp();
   const { credentials } = await start();
 
-  const { url, ...source } = unwrap(await t.action(api.importJobs.getSource, credentials));
+  const { url, ...source } = unwrap(await t.action(api.importJob.getSource, credentials));
   const [file] = blob.files.values();
   expect(source).toEqual({ byteSize: epub.length, etag: file!.etag });
   vi.setSystemTime(NOW + JOB_TIME_LIMIT_MS - 1000);
@@ -565,7 +566,7 @@ describe("같은 파일", () => {
     const jobs = [await start("1"), await start("2")];
     const record = async ({ credentials }: (typeof jobs)[number]) => {
       await t.mutation(api.jobs.claim, credentials);
-      return await t.mutation(api.importJobs.recordHash, { ...credentials, sha256: hash("b") });
+      return await t.mutation(api.importJob.recordHash, { ...credentials, sha256: hash("b") });
     };
 
     const answers = await Promise.all(jobs.map(record));
@@ -588,12 +589,27 @@ describe("같은 파일", () => {
     expect(states).toContainEqual([expect.anything(), "deleting"]);
   });
 
+  it("내용을 쓴 뒤에는 해시를 바꿔 접을 수 없다", async () => {
+    const world = await setUp();
+    const { rows, start, t, view } = world;
+    const [writing, other] = [await start("1"), await start("2")];
+    await worker(world, writing.credentials).runUntil("createProject");
+    await t.mutation(api.jobs.claim, other.credentials);
+    await t.mutation(api.importJob.recordHash, { ...other.credentials, sha256: hash("b") });
+
+    await expect(
+      t.mutation(api.importJob.recordHash, { ...writing.credentials, sha256: hash("b") }),
+    ).rejects.toMatchObject({ data: { code: "wrong-import-step" } });
+    expect((await view(writing.importId)).progress).toEqual({ status: "persisting" });
+    expect(await rows("projects")).toHaveLength(1);
+  });
+
   it("끝나거나 실패한 뒤에는 다시 가져올 수 있다", async () => {
     const world = await setUp();
     const { author, start, t, view } = world;
     const failed = await start("1");
     await worker(world, failed.credentials).runUntil("recordHash");
-    await t.mutation(api.importJobs.fail, { ...failed.credentials, error: "internal-error" });
+    await t.mutation(api.importJob.fail, { ...failed.credentials, error: "internal-error" });
 
     for (const key of ["2", "3"]) {
       const { importId, credentials } = await start(key);
@@ -617,7 +633,7 @@ describe("같은 파일", () => {
     await t.mutation(api.jobs.claim, credentials);
 
     expect(
-      await t.mutation(api.importJobs.recordHash, { ...credentials, sha256: hash("a") }),
+      await t.mutation(api.importJob.recordHash, { ...credentials, sha256: hash("a") }),
     ).toEqual({ ended: false, value: null });
   });
 });
@@ -641,7 +657,7 @@ describe("실패", () => {
     "작업자가 알리면": {
       error: "drm-protected",
       end: async ({ t }, credentials) =>
-        await t.mutation(api.importJobs.fail, { ...credentials, error: "drm-protected" }),
+        await t.mutation(api.importJob.fail, { ...credentials, error: "drm-protected" }),
     },
     "마감을 넘기면": {
       error: "deadline-exceeded",
@@ -700,7 +716,7 @@ describe("실패", () => {
 
     const error = "OEBPS/비밀 원고.xhtml" as ReportedError;
     const thrown: unknown = await t
-      .mutation(api.importJobs.fail, { ...credentials, error })
+      .mutation(api.importJob.fail, { ...credentials, error })
       .catch((reason: unknown) => reason);
     expect(thrown).toMatchObject(codeOf("invalid-job-arguments"));
     expect(`${String(thrown)}${logs.join("\n")}`).not.toContain("비밀");
@@ -719,7 +735,7 @@ describe("실패", () => {
     await expect(steps.requestAssetUploads()).rejects.toMatchObject(wrongStep);
     await expect(steps.writeToc()).rejects.toMatchObject(wrongStep);
     await expect(
-      t.mutation(api.importJobs.writeChapters, { ...credentials, first: 0, chapters: [] }),
+      t.mutation(api.importJob.writeChapters, { ...credentials, first: 0, chapters: [] }),
     ).rejects.toMatchObject(wrongStep);
     expect(await rows("projects")).toEqual([]);
     expect(await rows("files")).toHaveLength(1);
@@ -738,7 +754,7 @@ describe("실패", () => {
     );
 
     await expect(
-      t.mutation(api.importJobs.fail, {
+      t.mutation(api.importJob.fail, {
         ...{ jobId, token: credentials.token, error: "internal-error" },
       }),
     ).rejects.toMatchObject(codeOf("not-found"));
@@ -749,7 +765,7 @@ describe("작업자가 보낸 에셋", () => {
   const register = async (world: World, credentials: Credentials, uploads: Upload[]) => {
     const { blob, t } = world;
     const answers = unwrap(
-      await t.action(api.importJobs.requestAssetUploads, {
+      await t.action(api.importJob.requestAssetUploads, {
         ...credentials,
         uploads: uploads.map(({ kind, contentType, bytes, byteSize = bytes.length }) => ({
           ...{ kind, contentType, byteSize },
@@ -763,7 +779,7 @@ describe("작업자가 보낸 에셋", () => {
       blob.upload(answer.uploadUrl, uploads[index]!.bytes);
       return answer.fileId;
     });
-    return unwrap(await t.action(api.importJobs.registerAssets, { ...credentials, fileIds }));
+    return unwrap(await t.action(api.importJob.registerAssets, { ...credentials, fileIds }));
   };
   interface Upload {
     kind: "cover" | "font" | "image";
@@ -790,6 +806,19 @@ describe("작업자가 보낸 에셋", () => {
     expect(answers).toEqual([mismatch, mismatch, mismatch, mismatch, stored, stored]);
   });
 
+  it("거절한 파일을 다시 등록하면 이미 지운 파일이라고 답한다", async () => {
+    const world = await setUp();
+    const { credentials } = await draft(world);
+    await register(world, credentials, [{ kind: "image", contentType: "image/png", bytes: jpeg }]);
+
+    const rejected = (await world.rows("files")).find(({ state }) => state.kind === "deleting");
+    const again = await world.t.action(api.importJob.registerAssets, {
+      ...credentials,
+      fileIds: [rejected!._id],
+    });
+    expect(unwrap(again)).toEqual([{ error: "file-not-reserved" }]);
+  });
+
   it("사용량에는 말한 크기가 아니라 Blob 이 답한 크기를 센다", async () => {
     const world = await setUp();
     const { credentials } = await draft(world);
@@ -807,7 +836,7 @@ describe("작업자가 보낸 에셋", () => {
     const world = await setUp();
     const { credentials } = await draft(world);
 
-    const answers = await world.t.action(api.importJobs.requestAssetUploads, {
+    const answers = await world.t.action(api.importJob.requestAssetUploads, {
       ...credentials,
       uploads: [
         { kind: "image", contentType: "image/png", byteSize: 10_000_000 },
@@ -838,7 +867,7 @@ describe("작업자가 보낸 에셋", () => {
     });
 
     await expect(
-      world.t.action(api.importJobs.requestAssetUploads, {
+      world.t.action(api.importJob.requestAssetUploads, {
         ...credentials,
         uploads: [{ kind: "image", contentType: "image/png", byteSize: 1 }],
       }),
@@ -1027,7 +1056,7 @@ describe("상한을 넘는 책 정보", () => {
     const { author, start, t, view } = world;
     const { importId, credentials } = await start();
     await worker(world, credentials).runUntil("recordHash");
-    await t.mutation(api.importJobs.createProject, {
+    await t.mutation(api.importJob.createProject, {
       ...credentials,
       // 글자는 코드 포인트로 센다. 반으로 자르면 저장할 수 없는 글자가 된다.
       title: "😀".repeat(501),
@@ -1040,13 +1069,13 @@ describe("상한을 넘는 책 정보", () => {
       },
     });
     const write = async (chapterTitle: string, first: number) =>
-      await t.mutation(api.importJobs.writeChapters, {
+      await t.mutation(api.importJob.writeChapters, {
         ...{ ...credentials, first },
         chapters: [{ title: chapterTitle, doc: docOf(paragraph("글")) }],
       });
     await write("화".repeat(300), 0);
     await write("화".repeat(301), 1);
-    await t.mutation(api.importJobs.finish, {
+    await t.mutation(api.importJob.finish, {
       ...{ ...credentials, chapterCount: 2, warnings: [], omittedWarnings: 0 },
     });
 
@@ -1089,7 +1118,7 @@ describe("저장할 수 없는 목차", () => {
     await steps.writeChapters();
 
     const writeToc = async () =>
-      await world.t.mutation(api.importJobs.writeToc, { ...credentials, entries });
+      await world.t.mutation(api.importJob.writeToc, { ...credentials, entries });
     expect(await writeToc()).toEqual({ ended: false, value: null });
     // 답을 잃고 다시 불러도 경고는 하나다.
     expect(await writeToc()).toEqual({ ended: false, value: null });

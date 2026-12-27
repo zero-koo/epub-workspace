@@ -29,7 +29,7 @@ import type * as crons from "../crons.js";
 import type * as exportJob from "../exportJob.js";
 import type * as exports from "../exports.js";
 import type * as files from "../files.js";
-import type * as importJobs from "../importJobs.js";
+import type * as importJob from "../importJob.js";
 import type * as imports from "../imports.js";
 import type * as jobAccess from "../jobAccess.js";
 import type * as jobs from "../jobs.js";
@@ -80,7 +80,7 @@ declare const fullApi: ApiFromModules<{
   exportJob: typeof exportJob;
   exports: typeof exports;
   files: typeof files;
-  importJobs: typeof importJobs;
+  importJob: typeof importJob;
   imports: typeof imports;
   jobAccess: typeof jobAccess;
   jobs: typeof jobs;

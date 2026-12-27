@@ -1,5 +1,5 @@
 /**
- * 작가가 부르는 가져오기(docs/ARCHITECTURE.md §7.1). 작업자가 부르는 함수는 `importJobs.ts` 에 있다.
+ * 작가가 부르는 가져오기(docs/ARCHITECTURE.md §7.1). 작업자가 부르는 함수는 `importJob.ts` 에 있다.
  *
  * 드러내기 전의 프로젝트는 여기서도 보이지 않는다.
  */

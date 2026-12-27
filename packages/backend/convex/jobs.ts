@@ -44,6 +44,7 @@ export type JobError =
   | "worker-not-configured"
   | "worker-unreachable"
   | Infer<typeof exportErrorValidator>;
+
 /** 작업자가 말하는 내보내기의 실패 이유. 앞의 여덟은 `packages/epub` 의 `BuildError` 와 `OpfError` 의 코드다. */
 export const exportErrorValidator = literals(
   "missing-title",
