@@ -176,6 +176,16 @@ describe("검증 캐시", () => {
     expect(await read(t, "ccc")).toBeNull();
   });
 
+  it("어긋난 인자는 문구를 오류에 담지 않고 거절한다", async () => {
+    const { t } = await twoAuthors();
+    const issue = { severity: "error", message: "새면 안 되는 원고" } as Issue;
+
+    const error: unknown = await store(t, "aaa", [issue]).catch((thrown: unknown) => thrown);
+
+    expect(error).toMatchObject({ data: { code: "invalid-arguments" } });
+    expect(String(error)).not.toContain(issue.message);
+  });
+
   it("500개는 모두 저장한다", async () => {
     const { t } = await twoAuthors();
     const issues = issuesOf("error", 500);
