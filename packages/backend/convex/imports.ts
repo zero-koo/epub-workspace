@@ -245,13 +245,7 @@ function visible(
 /** 진행 창의 한 줄(docs/SCREENS.md §7). */
 export type ImportSummary = { importId: Id<"imports"> } & (
   | { status: Exclude<Status, "done" | "duplicate" | "failed"> }
-  | {
-      status: "done";
-      finishedAt: number;
-      projectId: Id<"projects">;
-      title: string;
-      warningCount: number;
-    }
+  | (Extract<ImportView["progress"], { status: "done" }> & { title: string; warningCount: number })
   | Extract<Progress, { status: "failed" }>
 );
 

@@ -734,7 +734,7 @@ ProseMirror 변경 → 로컬 대기 문서 → 디바운스 800 ms 또는 마�
 
 ### 9.2 동시성과 복구 제안
 
-- **낙관적 동시성**은 챕터마다 단조 증가하는 `chapterVersions.version` 으로 한다(ADR-0010). 클라이언트는 불러온 값을 보내고, 서버는 현재 값과 같을 때만 새 버전을 더한다. 다르면 쓰지 않고 오래된 저장이라고 답한다. 두 저장이 동시에 와도 mutation 트랜잭션이 하나만 통과시킨다. UI 는 자동 저장을 멈추고 파괴적이지 않은 배너를 띄운다. 「내 글로 저장」은 최신 버전 번호로 `chapters.saveManual` 을 부르고, 「내 글은 새 챕터로 두고 불러오기」는 `chapters.create` 에 본문(`doc`)과 초안 표시(`isDraft`)를 함께 주어 만든 뒤 서버의 본문을 불러온다(`docs/SCREENS.md` §9.5). 시각은 동시성 토큰으로 쓰지 않는다.
+- **낙관적 동시성**은 챕터마다 단조 증가하는 `chapterVersions.version` 으로 한다(ADR-0010). 클라이언트는 불러온 값을 보내고, 서버는 현재 값과 같을 때만 새 버전을 더한다. 다르면 쓰지 않고 오래된 저장이라고 답한다. 두 저장이 동시에 와도 mutation 트랜잭션이 하나만 통과시킨다. UI 는 자동 저장을 멈추고 파괴적이지 않은 배너를 띄운다. 「내 글로 저장」은 최신 버전 번호로 `chapters.saveManual` 을 부르고, 「내 글은 새 챕터로 두고 불러오기」는 `chapters.create` 에 본문(`doc`)과 초안 표시(`isDraft`)를 함께 주어 만든 뒤(그 본문은 `manual` 이라 지워지지 않는다) 서버의 본문을 불러온다(`docs/SCREENS.md` §9.5). 시각은 동시성 토큰으로 쓰지 않는다.
 - **IndexedDB 복구 버퍼.** 대기 문서를 ProseMirror 트랜잭션(편집)마다 기반 `version` 과 함께 IndexedDB 에 비춘다. 기록은 작가, 챕터, 탭마다 하나이고 챕터 제목도 담는다. 서버가 같은 글을 받으면 지우고, 로그아웃하거나 30일이 지나도 지운다. 살아 있는 다른 탭의 기록은 Web Locks 로 가려 묻지 않는다. 챕터를 다시 열 때와 서재에서 남은 기록을 되살릴지 묻는다(문구는 `docs/SCREENS.md` §9.6). 판단은 순수 함수 `shouldOfferRestore({ localDoc, localVersion, localTs, serverDoc, serverVersion }) → boolean` 이 하며 아래 결정표가 그대로 테스트 케이스가 된다.
 
 | localDoc | localVersion | serverDoc | serverVersion | 판단 |

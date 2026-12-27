@@ -26,20 +26,20 @@ export const unwrappedFunctions: readonly string[] = [
   "users:me",
 ];
 
-/** 작업자만 듣는 오류 코드. 화면은 문구를 두지 않는다(docs/SCREENS.md §16). */
-export const workerErrorCodes: readonly string[] = [
-  "invalid-job-arguments",
-  "invalid-job-token",
-  "job-deadline-exceeded",
-  "wrong-import-step",
-  "too-many-chapters",
-  "chapter-batch-too-large",
-  "invalid-toc",
-  "toc-too-large",
-  "validation-not-started",
-  "validation-skipped",
-  "file-size-mismatch",
-];
+/** 작업자만 듣는 오류 코드를 던지는 파일마다 적는다. 화면은 문구를 두지 않는다(docs/SCREENS.md §16). */
+export const workerErrorCodes: Readonly<Record<string, readonly string[]>> = {
+  "exportJob.ts": ["validation-not-started", "validation-skipped", "file-size-mismatch"],
+  "importJob.ts": [
+    "invalid-job-arguments",
+    "wrong-import-step",
+    "too-many-chapters",
+    "chapter-batch-too-large",
+  ],
+  "jobAccess.ts": ["invalid-job-token", "job-deadline-exceeded"],
+  // 가져온 목차를 저장할 때만 던진다.
+  "lib/toc.ts": ["invalid-toc", "toc-too-large"],
+  "lib/unloggedArgs.ts": ["invalid-job-arguments"],
+};
 
 /** 글자로 적지 않은 오류 코드가 될 수 있는 값. */
 export const computedErrorCodes: Readonly<Record<string, readonly string[]>> = {

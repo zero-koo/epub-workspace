@@ -24,8 +24,8 @@ export interface AuditExceptions {
 export interface ErrorCodes {
   /** 화면이 듣는 코드. */
   heardByScreen: readonly string[];
-  /** 작업자만 듣는 코드. */
-  heardByWorker: readonly string[];
+  /** 작업자만 듣는 코드. 던지는 파일마다 적어, 화면이 부르는 파일에서 던지면 걸리게 한다. */
+  heardByWorker: Readonly<Record<string, readonly string[]>>;
   /** 글자로 적지 않은 코드. 자리(`파일: 소스`)마다 될 수 있는 값을 적는다. */
   computed: Readonly<Record<string, readonly string[]>>;
 }
@@ -112,16 +112,20 @@ export function auditErrorCodes(
   files: readonly Pick<BackendFile, "path" | "source">[],
   { heardByScreen, heardByWorker, computed }: ErrorCodes,
 ): string[] {
-  const listed = [...heardByScreen, ...heardByWorker];
   const thrown = files.flatMap((file) =>
     readSource(file).thrownCodes.map((code) => ({ ...code, path: file.path })),
+  );
+  const workerCodes = Object.entries(heardByWorker).flatMap(([path, values]) =>
+    values.map((code) => ({ path, code })),
   );
   const places = thrown.flatMap(({ path, source }) =>
     source === undefined ? [] : [`${path}: ${source}`],
   );
   const codes = [
     ...thrown.flatMap(({ path, code }) => (code === undefined ? [] : [{ path, code }])),
-    ...Object.entries(computed).flatMap(([path, values]) => values.map((code) => ({ path, code }))),
+    ...Object.entries(computed).flatMap(([place, values]) =>
+      values.map((code) => ({ path: place.slice(0, place.indexOf(": ")), code })),
+    ),
   ];
   return [
     ...places
@@ -131,14 +135,19 @@ export function auditErrorCodes(
       .filter((place) => !places.includes(place))
       .map((place) => `${place}: 예외에 적혀 있지만 없는 자리`),
     ...codes
-      .filter(({ code }) => !listed.includes(code))
+      .filter(
+        ({ path, code }) => !(heardByScreen.includes(code) || heardByWorker[path]?.includes(code)),
+      )
       .map(({ path, code }) => `${path}: 목록에 없는 오류 코드 ${code}`),
-    ...listed
+    ...heardByScreen
       .filter((code) => !codes.some((each) => each.code === code))
       .map((code) => `${code}: 목록에 있지만 던지지 않는 오류 코드`),
-    ...heardByWorker
-      .filter((code) => heardByScreen.includes(code))
-      .map((code) => `${code}: 두 목록에 모두 있는 오류 코드`),
+    ...workerCodes
+      .filter(({ path, code }) => !codes.some((each) => each.path === path && each.code === code))
+      .map(({ path, code }) => `${path}: ${code}: 목록에 있지만 던지지 않는 오류 코드`),
+    ...workerCodes
+      .filter(({ code }) => heardByScreen.includes(code))
+      .map(({ path, code }) => `${path}: ${code}: 두 목록에 모두 있는 오류 코드`),
   ];
 }
 
@@ -307,8 +316,10 @@ function readSource({ path, source }: Pick<BackendFile, "path" | "source">) {
 type ThrownCode = { code: string; source?: never } | { code?: never; source: string };
 
 function codeOf(data: ESTree.Node | undefined, source: string): ThrownCode {
+  // 펼친 값이 코드를 덮을 수 있으면 실행해야 안다.
   const property =
-    data?.type === "ObjectExpression"
+    data?.type === "ObjectExpression" &&
+    data.properties.every((each) => each.type !== "SpreadElement")
       ? data.properties.find((each) => each.type === "Property" && nameOf(each.key) === "code")
       : undefined;
   if (property?.type !== "Property") {

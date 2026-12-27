@@ -237,7 +237,7 @@ describe("감사 로그를 고치거나 지우는 코드", () => {
 });
 
 describe("던지는 오류 코드", () => {
-  const none: ErrorCodes = { heardByScreen: [], heardByWorker: [], computed: {} };
+  const none: ErrorCodes = { heardByScreen: [], heardByWorker: {}, computed: {} };
   const codesOf = (source: string, codes: Partial<ErrorCodes> = {}) =>
     auditErrorCodes([{ path: "notes.ts", source }], { ...none, ...codes });
 
@@ -267,7 +267,11 @@ describe("던지는 오류 코드", () => {
   ])("목록에 없는 코드를 던지면 실패한다: %s", (source) => {
     expect(codesOf(source)).toEqual(["notes.ts: 목록에 없는 오류 코드 new-code"]);
     expect(codesOf(source, { heardByScreen: ["new-code"] })).toEqual([]);
-    expect(codesOf(source, { heardByWorker: ["new-code"] })).toEqual([]);
+    expect(codesOf(source, { heardByWorker: { "notes.ts": ["new-code"] } })).toEqual([]);
+    // 작업자의 파일에만 적은 코드를 다른 파일이 던지면 화면이 듣는다.
+    expect(codesOf(source, { heardByWorker: { "job.ts": ["new-code"] } })).toContain(
+      "notes.ts: 목록에 없는 오류 코드 new-code",
+    );
   });
 
   it.each([
@@ -275,13 +279,14 @@ describe("던지는 오류 코드", () => {
     ["/* 한글 */ throw new ConvexError({ code });", "code"],
     ["throw new ConvexError({ code: error.code });", "error.code"],
     ["throw new ConvexError(data);", "data"],
+    ['throw new ConvexError({ code: "a", ...data });', '{ code: "a", ...data }'],
     ['throw new ConvexError("원고");', '"원고"'],
   ])("실행해야 아는 코드는 될 수 있는 값을 적어야 한다: %s", (source, place) => {
     const key = `notes.ts: ${place}`;
 
     expect(codesOf(source)).toEqual([`${key}: 될 수 있는 값을 적지 않은 오류 코드`]);
     expect(codesOf(source, { computed: { [key]: ["new-code"] } })).toEqual([
-      `${key}: 목록에 없는 오류 코드 new-code`,
+      "notes.ts: 목록에 없는 오류 코드 new-code",
     ]);
     expect(
       codesOf(source, { computed: { [key]: ["new-code"] }, heardByScreen: ["new-code"] }),
@@ -294,9 +299,9 @@ describe("던지는 오류 코드", () => {
       "gone: 목록에 있지만 던지지 않는 오류 코드",
     ]);
     const source = 'throw new ConvexError({ code: "both" });';
-    expect(codesOf(source, { heardByScreen: ["both"], heardByWorker: ["both"] })).toEqual([
-      "both: 두 목록에 모두 있는 오류 코드",
-    ]);
+    expect(
+      codesOf(source, { heardByScreen: ["both"], heardByWorker: { "notes.ts": ["both"] } }),
+    ).toEqual(["notes.ts: both: 두 목록에 모두 있는 오류 코드"]);
   });
 });
 

@@ -580,13 +580,13 @@ WCAG 2.1 AA 는 보통 글에 4.5, 입력 칸과 초점 같은 요소에 3 을 �
 - 이미지마다 실패한 까닭을 따로 보인다(§16.1).
 - 폰트를 올리는 화면은 두지 않는다. 올려도 내보낸 책에서 쓰이지 않는다(`docs/ARCHITECTURE.md` §14 D21).
 
-지금은 책의 이미지를 나열하는 함수가 없다. 새 `assets.list({ projectId, paginationOpts })` 가 `{ assetId, contentType, orphanedAt }` 을 최근 것부터 준다.
+책의 이미지는 `assets.list({ projectId, paginationOpts })` 가 `{ assetId, contentType, orphanedAt }` 을 최근 것부터 준다.
 
 ---
 
 ## 15. 편집기 카운터
 
-`docs/ARCHITECTURE.md` §13.2 가 뒤로 미룬 셋을 이렇게 남긴다. 원고, 제목, 챕터 id 는 보내지 않는다. 데이터베이스에 쓰지 않고 로그 한 줄만 남긴다.
+편집기의 카운터는 셋이다(`docs/ARCHITECTURE.md` §13.1). 원고, 제목, 챕터 id 는 보내지 않는다. 데이터베이스에 쓰지 않고 로그 한 줄만 남긴다.
 
 | 카운터 | 이벤트 | 남기는 곳 |
 |---|---|---|

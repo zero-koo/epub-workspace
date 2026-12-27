@@ -1,11 +1,11 @@
 /** 화면이 알리는 카운터(docs/SCREENS.md §15). 로그 한 줄만 남기고 데이터베이스에 쓰지 않는다. */
 
 import { v } from "convex/values";
+import { MAX_CHAPTERS } from "./chapters.js";
 import { record as log } from "./log.js";
 import { ownerMutation } from "./owner.js";
 
-/** 숫자의 상한. 화면의 버그나 지어낸 값이 합계를 망치지 않게 한다. */
-const MAX_CHAPTERS = 8192;
+/** 숫자를 자르는 것은 화면의 버그나 지어낸 값이 합계를 망치지 않게 하려는 것이다. */
 const MAX_DELAY_MS = 24 * 60 * 60 * 1000;
 
 /** 0 부터 `max` 까지의 정수로 자른다. 숫자가 아닌 값(`NaN`)은 0 이다. */
