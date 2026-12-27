@@ -137,6 +137,15 @@ const TOKEN = constantFrom(
   String.raw`\C740 `,
   String.raw`\;`,
   "'/*'",
+  '"',
+  "'",
+  "url(#none)",
+  "https://evil.example/",
+  String.raw`\75 rl(//evil.example/)`,
+  String.raw`url\(https\:\/\/evil\.example\)`,
+  "https:",
+  "[x=",
+  "]",
   "/**/",
   "--x",
   "+",
@@ -154,7 +163,7 @@ const TOKEN = constantFrom(
 );
 const LOOSE_CSS = array(TOKEN, { maxLength: 8 }).map((tokens) => escaped(tokens.join("")));
 
-it("이스케이프와 주석을 섞은 CSS 도 다시 정화하면 같다", async () => {
+it("따옴표와 이스케이프와 주석을 섞은 CSS 에도 주소가 남지 않고, 다시 정화하면 같다", async () => {
   await assert(
     property(LOOSE_CSS, LOOSE_CSS, async (value, css) => {
       const output = await sanitize(
@@ -162,6 +171,8 @@ it("이스케이프와 주석을 섞은 CSS 도 다시 정화하면 같다", asy
           `<g id="a" fill="${value}" font-family="${value}" style="fill:${value}"/><style>a{fill:${css}}</style><style>${css}</style>`,
         ),
       );
+      expect(leftovers(output)).toEqual([]);
+      expect(output).not.toMatch(/evil/u);
       expect(await sanitize(output)).toBe(output);
     }),
     { numRuns: 3000 },
