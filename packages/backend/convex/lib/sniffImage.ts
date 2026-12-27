@@ -12,9 +12,12 @@ export const sniffedValidator = v.union(
     contentType: literals("image/png", "image/jpeg", "image/webp", "image/gif"),
     pixels: v.union(v.number(), v.null()),
   }),
-  v.object({ contentType: v.literal("font/woff2") }),
+  v.object({ contentType: literals("font/woff2", "image/svg+xml") }),
 );
 export type Sniffed = Infer<typeof sniffedValidator>;
+
+/** 작업자가 정화해 적은 SVG 의 처음. 정화하지 않은 SVG 는 알아보지 않는다. */
+const SANITIZED_SVG = '<?xml version="1.0" encoding="UTF-8"?>\n<svg';
 
 /** 아는 형식이 아니면 `null` 이다. */
 export function sniffImage(prefix: ArrayBuffer): Sniffed | null {
@@ -31,7 +34,10 @@ export function sniffImage(prefix: ArrayBuffer): Sniffed | null {
   if (hasText(view, 0, "GIF87a") || hasText(view, 0, "GIF89a")) {
     return { contentType: "image/gif", pixels: gifPixels(view) };
   }
-  return hasText(view, 0, "wOF2") ? { contentType: "font/woff2" } : null;
+  if (hasText(view, 0, "wOF2")) {
+    return { contentType: "font/woff2" };
+  }
+  return hasText(view, 0, SANITIZED_SVG) ? { contentType: "image/svg+xml" } : null;
 }
 
 /** 글자 하나를 바이트 하나로 견준다. 파일이 거기서 끝나면 `false` 다. */

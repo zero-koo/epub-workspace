@@ -108,6 +108,30 @@ export async function reserveFiles(
   );
 }
 
+/** 아직 올라오지 않은 파일의 올리기 주소를 새 만료 시각으로 다시 내준다. */
+export async function renewUpload(
+  ctx: MutationCtx,
+  { _id, pathname, contentType, byteSize }: Doc<"files">,
+  uploadExpiresAt: number,
+): Promise<ReservedFile["put"]> {
+  await ctx.db.patch("files", _id, { uploadExpiresAt });
+  return {
+    pathname,
+    contentType: contentType as FileUpload["contentType"],
+    maxBytes: byteSize,
+    expiresAt: uploadExpiresAt,
+  };
+}
+
+/** 가져온 원본을 방금 만든 프로젝트의 파일로 적는다. `sha256` 은 작업자가 읽은 바이트로 계산한 값이다. */
+export async function attachSource(
+  ctx: MutationCtx,
+  fileId: Id<"files">,
+  source: { projectId: Id<"projects">; sha256: string },
+): Promise<void> {
+  await ctx.db.patch("files", fileId, source);
+}
+
 /**
  * 올라온 파일을 `stored` 로 바꾼다. 하나라도 등록할 수 없으면 예외를 던져 부른 mutation 을 모두 되돌린다.
  *

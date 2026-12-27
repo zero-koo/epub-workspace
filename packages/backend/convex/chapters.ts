@@ -172,11 +172,11 @@ export interface Inserted {
   omittedImages: number;
 }
 
-/** 저장할 수 없는 본문이면 쓰기 전에 예외를 던진다. */
-async function insertVersion(
-  ctx: OwnerMutationCtx,
+/** 저장할 수 없는 본문이면 쓰기 전에 예외를 던진다. `images` 는 본문이 보이는 이미지의 수다. */
+export async function insertVersion(
+  ctx: Pick<OwnerMutationCtx, "db">,
   { doc: received, dropsMissingImages = false, ...version }: NewVersion,
-): Promise<Inserted> {
+): Promise<Inserted & { images: number }> {
   const { projectId } = version;
   const checked = checkBody(received);
   const { images, missing } = await findImages(ctx, projectId, checked.imageSources);
@@ -193,7 +193,7 @@ async function insertVersion(
     wordCount,
   });
   await setBodyRefs(ctx, { ...version, _id: versionId }, images);
-  return { omittedImages: missing.size };
+  return { omittedImages: missing.size, images: images.length };
 }
 
 /** 책의 맨 끝에 챕터를 만들고 `projectVersion` 을 올린다. 제목은 부르는 쪽이 확인한다. */
@@ -206,10 +206,13 @@ export async function addChapter(
   const position = await lastPosition(ctx, projectId);
   const chapterId = await ctx.db.insert("chapters", { ...chapter, position });
   const savedAt = Date.now();
-  const inserted = await insertVersion(ctx, { ...body, projectId, chapterId, version: 1, savedAt });
+  const { omittedImages } = await insertVersion(ctx, {
+    ...body,
+    ...{ projectId, chapterId, version: 1, savedAt },
+  });
   await addToToc(ctx, { _id: chapterId, projectId, position });
   await bumpProjectVersion(ctx, projectId);
-  return { ...inserted, chapterId };
+  return { omittedImages, chapterId };
 }
 
 export async function saveBody(
@@ -226,8 +229,8 @@ export async function saveBody(
   }
   const version = current.version + 1;
   const savedAt = Date.now();
-  const inserted = await insertVersion(ctx, { ...edit, projectId, version, savedAt });
+  const { omittedImages } = await insertVersion(ctx, { ...edit, projectId, version, savedAt });
   await ctx.db.patch("chapterVersions", current._id, { supersededAt: savedAt });
   await bumpProjectVersion(ctx, projectId);
-  return { ...inserted, stale: false, version };
+  return { omittedImages, stale: false, version };
 }

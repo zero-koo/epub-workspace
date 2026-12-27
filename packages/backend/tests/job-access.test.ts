@@ -287,6 +287,19 @@ type Book = Awaited<ReturnType<typeof seedBook>>;
  * 빠뜨린 함수를 잡는다.
  */
 const extraArgs: Record<string, (book: Book) => Record<string, unknown>> = {
+  "importJobs:getSource": () => ({}),
+  "importJobs:recordHash": () => ({ sha256: "0".repeat(64) }),
+  "importJobs:createProject": () => ({
+    ...{ title: "책", language: "ko", metadata: { subjects: [], contributors: [] } },
+  }),
+  "importJobs:requestAssetUploads": () => ({ uploads: [] }),
+  "importJobs:registerAssets": ({ files }) => ({ fileIds: [files] }),
+  "importJobs:writeChapters": () => ({ first: 0, chapters: [] }),
+  "importJobs:writeToc": () => ({ entries: [] }),
+  "importJobs:finish": ({ assets }) => ({
+    ...{ chapterCount: 1, coverAssetId: assets, warnings: [], omittedWarnings: 0 },
+  }),
+  "importJobs:fail": () => ({ error: "internal-error" }),
   "jobs:claim": () => ({}),
   "exportJob:readBook": () => ({}),
   "exportJob:readChapters": () => ({ from: 0 }),
@@ -327,7 +340,9 @@ describe("작업 함수의 거부 매트릭스", async () => {
       const { name } = definition;
       const { t, addBook, everything } = await setUp();
       const [mine, other] = [await addBook(), await addBook()];
-      const { exports: jobId } = mine;
+      // 가져오기 함수는 내보내기의 작업으로 부를 수 없다.
+      const isImport = name.startsWith("importJobs:");
+      const jobId = isImport ? mine.imports : mine.exports;
       const argsOf = { ...extraArgs, ...probeArgs }[name]!;
       const isQuery = "isQuery" in definition;
       const call = async (given: string, extra = argsOf(mine)) => {
@@ -361,12 +376,14 @@ describe("작업 함수의 거부 매트릭스", async () => {
       vi.setSystemTime(NOW);
       expect(await everything()).toEqual(before);
 
-      await t.run(
-        async ({ db }) =>
-          await db.patch("exports", jobId, {
-            progress: { status: "superseded", supplantedBy: jobId },
-          }),
-      );
+      await t.run(async ({ db }) => {
+        await db.patch("exports", mine.exports, {
+          progress: { status: "superseded", supplantedBy: mine.exports },
+        });
+        await db.patch("imports", mine.imports, {
+          progress: { status: "failed", finishedAt: NOW, error: "internal-error" },
+        });
+      });
       const finished = await everything();
       expect(await call(token)).toEqual(ended);
       expect(await everything()).toEqual(finished);

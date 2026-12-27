@@ -18,6 +18,7 @@ import {
   jobMutation,
   type RunningJob,
 } from "./jobAccess.js";
+import type { ReportedError } from "./lib/importErrors.js";
 import { record } from "./log.js";
 
 const SECOND = 1000;
@@ -37,6 +38,7 @@ const TRAILING_SLASHES = /\/+$/u;
 
 /** 작업 행에 남는 실패 이유. 오류의 글에는 원고나 주소가 섞일 수 있어 정해진 값만 적는다. */
 export type JobError =
+  | ReportedError
   | "deadline-exceeded"
   | "project-trashed"
   | "worker-not-configured"

@@ -8,6 +8,7 @@ import { ConvexError, type Infer, v } from "convex/values";
 import { literals } from "convex-helpers/validators";
 import { internal } from "./_generated/api.js";
 import type { Doc, Id } from "./_generated/dataModel.js";
+import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server.js";
 import {
   deleteFiles,
   type FileUpload,
@@ -23,14 +24,12 @@ import {
   getOwned,
   internalOwnerMutation,
   internalOwnerQuery,
-  type OwnerActionCtx,
-  type OwnerQueryCtx,
   ownerAction,
   ownerMutation,
 } from "./owner.js";
 
 const MINUTE = 60 * 1000;
-const UPLOAD_TTL_MS = 10 * MINUTE;
+export const UPLOAD_TTL_MS = 10 * MINUTE;
 const READ_TTL_MS = 15 * MINUTE;
 /** 진행 중인 내보내기가 지운 폰트를 읽고 있을 수 있다. */
 const FONT_DELETION_DELAY_MS = 60 * MINUTE;
@@ -43,11 +42,11 @@ const MAX_URLS = 100;
 const MAX_UPLOADS = 50;
 const MAX_PIXELS = 50_000_000;
 
-const uploadKindValidator = literals("image", "cover", "font");
+export const uploadKindValidator = literals("image", "cover", "font");
 type UploadKind = Infer<typeof uploadKindValidator>;
 
 /** 종류마다 받는 형식과 크기(docs/REQUIREMENTS.md §5.4). */
-const UPLOAD_RULES: Record<
+export const UPLOAD_RULES: Record<
   UploadKind,
   { contentTypes: readonly Infer<typeof fileContentTypeValidator>[]; maxBytes: number }
 > = {
@@ -71,14 +70,14 @@ const uploadsFields = {
   ),
 };
 
-function assertUploadCount(files: readonly unknown[]): void {
+export function assertUploadCount(files: readonly unknown[]): void {
   if (files.length > MAX_UPLOADS) {
     throw new ConvexError({ code: "too-many-files" });
   }
 }
 
 /** `blobStore` 는 받은 순서대로 답한다. 수가 다르면 남의 답을 붙이지 않고 멈춘다. */
-function paired<Item, Answer>(items: readonly Item[], answers: readonly Answer[]) {
+export function paired<Item, Answer>(items: readonly Item[], answers: readonly Answer[]) {
   if (items.length !== answers.length) {
     throw new Error("Blob 의 답이 물은 수와 다르다");
   }
@@ -150,7 +149,7 @@ const registrationValidator = v.union(
   v.object({ assetId: v.id("assets") }),
   v.object({ error: v.union(rejectionValidator, unavailableValidator) }),
 );
-type Registration = Infer<typeof registrationValidator>;
+export type Registration = Infer<typeof registrationValidator>;
 
 type FileHead = Infer<typeof fileHeadValidator>;
 
@@ -162,6 +161,13 @@ const checkedValidator = v.union(
   v.object({ state: v.literal("unavailable"), error: unavailableValidator }),
 );
 type Checked = Infer<typeof checkedValidator>;
+
+/** 확인을 마친 파일. `settleUploads` 가 등록하거나 지운다. */
+export const checkedFileValidator = v.object({
+  fileId: v.id("files"),
+  checked: checkedValidator,
+});
+type CheckedFile = Infer<typeof checkedFileValidator>;
 
 const uploadedFields = { projectId: v.id("projects"), fileIds: v.array(v.id("files")) };
 
@@ -177,31 +183,41 @@ export const register = ownerAction({
   args: uploadedFields,
   returns: v.array(registrationValidator),
   handler: async (ctx, { projectId, fileIds }): Promise<Registration[]> => {
-    assertUploadCount(fileIds);
-    if (new Set(fileIds).size < fileIds.length) {
-      throw new ConvexError({ code: "file-repeated" });
-    }
+    assertDistinctFiles(fileIds);
     const uploads = await ctx.runQuery(internal.assets.uploadsToRegister, { projectId, fileIds });
-    const checked = await checkFiles(
-      ctx,
-      uploads.flatMap((upload) => (upload.state === "reserved" ? [upload.file] : [])),
-    );
-    return await ctx.runMutation(internal.assets.finishRegister, {
-      projectId,
-      files: uploads.map((upload) => {
-        const result = upload.state === "reserved" ? checked.get(upload.fileId) : upload.checked;
-        if (result === undefined) {
-          throw new Error("확인하지 않은 파일이 있다");
-        }
-        return { fileId: upload.fileId, checked: result };
-      }),
-    });
+    const files = await checkUploads(ctx, uploads);
+    return await ctx.runMutation(internal.assets.finishRegister, { projectId, files });
   },
 });
 
+export function assertDistinctFiles(fileIds: readonly Id<"files">[]): void {
+  assertUploadCount(fileIds);
+  if (new Set(fileIds).size < fileIds.length) {
+    throw new ConvexError({ code: "file-repeated" });
+  }
+}
+
+/** 아직 등록하지 않은 파일을 Blob 에서 확인한다. */
+export async function checkUploads(
+  ctx: Pick<ActionCtx, "runAction">,
+  uploads: readonly Upload[],
+): Promise<CheckedFile[]> {
+  const checked = await checkFiles(
+    ctx,
+    uploads.flatMap((upload) => (upload.state === "reserved" ? [upload.file] : [])),
+  );
+  return uploads.map((upload) => {
+    const result = upload.state === "reserved" ? checked.get(upload.fileId) : upload.checked;
+    if (result === undefined) {
+      throw new Error("확인하지 않은 파일이 있다");
+    }
+    return { fileId: upload.fileId, checked: result };
+  });
+}
+
 /** 크기를 먼저 보고, 크기가 맞는 파일만 앞부분을 읽는다. */
 async function checkFiles(
-  ctx: OwnerActionCtx,
+  ctx: Pick<ActionCtx, "runAction">,
   files: readonly Doc<"files">[],
 ): Promise<Map<Id<"files">, Checked>> {
   const checked = new Map<Id<"files">, Checked>();
@@ -240,7 +256,7 @@ function checkContent(
   if (sniffed?.contentType !== file.contentType) {
     return { state: "rejected", error: "file-type-mismatch" };
   }
-  if (sniffed.contentType !== "font/woff2") {
+  if ("pixels" in sniffed) {
     if (sniffed.pixels === null) {
       return { state: "rejected", error: "image-size-unknown" };
     }
@@ -251,15 +267,19 @@ function checkContent(
   return { state: "passed", head };
 }
 
-type Upload = { fileId: Id<"files"> } & (
+export type Upload = { fileId: Id<"files"> } & (
   | { state: "reserved"; file: Doc<"files"> }
   | { state: "settled"; checked: Extract<Checked, { state: "registered" | "unavailable" }> }
 );
 
-/** 프로젝트가 자기 것인지는 부르는 쪽이 먼저 확인한다. */
-async function getUpload(
-  ctx: OwnerQueryCtx,
+/** 부른 쪽이 닿을 수 있는 파일만 준다. 아니면 `not-found` 다. */
+type GetFile = (fileId: Id<"files">) => Promise<Doc<"files">>;
+
+/** 프로젝트에 닿을 수 있는지는 부르는 쪽이 먼저 확인한다. */
+export async function getUpload(
+  ctx: Pick<QueryCtx, "db">,
   { projectId, fileId }: { projectId: Id<"projects">; fileId: Id<"files"> },
+  getFile: GetFile,
 ): Promise<Upload> {
   // 파일보다 에셋을 먼저 본다. 정화본을 따로 둔 SVG 는 올린 파일의 행이 없어진다.
   const asset = await ctx.db
@@ -273,7 +293,7 @@ async function getUpload(
       checked: { state: "registered", assetId: asset._id },
     };
   }
-  const file = await getOwned(ctx, "files", fileId);
+  const file = await getFile(fileId);
   // 작업자가 올리는 EPUB 도 `files` 에 있다. 편집기가 에셋으로 만들 수 있는 것은 편집기가 예약한 것뿐이다.
   if (file.projectId !== projectId || !Object.hasOwn(UPLOAD_RULES, file.kind)) {
     throw new ConvexError({ code: "not-found" });
@@ -293,60 +313,77 @@ export const uploadsToRegister = internalOwnerQuery({
   handler: async (ctx, { projectId, fileIds }): Promise<Upload[]> => {
     await getOwned(ctx, "projects", projectId);
     return await Promise.all(
-      fileIds.map(async (fileId) => await getUpload(ctx, { projectId, fileId })),
+      fileIds.map(
+        async (fileId) =>
+          await getUpload(
+            ctx,
+            { projectId, fileId },
+            async (id) => await getOwned(ctx, "files", id),
+          ),
+      ),
+    );
+  },
+});
+
+export const finishRegister = internalOwnerMutation({
+  args: {
+    projectId: v.id("projects"),
+    files: v.array(checkedFileValidator),
+  },
+  handler: async (ctx, { projectId, files }): Promise<Registration[]> => {
+    await getOwned(ctx, "projects", projectId);
+    return await settleUploads(
+      ctx,
+      { projectId, files },
+      async (id) => await getOwned(ctx, "files", id),
     );
   },
 });
 
 /** 확인을 마친 파일을 한 번에 등록하고 걸린 파일을 지운다. `ownerUsage` 를 파일 수와 상관없이 한 번만 고친다. */
-export const finishRegister = internalOwnerMutation({
-  args: {
-    projectId: v.id("projects"),
-    files: v.array(v.object({ fileId: v.id("files"), checked: checkedValidator })),
-  },
-  handler: async (ctx, { projectId, files }): Promise<Registration[]> => {
-    await getOwned(ctx, "projects", projectId);
-    const decisions = await Promise.all(
-      files.map(async ({ fileId, checked }) =>
-        decide(await getUpload(ctx, { projectId, fileId }), checked),
-      ),
-    );
-    await registerFiles(
-      ctx,
-      decisions.flatMap((decision) =>
-        decision.next === "register" ? [{ fileId: decision.file._id, head: decision.head }] : [],
-      ),
-    );
-    await deleteFiles(
-      ctx,
-      decisions.flatMap((decision) => (decision.next === "discard" ? [decision.fileId] : [])),
-    );
-    // 내보낸 책에 폰트 파일이 들어간다. 이미지와 표지는 본문이나 프로젝트를 저장할 때 오른다.
-    if (
-      decisions.some((decision) => decision.next === "register" && decision.file.kind === "font")
-    ) {
-      await bumpProjectVersion(ctx, projectId);
-    }
-    return await Promise.all(
-      decisions.map(async (decision): Promise<Registration> => {
-        if (decision.next !== "register") {
-          return decision.answer;
-        }
-        const { _id: fileId, kind, contentType } = decision.file;
-        const assetId = await ctx.db.insert("assets", {
-          projectId,
-          kind,
-          fileId,
-          uploadFileId: fileId,
-          contentType,
-          // 폰트는 참조를 세지 않는다. 작가가 지울 때까지 남는다.
-          ...(kind !== "font" && { orphanedAt: Date.now() }),
-        });
-        return { assetId };
-      }),
-    );
-  },
-});
+export async function settleUploads(
+  ctx: MutationCtx,
+  { projectId, files }: { projectId: Id<"projects">; files: readonly CheckedFile[] },
+  getFile: GetFile,
+): Promise<Registration[]> {
+  const decisions = await Promise.all(
+    files.map(async ({ fileId, checked }) =>
+      decide(await getUpload(ctx, { projectId, fileId }, getFile), checked),
+    ),
+  );
+  await registerFiles(
+    ctx,
+    decisions.flatMap((decision) =>
+      decision.next === "register" ? [{ fileId: decision.file._id, head: decision.head }] : [],
+    ),
+  );
+  await deleteFiles(
+    ctx,
+    decisions.flatMap((decision) => (decision.next === "discard" ? [decision.fileId] : [])),
+  );
+  // 내보낸 책에 폰트 파일이 들어간다. 이미지와 표지는 본문이나 프로젝트를 저장할 때 오른다.
+  if (decisions.some((decision) => decision.next === "register" && decision.file.kind === "font")) {
+    await bumpProjectVersion(ctx, projectId);
+  }
+  return await Promise.all(
+    decisions.map(async (decision): Promise<Registration> => {
+      if (decision.next !== "register") {
+        return decision.answer;
+      }
+      const { _id: fileId, kind, contentType } = decision.file;
+      const assetId = await ctx.db.insert("assets", {
+        projectId,
+        kind,
+        fileId,
+        uploadFileId: fileId,
+        contentType,
+        // 폰트는 참조를 세지 않는다. 작가가 지울 때까지 남는다.
+        ...(kind !== "font" && { orphanedAt: Date.now() }),
+      });
+      return { assetId };
+    }),
+  );
+}
 
 type Decision =
   | { next: "register"; file: Doc<"files">; head: FileHead }
