@@ -22,6 +22,8 @@ Convex functions read these variables from the deployment, not from a local file
 | `BLOB_READ_WRITE_TOKEN` | Read-write token of the private Vercel Blob store |
 | `FILE_DELETION_PAUSED` | Any value stops deleting files from Blob while a backup is restored. Remove the variable to resume |
 | `SITE_URL` | Origin of the editor, such as `http://localhost:5173`. Google sign-in returns only there. Include `http://` or `https://` and no path, or every auth function fails |
+| `WORKER_SECRET` | Shared secret that the worker checks before it accepts a job |
+| `WORKER_URL` | Address of the worker, such as `https://worker.example.com`. Without both `WORKER_*` variables, every import and export fails with `worker-not-configured` |
 
 Google sign-in needs `SITE_URL` and both `AUTH_GOOGLE_*` variables. In the Google Cloud console, create an OAuth client of type **Web application** and add `<HTTP Actions URL>/oauth/google/callback` as an authorized redirect URI. `pnpm exec convex env get CONVEX_SITE_URL` or the deployment's settings page shows the HTTP Actions URL. After you set the `AUTH_GOOGLE_*` variables for the first time, push the functions again. Until then, sign-in sends the browser to Google with `client_id=not-set`. After that push, you can change the two variables but not remove them. Do not commit `_generated/` from a deployment that has these variables, because their types differ there.
 
@@ -31,7 +33,7 @@ A push to `main` starts a Vercel Production build. That build runs `packages/bac
 
 Do these steps once, before the first Production build:
 
-1. In the Convex dashboard, open the production deployment and set `SITE_URL`, `AUTH_GOOGLE_CLIENT_ID`, `AUTH_GOOGLE_CLIENT_SECRET` and `BLOB_READ_WRITE_TOKEN`. The Blob token must be the one of the production store. Do not set `FILE_DELETION_PAUSED`. Add the production deployment's `<HTTP Actions URL>/oauth/google/callback` to the Google OAuth client.
+1. In the Convex dashboard, open the production deployment and set `SITE_URL`, `AUTH_GOOGLE_CLIENT_ID`, `AUTH_GOOGLE_CLIENT_SECRET`, `BLOB_READ_WRITE_TOKEN`, `WORKER_URL` and `WORKER_SECRET`. The Blob token must be the one of the production store. Do not set `FILE_DELETION_PAUSED`. Add the production deployment's `<HTTP Actions URL>/oauth/google/callback` to the Google OAuth client.
 2. In the settings of the same deployment, generate a production deploy key. It starts with `prod:`.
 3. In the Vercel project, add the key as `CONVEX_DEPLOY_KEY`. Select the **Production** environment only and mark the variable as sensitive.
 4. In the same settings, keep access to system environment variables enabled. The build reads `VERCEL_ENV` and fails without it.

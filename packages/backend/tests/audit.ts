@@ -72,6 +72,13 @@ export function publicFunctions({ path, module }: Pick<BackendFile, "path" | "mo
     .map(([name]) => functionName(path, name));
 }
 
+/**
+ * 작업자가 부르는 함수. 작업 래퍼만 인자를 `v.any()` 로 받고 직접 검사한다. 다른 래퍼로 선언하고 `v.any()` 를 쓰면 작업
+ * 함수의 매트릭스에서 걸린다.
+ */
+export const isJobFunction = (definition: unknown): boolean =>
+  JSON.parse((definition as { exportArgs: () => string }).exportArgs()).type === "any";
+
 const functionName = (path: string, name: string) => `${path.replace(EXTENSION, "")}:${name}`;
 
 /** 어긴 곳을 `파일: 이유` 로 적어 돌려준다. */

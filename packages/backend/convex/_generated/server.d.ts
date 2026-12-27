@@ -35,6 +35,8 @@ type Env = {
   readonly BLOB_READ_WRITE_TOKEN: string | undefined;
   readonly FILE_DELETION_PAUSED: string | undefined;
   readonly SITE_URL: string | undefined;
+  readonly WORKER_SECRET: string | undefined;
+  readonly WORKER_URL: string | undefined;
 };
 
 /**

@@ -174,7 +174,11 @@ export default defineSchema({
       }),
       v.object({ status: v.literal("done"), finishedAt: v.number() }),
       v.object({ status: v.literal("failed"), finishedAt: v.number(), error: v.string() }),
-      v.object({ status: v.literal("duplicate"), duplicateOf: v.id("imports") }),
+      v.object({
+        status: v.literal("duplicate"),
+        finishedAt: v.number(),
+        duplicateOf: v.id("imports"),
+      }),
     ),
     warnings: v.array(importWarningValidator),
     omittedWarnings: v.number(),
