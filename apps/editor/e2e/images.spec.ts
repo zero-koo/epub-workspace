@@ -104,6 +104,9 @@ async function give(target: Locator, kind: "drop" | "paste", files: TestFile[]) 
   );
 }
 
+/** 창이 열리는 동안의 옅은 글을 대비가 모자란 것으로 보지 않게 한다. */
+const stopMotion = (page: Page) => page.emulateMedia({ reducedMotion: "reduce" });
+
 const isLoaded = (picture: Locator) =>
   picture.evaluate((element: HTMLImageElement) => element.complete && element.naturalWidth > 0);
 
@@ -343,26 +346,18 @@ test("주소가 죽으면 새 주소를 한 번 받아 다시 보인다", async 
     doc: JSON.stringify({ type: "doc", content: [image(assetId)] }),
     baseVersion: 1,
   });
+  // 처음 받은 주소를 죽은 것으로 한다. 한 번 그린 이미지는 WebKit 이 주소를 묻지 않고 다시 그려 죽었는지 모른다.
   const asked: string[] = [];
   let dead: string | null = null;
   await page.route(FILES, async (route) => {
     const url = route.request().url();
+    dead ??= url;
     asked.push(url);
-    if (url === dead) {
-      await route.fulfill({ status: 403 });
-      return;
-    }
-    // WebKit 은 한 번 그린 이미지를 묻지 않고 다시 그린다. 남기지 못하게 해야 죽은 주소를 다시 연다.
-    const response = await route.fetch();
-    await route.fulfill({
-      response,
-      headers: { ...response.headers(), "cache-control": "no-store" },
-    });
+    await (url === dead ? route.fulfill({ status: 403 }) : route.continue());
   });
 
   await page.goto(`/books/${projectId}/chapters/${chapterId}`);
-  await expect.poll(() => isLoaded(pictures(page))).toBe(true);
-  dead = await pictures(page).getAttribute("src");
+  await expect.poll(() => asked.length).toBeGreaterThan(0);
   await page.clock.fastForward(16 * MINUTE);
 
   // 화면을 새로 열지 않고 챕터를 오간다. 받아 둔 주소를 다시 쓴다.
@@ -376,8 +371,8 @@ test("주소가 죽으면 새 주소를 한 번 받아 다시 보인다", async 
   asked.length = 0;
   await move(chapterId);
   await expect.poll(() => isLoaded(pictures(page))).toBe(true);
-  expect(await pictures(page).getAttribute("src")).not.toBe(dead);
-  expect(new Set(asked).size).toBeLessThanOrEqual(2);
+  await expect(pictures(page)).not.toHaveAttribute("src", String(dead));
+  expect(new Set(asked).size).toBe(2);
 });
 
 test("서랍은 50장씩 받고, 쓰지 않는 이미지에만 남은 날이 보인다", async ({ page, author }) => {
@@ -391,6 +386,7 @@ test("서랍은 50장씩 받고, 쓰지 않는 이미지에만 남은 날이 보
   await expect(tiles).toHaveCount(51);
   await expect(drawer(page).getByRole("button", { name: "더 보기" })).toHaveCount(0);
   await expect(tiles.first()).toContainText("30일 뒤 지워짐");
+  await tiles.first().scrollIntoViewIfNeeded();
   await expect.poll(() => isLoaded(tiles.first().locator("img"))).toBe(true);
 
   await page.keyboard.press("Escape");
@@ -433,6 +429,7 @@ test("서랍에서도 한 장이 거절되면 나머지는 올라가고 까닭�
 });
 
 test("서랍의 비어 있음, 불러오는 중, 실패", async ({ page, author }) => {
+  await stopMotion(page);
   const list = await controlList(page, "hold");
   await openChapter(page, author);
   const rail = page.getByRole("button", { name: "이미지", exact: true });
@@ -498,8 +495,7 @@ test("이미지가 든 원고와 서랍에 접근성 위반이 없고 가로로 
   page,
   author,
 }) => {
-  // 창이 열리는 동안의 옅은 글을 대비가 모자란 것으로 보지 않게 한다.
-  await page.emulateMedia({ reducedMotion: "reduce" });
+  await stopMotion(page);
   const { projectId, chapterId } = await openChapter(page, author);
   const assetId = await seedImage(author, projectId);
   await author.convex.mutation(api.chapters.save, {
@@ -512,9 +508,15 @@ test("이미지가 든 원고와 서랍에 접근성 위반이 없고 가로로 
   const fits = () =>
     page.evaluate(() => document.documentElement.scrollWidth <= globalThis.innerWidth);
 
-  // WebKit 에서 `click()` 은 `html` 이 가린다고 보고 기다린다. 자리를 바로 누른다.
-  const { x, y } = (await pictures(page).boundingBox()) ?? { x: 0, y: 0 };
-  await page.mouse.click(x + 1, y + 1);
+  // macOS 의 WebKit 은 Playwright 의 마우스를 창 밖의 좌표로 보낸다. 이벤트를 이미지에 바로 보낸다.
+  await pictures(page).evaluate((element) => {
+    const { left, top, width, height } = element.getBoundingClientRect();
+    const at = { bubbles: true, cancelable: true, detail: 1 };
+    const center = { clientX: left + width / 2, clientY: top + height / 2 };
+    for (const type of ["mousedown", "mouseup", "click"]) {
+      element.dispatchEvent(new MouseEvent(type, { ...at, ...center }));
+    }
+  });
   const menu = page.getByRole("group", { name: "고른 이미지" });
   await atEachWidth(page, async () => {
     await expect(menu).toBeVisible();
