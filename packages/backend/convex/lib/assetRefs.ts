@@ -23,12 +23,12 @@ const IMAGE_KINDS: readonly Doc<"assets">["kind"][] = ["image", "cover"];
 type BodyVersion = Pick<Doc<"chapterVersions">, "_id" | "projectId" | "chapterId" | "source">;
 type HolderId = Doc<"assetRefs">["holderId"];
 
-/** 본문의 `image.src` 가 모두 `projectId` 의 이미지인지 확인해 준다. 하나라도 아니면 그 `src` 를 모두 알리며 거절한다. */
+/** 본문의 `image.src` 를 `projectId` 의 이미지와 그렇지 않은 `src` 로 나눈다. */
 export async function findImages(
   ctx: OwnerMutationCtx,
   projectId: Id<"projects">,
   sources: ReadonlySet<string>,
-): Promise<Doc<"assets">[]> {
+): Promise<{ images: Doc<"assets">[]; missing: ReadonlySet<string> }> {
   if (sources.size > MAX_IMAGES) {
     throw new ConvexError({ code: "too-many-images" });
   }
@@ -38,14 +38,19 @@ export async function findImages(
       image: await findImage(ctx, projectId, source),
     })),
   );
-  const missing = found
-    .filter(({ image }) => image === null)
-    .map(({ source }) => Array.from(source).slice(0, MAX_REPORTED_CHARACTERS).join(""));
-  if (missing.length > 0) {
-    throw new ConvexError({ code: "image-not-found", ids: missing });
-  }
-  return found.flatMap(({ image }) => image ?? []);
+  return {
+    images: found.flatMap(({ image }) => image ?? []),
+    missing: new Set(found.flatMap(({ source, image }) => (image === null ? source : []))),
+  };
 }
+
+export const imageNotFound = (missing: ReadonlySet<string>) =>
+  new ConvexError({
+    code: "image-not-found",
+    ids: [...missing].map((source) =>
+      Array.from(source).slice(0, MAX_REPORTED_CHARACTERS).join(""),
+    ),
+  });
 
 /** 남의 것, 다른 프로젝트의 것, 없는 것, 이미지가 아닌 것을 구별하지 않는다. */
 async function findImage(
@@ -103,6 +108,17 @@ export async function setImageRefs(
     }),
   );
   await dropRefs(ctx, gone.flat());
+}
+
+/** 챕터의 현재 본문이 보이는 이미지를 그 버전도 갖게 한다. 버전이 `autosave` 가 아니게 될 때 부른다. */
+export async function keepBodyRefs(
+  ctx: Pick<MutationCtx, "db">,
+  { _id: holderId, projectId, chapterId }: BodyVersion,
+): Promise<void> {
+  const refs = await refsOf(ctx, chapterId).collect();
+  await Promise.all(
+    refs.map(({ assetId }) => ctx.db.insert("assetRefs", { projectId, holderId, assetId })),
+  );
 }
 
 /** 한 곳의 참조는 `MAX_IMAGES` 개까지라 모두 읽어도 된다. */

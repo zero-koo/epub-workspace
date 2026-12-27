@@ -4,7 +4,8 @@
  * 모든 공개 함수를 소유자, 남, 로그아웃한 사람으로 부른다(ADR-0019). RLS 대신 `getOwned` 를 빠뜨린 함수를 잡는다.
  *
  * 공개 함수를 새로 만들면 `matrix` 에 줄을 더한다. 어느 인자가 id 인지는 함수의 검사기에서 읽는다. 본문 안의 이미지처럼
- * `v.string()` 에 든 id 는 보이지 않으므로 그 함수의 테스트가 따로 확인한다.
+ * `v.string()` 에 든 id 는 보이지 않으므로 그 함수의 테스트가 따로 확인한다. 작업자가 부르는 함수는
+ * `job-access.test.ts` 가 본다.
  */
 
 import {
@@ -18,7 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../convex/_generated/api.js";
 import type { Doc, Id } from "../convex/_generated/dataModel.js";
 import schema from "../convex/schema.js";
-import { backendFiles, publicFunctions } from "./audit.js";
+import { backendFiles, isJobFunction, publicFunctions } from "./audit.js";
 import { unwrappedFunctions } from "./audit-exceptions.js";
 import { seedBook, twoAuthors } from "./fixtures.js";
 import { memoryBlob } from "./memoryBlob.js";
@@ -80,6 +81,23 @@ const matrix: readonly Row[] = [
   row(api.chapters.rename, ({ chapters }) => ({ chapterId: chapters, title: "고친 제목" })),
   row(api.chapters.setDraft, ({ chapters }) => ({ chapterId: chapters, isDraft: true })),
   row(api.chapters.remove, ({ chapters }) => ({ chapterId: chapters })),
+
+  row(api.chapterOps.move, ({ chapters }) => ({ chapterId: chapters, after: chapters })),
+  row(api.chapterOps.listVersions, ({ chapters }) => ({
+    chapterId: chapters,
+    paginationOpts: { numItems: 10, cursor: null },
+  })),
+  row(api.chapterOps.getVersionBody, ({ chapterVersions }) => ({ versionId: chapterVersions })),
+  row(api.chapterOps.restore, ({ chapterVersions }) => ({
+    versionId: chapterVersions,
+    baseVersion: 1,
+  })),
+  row(
+    api.chapterOps.restore,
+    ({ chapterVersions }) => ({ versionId: chapterVersions, baseVersion: 0 }),
+    { note: "오래된 저장" },
+  ),
+  row(api.chapterOps.restoreAsNew, ({ chapterVersions }) => ({ versionId: chapterVersions })),
 
   row(api.assets.requestUploads, ({ projects }) => ({
     projectId: projects,
@@ -226,7 +244,7 @@ interface Definition {
 }
 
 /** 실제로 배포되는 함수의 정의. */
-function definitionOf({ name }: Row): Definition {
+function definitionOf({ name }: Pick<Row, "name">): Definition {
   const [path, exported] = name.split(":") as [string, string];
   return backend.find((file) => file.path === `${path}.ts`)?.module[exported] as Definition;
 }
@@ -290,7 +308,9 @@ describe("공개 함수의 거부 매트릭스", () => {
   it("이름을 적은 예외 말고는 공개 함수가 모두 있다", () => {
     const guarded = backend
       .flatMap(publicFunctions)
-      .filter((name) => !unwrappedFunctions.includes(name));
+      .filter(
+        (name) => !(unwrappedFunctions.includes(name) || isJobFunction(definitionOf({ name }))),
+      );
 
     expect(new Set(matrix.map(({ name }) => name))).toEqual(new Set(guarded));
   });
