@@ -4,6 +4,7 @@
  * 파일 경로는 내부 함수끼리만 주고받는다. 밖으로는 서명한 주소와 id 만 나간다.
  */
 
+import { type PaginationResult, paginationOptsValidator } from "convex/server";
 import { ConvexError, type Infer, v } from "convex/values";
 import { literals } from "convex-helpers/validators";
 import { internal } from "./_generated/api.js";
@@ -27,6 +28,7 @@ import {
   internalOwnerQuery,
   ownerAction,
   ownerMutation,
+  ownerQuery,
 } from "./owner.js";
 
 const MINUTE = 60 * 1000;
@@ -580,6 +582,31 @@ export const pathnamesOf = internalOwnerQuery({
         return (await getOwned(ctx, "files", fileId)).pathname;
       }),
     ),
+});
+
+/** `orphanedAt` 이 있으면 어느 본문에도 없는 이미지다. 그때부터 30일이 지나면 정리 작업이 지운다. */
+export type BodyImage = Pick<Doc<"assets">, "contentType" | "orphanedAt"> & {
+  assetId: Id<"assets">;
+};
+
+/** 책의 본문 이미지를 최근에 올린 것부터 한 쪽씩 준다. 표지와 폰트는 없다. */
+export const list = ownerQuery({
+  args: { projectId: v.id("projects"), paginationOpts: paginationOptsValidator },
+  handler: async (ctx, { projectId, paginationOpts }): Promise<PaginationResult<BodyImage>> => {
+    await getOwned(ctx, "projects", projectId);
+    const { page, ...rest } = await ctx.db
+      .query("assets")
+      .withIndex("by_project_and_kind", (q) => q.eq("projectId", projectId).eq("kind", "image"))
+      .order("desc")
+      .paginate(paginationOpts);
+    return {
+      ...rest,
+      page: page.map(({ _id: assetId, contentType, orphanedAt }) => ({
+        ...{ assetId, contentType },
+        ...(orphanedAt !== undefined && { orphanedAt }),
+      })),
+    };
+  },
 });
 
 /** 폰트를 지운다. 이미지와 표지는 쓰이지 않은 지 30일이 지나면 정리 작업이 지운다. */

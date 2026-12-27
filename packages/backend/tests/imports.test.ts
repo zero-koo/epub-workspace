@@ -574,6 +574,138 @@ describe("시작과 취소", () => {
   });
 });
 
+describe("다시 찾기", () => {
+  type Progress = Doc<"imports">["progress"];
+
+  /** 적은 순서대로 가져오기를 만든다. 끝난 것에는 제목이 `책 {번호}` 인 활성 프로젝트가 있다. */
+  const seed = async (
+    { t }: Pick<World, "t">,
+    ownerId: Id<"users">,
+    progresses: readonly Progress[],
+  ) =>
+    await t.run(async ({ db }) => {
+      const made: { importId: Id<"imports">; projectId?: Id<"projects"> }[] = [];
+      for (const [index, progress] of progresses.entries()) {
+        const project = progress.status === "done" && {
+          projectId: await db.insert("projects", {
+            ...{ ownerId, title: `책 ${index}`, language: "ko", lifecycle: { state: "active" } },
+            metadata: { subjects: [], contributors: [] },
+          }),
+        };
+        const importId = await db.insert("imports", {
+          ...{ ownerId, requestKey: `${index}`, progress, ...project },
+          warnings: [{ code: "table-lowered", message: "표를 문단으로 풀었습니다" }],
+          omittedWarnings: index,
+        });
+        made.push({ importId, ...project });
+      }
+      return made;
+    });
+  const six = <Item>(item: Item) => Array.from({ length: 6 }, () => item);
+  const done = { status: "done", finishedAt: NOW } as const;
+  const failed = { status: "failed", finishedAt: NOW, error: "not-epub" } as const;
+  const running = [
+    { status: "awaiting-upload" },
+    { status: "parsing", tokenHash: hash("f"), deadlineAt: 987_654_321 },
+    { status: "persisting", tokenHash: hash("f"), deadlineAt: 987_654_321 },
+  ] as const;
+
+  it("진행 중인 것 모두와 끝난 것, 실패한 것을 최근 다섯 건씩, 최근 것부터 준다", async () => {
+    const world = await setUp();
+    const { t, author, stranger } = world;
+    await seed(world, stranger.id, [...running, done, failed]);
+    const [original] = await seed(world, stranger.id, [done]);
+    const duplicate: Progress = {
+      status: "duplicate",
+      finishedAt: NOW,
+      duplicateOf: original!.importId,
+    };
+    // 진행 중인 것이 가장 오래되었어도 빠지지 않는다.
+    const made = await seed(world, author.id, [
+      ...running,
+      ...six(done),
+      ...six(failed),
+      duplicate,
+    ]);
+    const list = async () => await author.as.query(api.imports.list, {});
+
+    const all = await list();
+    expect(all).toEqual([
+      ...[14, 13, 12, 11, 10].map((index) => ({ importId: made[index]!.importId, ...failed })),
+      ...[8, 7, 6, 5, 4].map((index) => ({
+        ...{ ...made[index]!, ...done, title: `책 ${index}` },
+        warningCount: index + 1,
+      })),
+      { importId: made[2]!.importId, status: "persisting" },
+      { importId: made[1]!.importId, status: "parsing" },
+      { importId: made[0]!.importId, status: "awaiting-upload" },
+    ]);
+    const sent = JSON.stringify(all);
+    expect(sent).not.toContain(hash("f"));
+    expect(sent).not.toContain("987654321");
+
+    await author.as.mutation(api.trash.move, { projectId: made[6]!.projectId! });
+    const left = await list();
+    expect(left).toEqual(all.filter(({ importId }) => importId !== made[6]!.importId));
+    expect(left.filter(({ status }) => status === "done")).toHaveLength(4);
+    expect(
+      await t.run(async ({ db }) => await db.get("imports", made[6]!.importId)),
+    ).not.toBeNull();
+  });
+
+  it("시간이 지나도 답이 같다", async () => {
+    const world = await setUp();
+    const { author } = world;
+    await seed(world, author.id, [...running, done, failed]);
+    const before = await author.as.query(api.imports.list, {});
+
+    vi.setSystemTime(NOW + 365 * DAY);
+
+    expect(await author.as.query(api.imports.list, {})).toEqual(before);
+  });
+
+  it("경고가 가득 찬 행만 있어도 한 트랜잭션의 읽기 한도에 든다", async () => {
+    const world = await setUp();
+    const { t, author } = world;
+    const made = await seed(world, author.id, [...running, ...six(done), ...six(failed)]);
+    // 경고의 글이 모두 상한이면 행 하나가 1 MiB 에 가깝다.
+    const warnings = Array.from({ length: 500 }, () => ({
+      ...{ code: "table-lowered", message: "가".repeat(500), location: "0".repeat(150) },
+    }));
+    for (const { importId } of made) {
+      await t.run(async ({ db }) => await db.patch("imports", importId, { warnings }));
+    }
+
+    const listed = await author.as.run(
+      async (ctx) =>
+        await ctx.runQuery(
+          api.imports.list,
+          {},
+          { transactionLimits: { bytesRead: 16 * 1024 * 1024 } },
+        ),
+    );
+
+    expect(listed).toHaveLength(13);
+  });
+
+  it("imports.ofProject 는 책을 만든 가져오기를 주고, 새로 만든 책에는 null 이다", async () => {
+    const world = await setUp();
+    const { author, start } = world;
+    const { importId, credentials } = await start();
+    await worker(world, credentials).runUntil();
+    const [imported] = await author.as.query(api.projects.list, {});
+    const created = await author.as.mutation(api.projects.create, { title: "책", language: "ko" });
+    const ofProject = async (projectId: Id<"projects">) =>
+      await author.as.query(api.imports.ofProject, { projectId });
+
+    expect(await ofProject(imported!._id)).toBe(importId);
+    expect(await ofProject(created)).toBeNull();
+    expect(await author.as.query(api.imports.list, {})).toMatchObject([
+      { importId, status: "done", projectId: imported!._id, title: imported!.title },
+    ]);
+  });
+});
+
 describe("같은 파일", () => {
   it("동시에 두 번 올리면 하나만 남고 뒤의 것이 duplicate 다", async () => {
     const world = await setUp();

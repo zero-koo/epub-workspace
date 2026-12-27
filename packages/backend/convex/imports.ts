@@ -19,7 +19,11 @@ import {
 } from "./files.js";
 import { startJob } from "./jobs.js";
 import { recordJobEnd } from "./lib/jobEnd.js";
-import { assertBelowImportLimit, assertBelowProjectLimit } from "./lib/projectLimit.js";
+import {
+  assertBelowImportLimit,
+  assertBelowProjectLimit,
+  runningImportsOf,
+} from "./lib/projectLimit.js";
 import {
   getOwned,
   internalOwnerMutation,
@@ -33,6 +37,8 @@ import {
 /** 압축 업로드 상한(docs/REQUIREMENTS.md §7.2). */
 const MAX_SOURCE_BYTES = 80_000_000;
 const MAX_KEY_CHARACTERS = 100;
+/** `list` 가 끝난 것과 실패한 것을 저마다 주는 수. 행 하나가 1 MiB 까지라 더 늘리면 읽기 한도(16 MiB)에 가까워진다. */
+const RECENT = 5;
 
 const statusValidator = literals(
   "awaiting-upload",
@@ -235,3 +241,83 @@ function visible(
       return { status: progress.status };
   }
 }
+
+/** 진행 창의 한 줄(docs/SCREENS.md §7). */
+export type ImportSummary = { importId: Id<"imports"> } & (
+  | { status: Exclude<Status, "done" | "duplicate" | "failed"> }
+  | {
+      status: "done";
+      finishedAt: number;
+      projectId: Id<"projects">;
+      title: string;
+      warningCount: number;
+    }
+  | Extract<Progress, { status: "failed" }>
+);
+
+/**
+ * 새로고침한 화면이 자기 가져오기를 다시 찾는다. 진행 중인 것 모두와 끝난 것, 실패한 것을 최근 다섯 건씩, 최근에 시작한
+ * 것부터 준다. 책이 휴지통에 있는 것은 고른 뒤에 빼므로 다섯보다 적을 수 있다.
+ */
+export const list = ownerQuery({
+  args: {},
+  handler: async (ctx): Promise<ImportSummary[]> => {
+    const ownerId = ctx.owner._id;
+    const recent = async (status: "done" | "failed") =>
+      await ctx.db
+        .query("imports")
+        .withIndex("by_owner_and_status", (q) =>
+          q.eq("ownerId", ownerId).eq("progress.status", status),
+        )
+        .order("desc")
+        .take(RECENT);
+    const rows = await Promise.all([
+      runningImportsOf(ctx, ownerId),
+      recent("done"),
+      recent("failed"),
+    ]);
+    const summaries = await Promise.all(
+      rows
+        .flat()
+        .toSorted((a, b) => b._creationTime - a._creationTime)
+        .map(async (row) => await summarize(ctx, row)),
+    );
+    return summaries.filter((summary) => summary !== null);
+  },
+});
+
+/** 작가가 볼 수 없는 책을 만든 가져오기면 `null` 이다. */
+async function summarize(
+  { db }: Pick<OwnerQueryCtx, "db">,
+  { _id: importId, progress, projectId, warnings, omittedWarnings }: Doc<"imports">,
+): Promise<ImportSummary | null> {
+  const view = visible(progress, projectId);
+  switch (view.status) {
+    case "done": {
+      const project = await db.get("projects", view.projectId);
+      return project?.lifecycle.state === "active"
+        ? {
+            ...{ importId, ...view, title: project.title },
+            warningCount: warnings.length + omittedWarnings,
+          }
+        : null;
+    }
+    case "duplicate":
+      return null;
+    default:
+      return { importId, ...view };
+  }
+}
+
+/** 이 책을 만든 가져오기. 새로 만든 책이면 `null` 이다. */
+export const ofProject = ownerQuery({
+  args: { projectId: v.id("projects") },
+  handler: async (ctx, { projectId }): Promise<Id<"imports"> | null> => {
+    await getOwned(ctx, "projects", projectId);
+    const row = await ctx.db
+      .query("imports")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .unique();
+    return row?._id ?? null;
+  },
+});

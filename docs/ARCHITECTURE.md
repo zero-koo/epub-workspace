@@ -94,8 +94,10 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 | `owner` | Convex | 소유자 module. `ownerQuery`, `ownerMutation`, `ownerAction`, `getOwned`, `getOwnedTrashedProject`, 그리고 `ownerAction` 이 부르는 단계를 선언하는 `internalOwnerQuery`, `internalOwnerMutation`(ADR-0019). 신원을 읽는 유일한 곳. |
 | `blob-store` | Convex(Node 런타임) | `@vercel/blob` 을 부르는 유일한 곳(ADR-0020). `"use node"` 파일은 다른 런타임에서 import 할 수 없으므로 모두 내부 action 이다. `signPuts`, `signGets`, `heads`, `sniff`, `del` 은 여러 개를 한 번에 받고, `list` 는 한 쪽씩 준다. `sniff` 는 앞 1 MB 를 읽어 형식과 화소 수만 돌려준다. 그 값을 받아들일지는 부르는 쪽이 정한다. 비즈니스 로직이 없고, 테스트는 메모리에서 도는 가짜로 바꿔 끼운다. |
 | `files` | Convex | `files` 행의 상태 전이와 작가별 사용량. 다른 모듈은 `files` 를 직접 고치지 않는다. `reserveFiles`, `registerFiles`, `deleteFiles` 는 부르는 쪽의 mutation 안에서 도는 도우미다(§5.3). `claimDeletions`, `settleDeletions` 는 파일 지우기 작업만 쓴다. |
-| `assets` | Convex | 편집기의 이미지, 표지, 폰트(§8). 종류별 형식과 크기를 확인해 올리기 주소를 주고, 올라온 파일을 확인해 에셋으로 만들고, 읽기 주소를 준다. 형식과 화소 수는 순수 함수 `lib/sniffImage` 가 앞 1 MB 로 알아낸다. |
+| `assets` | Convex | 편집기의 이미지, 표지, 폰트(§8). 종류별 형식과 크기를 확인해 올리기 주소를 주고, 올라온 파일을 확인해 에셋으로 만들고, 책의 본문 이미지를 나열하고(`list`), 읽기 주소를 준다. 형식과 화소 수는 순수 함수 `lib/sniffImage` 가 앞 1 MB 로 알아낸다. |
 | `log` | Convex | 로그를 남기는 유일한 곳. 정해진 이름, 숫자, id, 코드만 받는다(§13). |
+| `editor-events` | Convex | 화면이 알리는 카운터(`record`). 정해진 이벤트와 숫자, 참거짓만 받아 로그 한 줄로 남기고 데이터베이스에 쓰지 않는다(§13.1). |
+| `public-errors` | Convex | 공개 함수가 던지는 코드의 목록과 타입 `PublicErrorCode`. 파일은 `lib/publicErrors.ts` 다. 화면은 이 타입으로 문구의 표를 만든다(`docs/SCREENS.md` §16). `convex/` 에서 던지는 코드가 여기에도, 작업자만 듣는 코드의 목록(`tests/audit-exceptions.ts`)에도 없으면 감사 테스트가 실패한다. 던지지 않고 답으로 주는 이유는 들어 있지 않다. `assets.register` 의 것은 `Registration` 타입에 있다. |
 | `job-access` | Convex | 작업 토큰 확인. `jobQuery`, `jobMutation`, `jobAction`, 작업의 프로젝트에 있는 문서만 주는 `getInJob`, 그리고 `jobAction` 이 부르는 단계를 선언하는 `internalJobMutation`(ADR-0021). 작업 토큰을 확인하는 유일한 곳. |
 | `jobs` | Convex | 작업의 시작(`startJob`), 작업자 호출, 잡기(`claim`), 마감, 실패(`failJob`). 가져오기와 내보내기가 함께 쓴다(ADR-0021). |
 | `exports` | Convex | 작가가 부르는 내보내기 함수. 시작(`begin`), 진행 구독(`get`), 목록(`list`), 다운로드 주소(`getDownloadUrl`). |
@@ -508,7 +510,7 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 - **올리기가 실패하면** 화면이 먼저 `imports.begin` 으로 파일이 올라갔는지 묻고, `file-not-uploaded` 일 때만 다시 올린다. 그래도 안 되면 `imports.cancel` 을 부른다. `awaiting-upload` 인 가져오기를 `failed` 로, 파일을 `deleting` 으로 바꾼다. 부르지 못하고 탭이 닫히면 버려진 업로드 정리가 약 2시간 안에 같은 일을 한다.
 - **`imports.begin` 의 확인이 실패하면** 같은 길로 끝낸다. 파일이 아직 없을 때만 `awaiting-upload` 로 두고 다시 올리라고 답한다.
 - **화면이 받는 답.** `imports.requestUpload` 는 `{ importId, uploadUrl }` 이고, 이미 시작한 요청 키면 `uploadUrl` 이 `null` 이다. `imports.begin` 과 `imports.cancel` 은 지금 상태를 준다. 시작한 가져오기는 취소되지 않고 그 상태를 그대로 돌려준다. 아직 올리지 않았으면 `begin` 이 `file-not-uploaded` 예외다. 빈 파일과 80 MB 를 넘는 파일은 `failed`(`file-empty`, `file-too-large`)로 끝난다.
-- **새로고침한 뒤 다시 찾기(Phase 4).** 새 `imports.list` 가 소유자의 진행 중인 가져오기를 모두, `done` 과 `failed` 를 최근 5건씩 준다. `by_owner_and_status` 인덱스로 읽고 `duplicate` 와 프로젝트가 활성이 아닌 `done` 은 뺀다. 답의 모양은 `docs/SCREENS.md` §7 에 있다. 지난 시간으로 거르는 일은 화면이 한다. query 는 시계를 읽지 않는다. 새 `imports.ofProject` 는 프로젝트를 만든 가져오기의 id 나 `null` 을 준다(`docs/SCREENS.md` §7, §8).
+- **새로고침한 뒤 다시 찾기.** `imports.list` 가 소유자의 진행 중인 가져오기를 모두, `done` 과 `failed` 를 최근 5건씩 준다. `by_owner_and_status` 인덱스로 읽으므로 「최근」은 끝난 때가 아니라 올리기를 요청한 때로 센다. 답도 그 순서로 최근 것부터 온다. 오래 걸린 가져오기가 도는 동안 뒤에 시작한 다섯 건이 먼저 끝나면, 그것은 끝나는 순간 목록에 없다. 보고서는 `imports.ofProject` 로 찾는다. 끝난 때로 고르려면 인덱스가 하나 더 필요하다. 5건을 고른 뒤에 프로젝트가 활성이 아닌 `done` 을 빼고, `duplicate` 는 읽지 않는다. 답의 모양은 `docs/SCREENS.md` §7 에 있다. 지난 시간으로 거르는 일은 화면이 한다. query 는 시계를 읽지 않는다. `imports.ofProject` 는 프로젝트를 만든 가져오기의 id 나 `null` 을 준다(`docs/SCREENS.md` §8).
 - **진행 조회**는 `imports.get` 이다. `{ progress, warnings, omittedWarnings }` 를 준다. 토큰 해시와 마감은 빼고, `projectId` 는 `done` 일 때만 준다.
 - **시작할 때의 오류 코드**는 `import-limit-reached`(동시 3), `project-limit-reached`(20), `file-quota-exceeded`(5 GB), `file-too-large`(80 MB), `invalid-file-size`, `invalid-request-key`(빈 값이거나 100자 초과)다.
 - **프로젝트 수 한도**는 활성 프로젝트와 진행 중인 가져오기를 더해 센다. 새로 만들기, 되살리기, 가져오기 시작이 같은 도우미로 센다. 그래서 드러낼 때 한도를 넘지 않는다.
@@ -701,7 +703,7 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 - 이미지 50개의 주소를 받는 데 1초쯤 걸린다. 그 대부분은 주소마다 Blob 에 서명 재료를 묻는 시간이다.
 - 편집기와 미리보기 CSP 의 `img-src` 에는 이 저장소의 출처 하나만 적는다. 미리보기가 폰트를 쓰게 되면(§14 D21) `font-src` 에도 같은 것을 적는다. `*.blob.vercel-storage.com` 으로 넓히지 않는다.
 - 내려받는 파일 이름은 경로에서 나와 책 제목이 아니다. 제목을 경로에 넣지 않는다. 주소와 로그에 원고 정보가 남기 때문이다. 화면이 서명 주소의 내용을 `fetch` 로 읽어 `<a download>` 로 이름을 붙인다. `Access-Control-Allow-Origin: *` 가 있어 된다. 실패하면 주소를 바로 연다(`docs/SCREENS.md` §13.2).
-- 책의 이미지를 나열하는 `assets.list` 는 Phase 4 에서 더한다. `by_project_and_kind` 인덱스로 쪽을 나눠 `{ assetId, contentType, orphanedAt }` 을 준다(`docs/SCREENS.md` §14).
+- `assets.list` 가 책의 본문 이미지를 나열한다. `by_project_and_kind` 인덱스로 쪽을 나눠 최근 것부터 `{ assetId, contentType, orphanedAt? }` 을 준다. `orphanedAt` 이 없으면 쓰이고 있는 이미지다. 표지와 폰트는 주지 않는다(`docs/SCREENS.md` §14).
 
 ---
 
@@ -732,7 +734,7 @@ ProseMirror 변경 → 로컬 대기 문서 → 디바운스 800 ms 또는 마�
 
 ### 9.2 동시성과 복구 제안
 
-- **낙관적 동시성**은 챕터마다 단조 증가하는 `chapterVersions.version` 으로 한다(ADR-0010). 클라이언트는 불러온 값을 보내고, 서버는 현재 값과 같을 때만 새 버전을 더한다. 다르면 쓰지 않고 오래된 저장이라고 답한다. 두 저장이 동시에 와도 mutation 트랜잭션이 하나만 통과시킨다. UI 는 자동 저장을 멈추고 파괴적이지 않은 배너를 띄운다. 「내 글로 저장」은 최신 버전 번호로 `chapters.saveManual` 을 부르고, 「내 글은 새 챕터로 두고 불러오기」는 `chapters.create` 에 본문과 초안 표시를 함께 주어 만든 뒤 서버의 본문을 불러온다(`docs/SCREENS.md` §9.5). 시각은 동시성 토큰으로 쓰지 않는다.
+- **낙관적 동시성**은 챕터마다 단조 증가하는 `chapterVersions.version` 으로 한다(ADR-0010). 클라이언트는 불러온 값을 보내고, 서버는 현재 값과 같을 때만 새 버전을 더한다. 다르면 쓰지 않고 오래된 저장이라고 답한다. 두 저장이 동시에 와도 mutation 트랜잭션이 하나만 통과시킨다. UI 는 자동 저장을 멈추고 파괴적이지 않은 배너를 띄운다. 「내 글로 저장」은 최신 버전 번호로 `chapters.saveManual` 을 부르고, 「내 글은 새 챕터로 두고 불러오기」는 `chapters.create` 에 본문(`doc`)과 초안 표시(`isDraft`)를 함께 주어 만든 뒤 서버의 본문을 불러온다(`docs/SCREENS.md` §9.5). 시각은 동시성 토큰으로 쓰지 않는다.
 - **IndexedDB 복구 버퍼.** 대기 문서를 ProseMirror 트랜잭션(편집)마다 기반 `version` 과 함께 IndexedDB 에 비춘다. 기록은 작가, 챕터, 탭마다 하나이고 챕터 제목도 담는다. 서버가 같은 글을 받으면 지우고, 로그아웃하거나 30일이 지나도 지운다. 살아 있는 다른 탭의 기록은 Web Locks 로 가려 묻지 않는다. 챕터를 다시 열 때와 서재에서 남은 기록을 되살릴지 묻는다(문구는 `docs/SCREENS.md` §9.6). 판단은 순수 함수 `shouldOfferRestore({ localDoc, localVersion, localTs, serverDoc, serverVersion }) → boolean` 이 하며 아래 결정표가 그대로 테스트 케이스가 된다.
 
 | localDoc | localVersion | serverDoc | serverVersion | 판단 |
@@ -742,7 +744,7 @@ ProseMirror 변경 → 로컬 대기 문서 → 디바운스 800 ms 또는 마�
 | 있음 | null | 있음 | 아무 값 | `true`(한 번도 저장되지 않은 편집, 가장 강한 경우) |
 | 있음 | V | 있음 | V | `false`(동기화됨, 저장 안 된 편집 없음) |
 | 있음 | V | 있음 | V(값은 같지만 로컬 문서가 서버 문서와 다름) | `true`(마지막 저장 이후 저장 안 된 편집) |
-| 있음 | V | 있음 | V+k(서버가 앞섬) | `true` + 다른 탭이나 기기에서 저장한 글도 있다는 알림. 복원은 `source='manual'` 버전을 새로 남기고, 밀려난 자동 저장도 같은 mutation 에서 `manual` 로 바꾼다(`chapters.saveManual` 의 새 인자 `keepsReplaced`). 그러지 않으면 밀려난 글이 한 시간 뒤부터 지워질 수 있다(§9.4) |
+| 있음 | V | 있음 | V+k(서버가 앞섬) | `true` + 다른 탭이나 기기에서 저장한 글도 있다는 알림. 복원은 `source='manual'` 버전을 새로 남기고, 밀려난 자동 저장도 같은 mutation 에서 이미지 참조를 주고 `manual` 로 바꾼다(`chapters.saveManual` 의 인자 `keepsReplaced`). 그러지 않으면 밀려난 글이 한 시간 뒤부터 지워질 수 있다(§9.4) |
 | 있음 | V | 있음 | V−k(단조 증가에서는 불가능) | `true` + 구조화된 이상 로그. UX 는 V+k 와 같게 |
 | 있음 | V | null(서버 행 없음) | — | `true` + 새 챕터로 되살릴지 묻는다. 프로젝트도 없으면 새 프로젝트로 되살릴지 묻는다 |
 
@@ -1022,10 +1024,15 @@ ADR-0011 의 요약.
 | 어긋난 파일, 저장량 | 일주일에 한 번 `files.drift`, 종류마다 `files.stored`(파일 수와 바이트), `files.largest_project` | Convex |
 | 작업자 호출의 실패 | `jobs.worker_call_failed`(시도 번호와 HTTP 상태. 답이 없으면 0), `jobs.worker_call_lost`(몇 번째 호출이 사라졌는지) | Convex |
 | 편집기에서 올린 SVG | `svg.worker_call_failed`(HTTP 상태), `svg.worker_not_configured` | Convex |
+| 저장 충돌 | `chapter.save_stale`. `chapters.save`, `chapters.saveManual`, `chapterOps.restore` 가 오래된 저장이라고 답할 때마다 한 줄 | Convex |
+| 밀린 저장 | `editor.saves_delayed`. 밀린 챕터의 수(`chapters`)와 가장 오래 밀린 시간(`oldestMs`). 화면이 `editorEvents.record` 로 알린다 | Convex |
+| 복구 제안 | `editor.restore_offered`. `serverAhead` 는 그 사이 서버에 다른 저장이 있었는지다. 화면이 같은 함수로 알린다 | Convex |
 | 작업자가 한 번 돈 시간과 메모리 | `job.finished`, `job.stopped`(이미 끝났거나 밀려났다는 답을 듣고 멈춤), `job.failed`(오류의 이름과 코드) | 작업자 |
 | 단계마다 걸린 시간, 책의 크기 | `import.measured`, `export.measured`. epubcheck 의 시간은 내보내기의 `validate` 단계다. 캐시를 썼거나 건너뛴 내보내기에도 짧은 값이 있고 두 번 돌리면 합친 값이므로, `jobId` 로 `epubcheck.requested` 의 `run` 과 묶어 본다 | 작업자 |
 | epubcheck 가 답하지 않은 이유 | `validation.failed`. Vercel 의 HTTP 상태도 있다. 답을 적지 못했으면 `not-saved` | 작업자 |
 | SVG 정화 | `svg.rejected`(거절한 이유), `svg.transfer_failed`(Blob 과 주고받지 못함), `svg.sanitizer_down`(스레드가 뜨지 않음. 배포가 잘못된 것이다) | 작업자 |
+
+**편집기의 숫자는 화면이 말한 값이다.** 서버는 0 이상의 정수로, 챕터 수는 8 192, 시간은 24시간까지로 자를 뿐 맞는지 확인하지 않는다. 한도를 집행하는 데 쓰지 않는다. 비율 대신 횟수를 남기는 이유는 `docs/SCREENS.md` §15 에 있다.
 
 작업자의 `job.*` 는 작업의 결과가 아니라 함수가 돈 것을 적는다. 같은 요청이 두 번 오면 두 줄이고, 함수가 죽으면 한 줄도 없다. `peakRssMb` 는 인스턴스가 뜬 뒤 가장 많이 쓴 메모리다. 한 인스턴스가 여러 작업을 하므로, `peakRssMbAtStart` 보다 클 때만 이 작업이 도는 동안 늘어난 것이다. 메모리가 모자라 죽으면 `job.ended` 의 `deadline-exceeded` 만 남는다.
 
@@ -1037,7 +1044,6 @@ ADR-0011 의 요약.
 
 ### 13.2 뒤로 미룬 것
 
-- **편집기 카운터(Phase 4).** 로그 세 가지로 남긴다. 저장 충돌은 저장 함수가 `chapter.save_stale` 로 스스로 적는다. 밀린 저장(`editor.saves_delayed`)과 복구 제안(`editor.restore_offered`)은 화면이 새 `editorEvents.record` 를 불러 적는다. 정해진 이벤트와 숫자, 참거짓만 받고 데이터베이스에 쓰지 않는다. 비율 대신 횟수를 남기는 이유와 필드는 `docs/SCREENS.md` §15 에 있다.
 - **`docSchemaVersion` 분포.** 버전이 둘이 되는 첫 스키마 상승 때 넣는다(D14). 지금은 모두 같은 값이다.
 - **모든 프로젝트의 저장량.** 지금은 가장 큰 하나만 남긴다. 한도는 작가마다이고 `ownerUsage` 가 센다.
 - **Convex 와 Blob 의 사용량**(데이터베이스 I/O, 저장량, 고급 작업 수). 우리 코드가 알 수 없다. 두 서비스의 대시보드에서 본다.
