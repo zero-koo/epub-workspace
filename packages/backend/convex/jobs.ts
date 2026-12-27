@@ -1,6 +1,7 @@
 /** 작업의 시작, 잡기, 마감, 실패(docs/ARCHITECTURE.md §7.1, ADR-0021). 가져오기와 내보내기가 함께 쓴다. */
 
-import { v } from "convex/values";
+import { type Infer, v } from "convex/values";
+import { literals } from "convex-helpers/validators";
 import { internal } from "./_generated/api.js";
 import type { Id } from "./_generated/dataModel.js";
 import type { MutationCtx } from "./_generated/server.js";
@@ -35,7 +36,25 @@ const TOKEN_BYTES = 32;
 const TRAILING_SLASHES = /\/+$/u;
 
 /** 작업 행에 남는 실패 이유. 오류의 글에는 원고나 주소가 섞일 수 있어 정해진 값만 적는다. */
-export type JobError = "deadline-exceeded" | "worker-not-configured" | "worker-unreachable";
+export type JobError =
+  | "deadline-exceeded"
+  | "worker-not-configured"
+  | "worker-unreachable"
+  | Infer<typeof exportErrorValidator>;
+/** 작업자가 말하는 내보내기의 실패 이유. 앞의 여덟은 `packages/epub` 의 `BuildError` 와 `OpfError` 의 코드다. */
+export const exportErrorValidator = literals(
+  "missing-title",
+  "missing-language",
+  "invalid-language",
+  "no-chapters",
+  "missing-chapter",
+  "missing-image",
+  "missing-cover",
+  "unsupported-asset",
+  "asset-unavailable",
+  "file-quota-exceeded",
+  "worker-failed",
+);
 const callErrorValidator = v.union(
   v.literal("worker-not-configured"),
   v.literal("worker-unreachable"),

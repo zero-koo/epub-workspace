@@ -565,7 +565,11 @@ describe("한 트랜잭션의 한도", () => {
         const exported = pick<"exports">((await db.get("exports", book.exports))!);
         await db.insert("exports", {
           ...exported,
-          book: { ...exported.book, title: megabyte },
+          progress: { status: "failed", finishedAt: 0, error: megabyte },
+        });
+        await db.insert("exportParts", {
+          ...{ projectId, exportId: book.exports },
+          part: { kind: "toc", entries: [{ depth: 0, title: megabyte }] },
         });
         const imported = pick<"imports">((await db.get("imports", book.imports))!);
         await db.insert("imports", {
@@ -575,7 +579,7 @@ describe("한 트랜잭션의 한도", () => {
       });
     }
 
-    for (let runs = 0; runs < 40; runs += 1) {
+    for (let runs = 0; runs < 50; runs += 1) {
       // biome-ignore lint/performance/noAwaitInLoops: 묶음마다 앞 묶음이 남긴 것을 이어서 지운다
       await t.run(
         async (ctx) =>

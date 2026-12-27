@@ -10,6 +10,7 @@ crons.hourly("file deletion", { minuteUTC: 15 }, internal.cleanup.files.run, {})
 crons.hourly("autosave retention", { minuteUTC: 25 }, internal.cleanup.autosaves.run, {});
 crons.hourly("stuck jobs", { minuteUTC: 35 }, internal.cleanup.jobs.run, {});
 crons.hourly("deleted chapters", { minuteUTC: 45 }, internal.cleanup.chapters.run, {});
+crons.hourly("export snapshots", { minuteUTC: 55 }, internal.cleanup.exportParts.run, {});
 
 crons.daily("trash expiry", { hourUTC: 18, minuteUTC: 10 }, internal.cleanup.trash.run, {});
 crons.daily("project purge", { hourUTC: 18, minuteUTC: 20 }, internal.cleanup.purge.run, {});

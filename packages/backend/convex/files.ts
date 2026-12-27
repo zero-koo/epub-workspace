@@ -116,14 +116,18 @@ export async function reserveFiles(
  */
 export async function registerFiles(
   ctx: MutationCtx,
-  uploaded: readonly { fileId: Id<"files">; head: Infer<typeof fileHeadValidator> }[],
+  uploaded: readonly {
+    fileId: Id<"files">;
+    head: Infer<typeof fileHeadValidator>;
+    sha256?: string;
+  }[],
 ): Promise<void> {
   // 되풀이된 id 는 아래에서 모두 `reserved` 로 보여 사용량을 여러 번 돌려받는다.
   if (new Set(uploaded.map(({ fileId }) => fileId)).size < uploaded.length) {
     throw new ConvexError({ code: "file-repeated" });
   }
   const shrunk = await Promise.all(
-    uploaded.map(async ({ fileId, head: { byteSize, etag } }) => {
+    uploaded.map(async ({ fileId, head: { byteSize, etag }, sha256 }) => {
       const file = await ctx.db.get("files", fileId);
       if (file?.state.kind !== "reserved") {
         throw new ConvexError({ code: "file-not-reserved" });
@@ -131,7 +135,11 @@ export async function registerFiles(
       if (byteSize > file.byteSize) {
         throw new ConvexError({ code: "file-too-large" });
       }
-      await ctx.db.patch("files", fileId, { byteSize, state: { kind: "stored", etag } });
+      await ctx.db.patch("files", fileId, {
+        byteSize,
+        state: { kind: "stored", etag },
+        ...(sha256 !== undefined && { sha256 }),
+      });
       return { ownerId: file.ownerId, byteSize: file.byteSize - byteSize };
     }),
   );

@@ -96,6 +96,9 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 | `log` | Convex | 로그를 남기는 유일한 곳. 정해진 이름과 숫자만 받는다(§13). |
 | `job-access` | Convex | 작업 토큰 확인. `jobQuery`, `jobMutation`, `jobAction`, 작업의 프로젝트에 있는 문서만 주는 `getInJob`, 그리고 `jobAction` 이 부르는 단계를 선언하는 `internalJobMutation`(ADR-0021). 작업 토큰을 확인하는 유일한 곳. |
 | `jobs` | Convex | 작업의 시작(`startJob`), 작업자 호출, 잡기(`claim`), 마감, 실패(`failJob`). 가져오기와 내보내기가 함께 쓴다(ADR-0021). |
+| `exports` | Convex | 작가가 부르는 내보내기 함수. 시작(`begin`), 진행 구독(`get`), 목록(`list`), 다운로드 주소(`getDownloadUrl`). |
+| `export-job` | Convex | 작업자가 부르는 내보내기 함수(§10.2). 파일은 `exportJob.ts` 다. 최근 5개만 남기는 일도 여기서 한다. |
+| `export-snapshot` | Convex | 시작한 시점의 책을 `exportParts` 에 적고 읽는 유일한 곳. 파일은 `lib/exportSnapshot.ts` 다. |
 | `chapter-ops` | Convex | 간격을 둔 위치로 순서 바꾸기, 초안 표시, 버전 기록 목록과 미리보기, 현재로 복원과 새 챕터로 복원, 분할 시 각주 무결성, `assets` 를 조회하는 `validateReferences(doc, projectId)`. 순서 바꾸기, 버전 기록, 복원은 `chapterOps.ts` 에, 만들기, 저장, 초안 표시, 지우기는 `chapters.ts` 에 있다. |
 | `toc` | Convex | 가져온 책의 목차(§5.1). 영구 삭제 말고 `tocs` 를 다루는 유일한 곳이고 파일은 `lib/toc.ts` 다. 가져오기는 `saveToc`, 내보내기는 `getToc` 와 `toFlatToc` 를 부른다. |
 | `audit` | Convex | 감사 로그(`auditLog`)에 쓰는 유일한 곳(epub-workspace#9). |
@@ -132,7 +135,7 @@ projects                                       -- 책 한 권
   인덱스: 소유자+상태, 상태+삭제 시각
 
 projectRevisions                               -- 프로젝트마다 한 줄. 저장마다 바뀌는 값만 떼어 둔다
-  projectId, projectVersion, updatedAt         -- 챕터·메타데이터 저장마다 +1. 내보내기 멱등용(ADR-0011)
+  projectId, projectVersion, updatedAt         -- 챕터·목차·메타데이터·폰트를 고칠 때마다 +1. 내보내기 멱등용(ADR-0011)
   인덱스: 프로젝트
 
 chapters                                       -- 프로젝트 안의 순서 있는 목록. 본문은 없다
@@ -212,16 +215,24 @@ exports
   projectId
   options         { includeDrafts, validate }
   baseProjectVersion
-  chapters[]      { chapterId, versionId, title, isDraft }   -- 시작한 시점의 순서와 버전
-  book            { title, language, metadata, coverAssetId? } -- 시작한 시점의 메타데이터
-  progress        { status: 'pending' | 'packaging' | 'validating', tokenHash?, deadlineAt }
+  progress        { status: 'pending' | 'packaging', tokenHash?, deadlineAt }
+                  | { status: 'validating', tokenHash?, deadlineAt, sha256, skipped? }
+                                               -- skipped: 'skipped-by-user' | 'skipped-rate-limited'
                   | { status: 'done', finishedAt, assetId?, validation }  -- 오래된 결과물을 지우면 assetId 가 없어진다
                   | { status: 'failed', finishedAt, error }
                   | { status: 'superseded', supplantedBy → exports }
                                                -- validation: { status: 'pass' | 'fail' | 'failed-to-run'
                                                --   | 'skipped-by-user' | 'skipped-rate-limited',
                                                --   issues[], omittedIssues }
-  인덱스: 프로젝트+상태, 상태+deadlineAt
+  인덱스: 프로젝트+상태, 상태+deadlineAt, progress.assetId
+
+exportParts                                    -- 시작한 시점의 책을 나눠 담은 조각. 만든 지 1시간 뒤 지운다
+  projectId, exportId
+  part            { kind: 'book', title, language, metadata, coverAssetId?, fonts[] }
+                                               --   fonts: { assetId, fileId, contentType }
+                  | { kind: 'toc', entries[] } --   가져온 목차가 있는 책에만. tocs.entries 와 같은 모양
+                  | { kind: 'chapters', first, chapters[] }  -- 500개씩. { chapterId, versionId, title, isDraft }
+  인덱스: exportId+part.kind+part.first, 프로젝트
 
 chapterPurges                                  -- 지운 챕터의 남은 버전과 본문을 지울 일감(§5.7)
   projectId, chapterId, dueAt
@@ -251,7 +262,7 @@ auditLog                                       -- 추가만 하는 운영 감사
   인덱스: 대상 작가
 ```
 
-- **배열과 크기.** Convex 배열은 8 192개, 문서는 1 MiB 까지다. `exports.chapters` 는 챕터 1 000개에 약 150 KB 다(추정). 다만 챕터 제목이 모두 상한(300자)이면 한글로 1 000개에 약 1.0 MB 라 메타데이터와 검증 결과를 더하면 1 MiB 를 넘을 수 있다(계산값). 내보내기를 만들 때 넘는 책을 어떻게 할지 정한다. `issues` 와 `warnings` 는 500개까지만 저장하고 넘친 수를 `omittedIssues` 와 `omittedWarnings` 에 적는다. `issues` 는 심각한 것부터 남긴다. 순서대로 자르면 경고 뒤의 오류가 빠져 캐시에서 통과로 읽힌다. 문구는 500자, 경로는 150자에서 잘라 500개가 모두 길어도 1 MiB 를 넘지 않는다.
+- **배열과 크기.** Convex 배열은 8 192개, 문서는 1 MiB 까지다. 내보내기를 시작한 시점의 책은 한 문서에 들어가지 않을 수 있어 `exportParts` 에 나눠 담는다. 챕터 제목이 모두 상한(300자)이면 1 000개만으로 1 MiB 를 넘는다. 조각을 모두 더해 4 MB 까지 받고 넘으면 `export-too-large` 로 거절한다(§10.3). `issues` 와 `warnings` 는 500개까지만 저장하고 넘친 수를 `omittedIssues` 와 `omittedWarnings` 에 적는다. `issues` 는 심각한 것부터 남긴다. 순서대로 자르면 경고 뒤의 오류가 빠져 캐시에서 통과로 읽힌다. 문구는 500자, 경로는 150자에서 잘라 500개가 모두 길어도 1 MiB 를 넘지 않는다.
 - **목록의 크기.** 제목과 메타데이터에는 글자 상한이 있다(`docs/REQUIREMENTS.md` §7.2). 모든 글자가 4바이트일 때 프로젝트는 70 489바이트, 챕터는 1 342바이트다. 프로젝트와 휴지통 목록의 200개는 약 14.1 MB, 챕터 목록의 8 192개는 약 11.0 MB 라 한 트랜잭션의 읽기 한도와 함수의 반환 한도(16 MiB, 약 16.8 MB) 안에 든다. 2026-12-26 로컬 Convex 백엔드에서 프로젝트를 이보다 큰 77 469바이트로, 챕터를 1 342바이트로 채워 세 목록이 돌아오는 것을 확인했다. 가져오기도 `lib/bookFields.ts` 로 같은 상한을 지켜야 이 셈이 맞다. 그때 상한을 넘는 책을 자를지 거절할지 정한다.
 - **배열에 든 것의 모양.** `contributors` 는 `{ name, role }`, `issues` 는 `{ severity, code, message, path?, line?, column? }`, `warnings` 는 `{ code, message, chapterId?, location? }` 다. 에셋을 건너뛴 경고처럼 챕터가 없는 것도 있다.
 - **유일해야 하는 것**(챕터 위치, `fileId`, 하루 카운터, 진행 중인 가져오기의 해시)은 mutation 이 인덱스로 확인한다. mutation 은 직렬화 가능한 트랜잭션이라 두 요청이 경합하면 한쪽이 다시 돈다.
@@ -263,7 +274,7 @@ auditLog                                       -- 추가만 하는 운영 감사
   - **이름 바꾸기**: 챕터 제목과 같던 항목만 따라간다. 제목을 다르게 적은 항목은 그대로다.
   - **지우기**: 항목을 뺀다. 다른 챕터를 묶던 항목은 묶는 제목으로 남는다. 챕터를 가리키는 항목이 하나도 없으면 목차를 지운다.
   - **초안**: 목차는 그대로 두고 내보낼 때 뺀다. `toFlatToc` 가 책에 드는 챕터만 세어 번호를 매기고, 하위 항목이 남지 않은 묶는 제목을 뺀다. 다른 챕터를 묶는 초안은 묶는 제목으로 남는다.
-- **`projectVersion`** 은 챕터, 목차, 메타데이터를 고치는 모든 mutation 이 도우미 하나를 거쳐 올린다. 트리거는 없다. `projects` 가 아니라 `projectRevisions` 에 두는 이유는 `getOwned` 가 프로젝트 행을 읽기 때문이다. 같은 행에 있으면 저장할 때마다 그 프로젝트의 모든 구독이 다시 돈다.
+- **`projectVersion`** 은 챕터, 목차, 메타데이터를 고치거나 폰트를 등록하고 지우는 모든 mutation 이 도우미 하나를 거쳐 올린다. 폰트는 결과물에 파일로 들어가므로 올리지 않으면 폰트를 바꾼 뒤의 내보내기가 앞의 것과 같은 요청이 된다. 이미지는 본문이나 표지에 넣어 저장할 때 오른다. 트리거는 없다. `projects` 가 아니라 `projectRevisions` 에 두는 이유는 `getOwned` 가 프로젝트 행을 읽기 때문이다. 같은 행에 있으면 저장할 때마다 그 프로젝트의 모든 구독이 다시 돈다.
 
 ### 5.2 소유자 확인
 
@@ -395,7 +406,7 @@ TipTap 의 기본 확장은 이 표에 없는 속성을 더한다(`orderedList` 
 
 ### 5.7 정리 작업
 
-Convex 예약 작업이 하루에 한 번씩 돈다. 파일, 자동 저장, 멈춘 작업, 지운 챕터는 한 시간에 한 번, 어긋남 점검은 일주일에 한 번이다. 모두 내부 함수이고, 정해진 양만 처리하고 남으면 스스로 다시 예약한다(ADR-0023). 「훑는 법」이 커서인 작업은 지우지 않을 행도 만나므로 커서를 다음 실행에 넘긴다.
+Convex 예약 작업이 하루에 한 번씩 돈다. 파일, 자동 저장, 멈춘 작업, 지운 챕터, 내보내기 조각은 한 시간에 한 번, 어긋남 점검은 일주일에 한 번이다. 모두 내부 함수이고, 정해진 양만 처리하고 남으면 스스로 다시 예약한다(ADR-0023). 「훑는 법」이 커서인 작업은 지우지 않을 행도 만나므로 커서를 다음 실행에 넘긴다.
 
 | 작업 | 하는 일 | 훑는 법 |
 |---|---|---|
@@ -408,6 +419,7 @@ Convex 예약 작업이 하루에 한 번씩 돈다. 파일, 자동 저장, 멈�
 | 검증 캐시 | 30일 지난 `validationResults` 를 지운다 | ranAt |
 | 멈춘 작업 | 마감이 지났는데 끝나지 않은 가져오기와 내보내기를 실패로 처리한다. 보통은 예약한 마감 함수가 먼저 하고, 이 작업은 예약이 사라졌을 때를 맡는다. 프로젝트 없이 끝난 가져오기 행은 30일 뒤 지운다 | 상태+deadlineAt, 상태+finishedAt |
 | 지운 챕터 | `dueAt` 이 지난 `chapterPurges` 의 버전, 본문, 참조를 지우고 다 없어지면 그 행을 지운다 | dueAt |
+| 내보내기 조각 | 만든 지 1시간이 지난 `exportParts` 를 지운다. 작업 마감(15분)보다 길어 진행 중인 것은 읽을 수 있다. `exports` 행은 남는다 | 만든 시각 |
 | 어긋남 점검 | Blob 목록과 `files` 를 견줘 어긋난 수를 기록한다. 지우지 않는다 | Blob 목록과 `files` 를 커서로 |
 
 파일 지우기는 action 을 부르기 전에 `nextAttemptAt` 을 10분 뒤로 미룬다. action 이 죽어도 10분 뒤에 다시 잡힌다. 겹쳐 돌아도 지우기는 두 번 해도 같다.
@@ -674,23 +686,48 @@ Convex 에 저장하는 모든 본문은 두 단계를 통과한다. 모양 검�
 브라우저                        Convex                                    Vercel 작업자
 ────────                        ──────                                    ─────────────
 1. 옵션 선택(includeDrafts, validate)
-2. export.begin(projectId, options) → 멱등·밀어내기 판단(§10.3), 하루 한도 확인
-                                exports 행에 projectVersion 과 챕터 버전 목록 기록
+2. exports.begin(projectId, options) → 멱등·밀어내기 판단(§10.3), 하루 한도 확인
+                                exports 행에 projectVersion, exportParts 에 그 순간의 책 기록
                                 마감 함수와 작업자 호출 예약    →          202 로 답하고 이어서 처리
-3. exports 행 구독          ←   status 갱신                    ←          단계마다 jobMutation
-4. done → 서명된 다운로드 주소 + 검증 요약
+3. exports.get(exportId) 구독 ← status 갱신                    ←          단계마다 jobMutation
+4. done → exports.getDownloadUrl(exportId) + 검증 요약
 ```
+
+`exports.begin` 은 만들 수 없는 책을 `missing-title`, `missing-language`, `no-chapters`(초안을 빼면 남는 챕터가 없을 때도), `export-too-large` 로 거절한다. 한도에 걸리면 `export-limit-reached` 다. 거절하면 하루 횟수에 세지 않고 진행 중인 내보내기도 그대로다. `exports.list` 는 진행 중인 것, 끝난 것 10개, 실패한 것 10개를 최근 것부터 주고 밀려난 것은 뺀다. 목록에는 오류와 경고의 수만 있고, 알린 문제는 `exports.get` 이 준다.
 
 ### 10.2 서버 단계
 
 | # | 단계 | 모듈 | 메모 |
 |---|---|---|---|
-| 1 | **읽기** | `jobQuery` | `exports.chapters` 에 적힌 버전의 본문을 나눠 읽는다. 한 번에 약 4 MB 까지. |
+| 1 | **읽기** | `jobQuery` | 시작할 때 `exportParts` 에 적은 버전의 본문을 나눠 읽는다. 한 번에 약 4 MB 까지. |
 | 2 | **챕터 직렬화** | `chapter-codec`(`node-xml-adapter`). 먼저 `chapter-migrations` 가 오래된 문서를 이전 | 미리보기와 같은 코드 경로. |
 | 3 | **패키징** | `epub-build` | `container.xml`, OPF3(매니페스트, 스파인, Dublin Core), `nav.xhtml`(목차, 랜드마크) 합성. 이미지·폰트는 `jobAction` 이 준 읽기 주소로 Blob 에서 하나씩 흘려 읽는다. 초안 챕터는 옵션이 꺼져 있으면 스파인·목차에서 뺀다. |
 | 4 | **압축** | `epub-zip` | `mimetype` 이 첫 항목, STORED(무압축, extra field 없음), 나머지는 DEFLATE. |
 | 5 | **검증** | `epub-validate` | 결과물의 sha256 으로 `validationResults` 캐시 조회(작업자만 볼 수 있고 작가는 자기 내보내기로만 결과를 본다). 없으면 프로젝트별·작가별 하루 상한 안에서 epubcheck 실행. 상한에 걸리면 `'skipped-rate-limited'`, 옵션이 꺼져 있으면 `'skipped-by-user'`, 러너가 죽거나 시간을 넘기면 한 번 더 시도한 뒤 `'failed-to-run'`. 어느 경우든 내보내기는 끝난다. |
 | 6 | **저장** | `jobMutation` | `jobAction` 에서 결과물 크기만큼의 올리기 주소를 받아 PUT 한 번으로 Blob 에 올린다. 크기에 상관없이 나눠 올리지 않는다(ADR-0020). `jobAction` 이 `head()` 로 확인한 뒤 mutation 하나가 밀려났는지 확인하고, 파일을 `stored` 로 바꾸고, `assets` 행을 만들고, `status='done'` 으로 바꾼다. |
+
+**작업자가 부르는 함수**(`exportJob.ts`). 모두 `{ jobId, token }` 을 함께 보낸다. 어느 답이든 `{ ended: true }` 면 멈춘다. 나머지 답은 `{ ended: false, value }` 의 `value` 다.
+
+| 순서 | 함수 | 더 보내는 인자 | `value` |
+|---|---|---|---|
+| 1 | mutation `jobs.claim` | 없음 | `null`. 이 답을 받은 쪽만 일한다 |
+| 2 | query `exportJob.readBook` | 없음 | `{ projectId, startedAt, title, language, metadata, coverAssetId, fontAssetIds, toc }`. `coverAssetId` 와 `toc` 는 `null` 일 수 있다 |
+| 3 | query `exportJob.readChapters` | `{ from }` | `{ chapters: { title, doc, docSchemaVersion }[], next }` |
+| 4 | action `exportJob.getAssetUrls` | `{ assetIds }`, 100개까지 | `{ assetId, mediaType, url }[]`. 받은 순서대로다 |
+| 5 | mutation `exportJob.startValidation` | `{ sha256 }` | `{ isNeeded }` |
+| 6 | mutation `exportJob.saveValidation` | `{ issues, omittedIssues }` | `null`. `isNeeded` 이고 epubcheck 가 답했을 때만 부른다 |
+| 7 | action `exportJob.requestUpload` | `{ byteSize }` | `{ fileId, uploadUrl }` |
+| 8 | action `exportJob.finish` | `{ fileId }` | `null` |
+| 실패 | mutation `exportJob.fail` | `{ error }` | `null` |
+
+- **2.** `startedAt` 은 `dcterms:modified`, `projectId` 는 `bookIdentifier` 에 쓴다. `toc` 는 초안을 뺀 번호가 이미 맞춰져 있어 `nestToc` 에 넘기면 된다. `null` 이면 `Book.toc` 를 넘기지 않는다.
+- **3.** `from` 은 0 에서 시작해 받은 `next` 를 넘기고, `null` 이면 끝이다. 초안은 옵션대로 이미 빠져 있다. 한 번에 본문 약 4 MB(많아야 8 MB), 챕터 500개까지다. 초안만 이어진 자리에서는 `chapters` 가 비어도 `next` 가 있다. `doc` 은 JSON 글자이고 `docSchemaVersion` 은 `migrateChapter` 에 넘긴다.
+- **4.** 본문의 `image.src`, `coverAssetId`, `fontAssetIds` 를 되풀이 없이 모아 보낸다. 주소는 작업 마감까지 듣는다. 시작한 뒤에 지운 폰트도 읽을 수 있다.
+- **5.** 검증을 끈 내보내기도 부른다. `sha256` 은 결과물 전체의 해시다. 이 mutation 이 상태를 `validating` 으로 바꾸고, 캐시와 하루 한도를 보고, 건너뛴 이유를 적는다. 다시 불러도 한도에서 한 번만 센다. epubcheck 를 한 번 더 돌리는 것도 세지 않는다.
+- **6.** 문제가 8 000개를 넘으면 `fatal`, `error`, `warning`, `info`, `usage` 순서로 앞의 8 000개만 보내고 나머지의 수를 `omittedIssues` 에 적는다. 문구는 500자, 경로는 150자로 먼저 자른다. 인자는 16 MiB 까지다. 두 번 돌려도 epubcheck 가 답하지 않았으면 부르지 않고 8번으로 간다. 그러면 `failed-to-run` 으로 적힌다.
+- **7.** 5번 전이나 5·6번과 함께 해도 된다. `byteSize` 는 정확한 크기다. PUT 의 `Content-Type` 은 `application/epub+zip` 이다. 작가의 저장 한도를 넘으면 `file-quota-exceeded` 예외다.
+- **8.** 5번과 올리기가 모두 끝난 뒤에 부른다. 올라온 크기가 7번과 다르면 `file-size-mismatch`, 파일이 없으면 `file-not-uploaded`, 5번을 부르지 않았으면 `validation-not-started` 예외다. 답을 잃어 다시 부르면 `ended` 가 온다.
+- **실패.** `error` 는 `BuildError` 의 여섯 코드, `OpfError` 의 `missing-title` 과 `missing-language`, 그리고 `asset-unavailable`(에셋을 읽지 못함), `file-quota-exceeded`, `worker-failed`(그 밖) 가운데 하나다. 다른 값은 `invalid-job-arguments` 로 거절한다. 작가가 `exports.get` 으로 이 코드를 본다. 부르지 않으면 마감에 `deadline-exceeded` 로 끝난다.
 
 **`epub-build` 의 규칙**(`packages/epub` 의 `buildEpub`)
 
@@ -708,13 +745,15 @@ Convex 에 저장하는 모든 본문은 두 단계를 통과한다. 모양 검�
 ADR-0011 의 요약.
 
 - **같은 요청의 기준**은 `(projectId, baseProjectVersion, options)` 다. `projectVersion` 은 챕터·메타데이터 저장마다 오른다(챕터의 `version` 과 별개).
-- **스냅샷.** `export.begin` 이 한 트랜잭션에서 챕터 순서, 제목, 현재 버전 id 를 적는다. 버전의 본문은 불변이라 도중에 저장해도 결과물에 영향이 없다. 메타데이터는 같은 순간의 값을 함께 적는다.
-- **프로젝트당 진행 중 하나.** 진행 중일 때 두 번째 `export.begin` 이 오면
-  - 같은 버전과 같은 옵션 → 기존 id 반환(새 작업 없음).
+- **스냅샷.** `exports.begin` 이 한 트랜잭션에서 챕터 순서, 제목, 초안 표시, 현재 버전 id, 목차, 폰트를 적는다. 버전의 본문은 불변이라 도중에 저장해도 결과물에 영향이 없다. 메타데이터와 표지는 같은 순간의 값을 함께 적는다. 폰트는 에셋이 바로 지워지므로 파일의 id 까지 적는다.
+- **스냅샷의 크기.** 4 MB, 챕터 8 192개, 폰트 1 000개까지다. 넘으면 `export-too-large` 다. 트랜잭션 하나는 16 MiB 까지 쓰지만 무료 배포는 전체가 1초에 4 MiB 까지 쓴다. 2026-12-27 로컬 Convex 백엔드에서 제목이 모두 300자인 8 192챕터 책을 그대로 적자 시작은 됐지만(약 11 MB) 바로 뒤에 작업자를 부르는 action 이 `Too many writes per second` 로 죽었다. 작업은 마감까지 멈춰 있고 그동안 다른 작가의 저장도 거절된다. 제목이 모두 60자인 8 192챕터 책과 목차는 시작했고, 책 정보를 읽는 데 0.1초, 본문을 17번에 나눠 읽는 데 2.0초 걸렸다. 한 화 24 KB 인 1 000챕터 책의 본문 24 MB 는 7번에 1.3초다. 수동 저장의 메모가 길고 그런 챕터가 수천 개여도 같은 오류로 거절한다.
+- **프로젝트당 진행 중 하나.** 진행 중일 때 두 번째 `exports.begin` 이 오면
+  - 같은 버전과 같은 옵션 → 기존 id 반환(새 작업 없음). 하루 횟수에 세지 않는다. 끝난 내보내기는 같은 버전이어도 다시 만든다. 파일이 지워졌거나 검증을 다시 하려는 것일 수 있다.
   - 다른 버전 또는 다른 옵션 → 같은 mutation 에서 앞의 것을 `'superseded'` 로 바꾸고 `supplantedBy` 에 새 id 를 적고 새 내보내기를 시작한다.
 - **밀려났을 때 작업자 동작.** 밀려난 작업의 `jobQuery`·`jobMutation` 은 예외 대신 밀려났다고 답하고 작업자는 멈춘다. `assets` 행은 만들어지지 않는다. 이미 올린 파일은 `reserved` 로 남아 버려진 업로드로 정리된다(§5.7). 그래서 밀려난 내보내기에는 `assetId` 가 없다.
 - **클라이언트 계약.** 밀려난 내보내기를 구독하던 화면은 `supplantedBy` 로 **자동으로 옮겨** 간다. 작가에게는 두 번째 클릭이 첫 번째를 흡수한 하나의 진행으로 보인다.
-- **다운로드 주소.** 끝난 내보내기의 주소는 누를 때마다 새로 서명한다(15분).
+- **다운로드 주소.** 끝난 내보내기의 주소는 누를 때마다 새로 서명한다(15분). 끝나지 않았거나 파일을 지운 내보내기는 `export-file-gone` 이다.
+- **최근 5개.** 내보내기를 끝내는 mutation 이 프로젝트의 여섯 번째부터 에셋을 지우고, 그 `exports` 행의 `assetId` 를 없애고, 파일을 15분 뒤에 지우기로 한다. 방금 내준 주소가 그때까지 듣는다. 올리기 주소가 만료되고 1시간이 지나지 않은 파일은 그때까지 미룬다(§5.3). 기록과 검증 결과는 남는다.
 - **크기.** 내보낸 EPUB 에 따로 정한 상한은 없다. 작가의 총 저장 한도와 작업자의 메모리·실행 시간이 실제 한계다.
 
 ---

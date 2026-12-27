@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import crons from "../convex/crons.js";
 
-it("정리 작업 열 개가 정해진 간격으로 돈다", () => {
+it("정리 작업 열한 개가 정해진 간격으로 돈다", () => {
   const jobs = Object.values(crons.crons).map(({ name, schedule }) => [name, schedule.type]);
 
   expect(Object.fromEntries(jobs)).toEqual({
@@ -14,6 +14,7 @@ it("정리 작업 열 개가 정해진 간격으로 돈다", () => {
     "cleanup/autosaves:run": "hourly",
     "cleanup/jobs:run": "hourly",
     "cleanup/chapters:run": "hourly",
+    "cleanup/exportParts:run": "hourly",
     "cleanup/drift:run": "weekly",
   });
 });

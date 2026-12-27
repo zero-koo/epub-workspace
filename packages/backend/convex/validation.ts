@@ -39,6 +39,9 @@ const HALF_CHARACTER = /[\uD800-\uDBFF]$/u;
 
 const cut = (text: string, length: number) => text.slice(0, length).replace(HALF_CHARACTER, "");
 
+/** 하루 카운터의 날짜. UTC 다. */
+export const today = () => new Date().toISOString().slice(0, "YYYY-MM-DD".length);
+
 /** 오늘(UTC)의 실행 한 번을 프로젝트와 작가 앞으로 센다. 한도에 걸리면 아무것도 세지 않고 `false` 다. */
 export const claimRun = internalMutation({
   args: { projectId: v.id("projects") },
@@ -49,7 +52,7 @@ export const claimRun = internalMutation({
       throw new Error(`프로젝트가 없다: ${projectId}`);
     }
     const { ownerId } = project;
-    const date = new Date().toISOString().slice(0, "YYYY-MM-DD".length);
+    const date = today();
 
     const projectDay = await db
       .query("validationRuns")

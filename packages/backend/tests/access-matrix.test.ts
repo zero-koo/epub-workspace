@@ -111,6 +111,14 @@ const matrix: readonly Row[] = [
   row(api.assets.getUrls, ({ assets, cover }) => ({ assetIds: [assets, cover] })),
   row(api.assets.removeFont, ({ font }) => ({ assetId: font })),
 
+  row(api.exports.begin, ({ projects }) => ({
+    projectId: projects,
+    options: { includeDrafts: false, validate: true },
+  })),
+  row(api.exports.list, ({ projects }) => ({ projectId: projects })),
+  row(api.exports.get, ({ exported }) => ({ exportId: exported })),
+  row(api.exports.getDownloadUrl, ({ exported }) => ({ exportId: exported })),
+
   row(api.audit.listMine, () => ({ paginationOpts: { numItems: 10, cursor: null } })),
 
   row(api.trash.list, () => ({})),
@@ -134,7 +142,7 @@ async function setUp() {
   return { ...authors, seed };
 }
 
-/** 책 하나와 거기 딸린 표지, 폰트, 올렸지만 등록하지 않은 이미지. */
+/** 책 하나와 거기 딸린 표지, 폰트, 올렸지만 등록하지 않은 이미지, 끝난 내보내기. */
 async function seedShelf(
   {
     t,
@@ -156,7 +164,7 @@ async function seedShelf(
       ...{ targetUserId: ownerId, targetResource: "projects", targetId: projectId },
     });
     const file = { ownerId, projectId, byteSize: png.length, uploadExpiresAt: NOW };
-    const addAsset = async (kind: "cover" | "font", contentType: string) => {
+    const addAsset = async (kind: "cover" | "export-epub" | "font", contentType: string) => {
       const fileId = await db.insert("files", {
         ...{ ...file, kind, contentType },
         pathname: `files/${projectId}-${kind}`,
@@ -170,6 +178,14 @@ async function seedShelf(
     return {
       cover: await addAsset("cover", "image/png"),
       font: await addAsset("font", "font/woff2"),
+      exported: await db.insert("exports", {
+        ...{ projectId, baseProjectVersion: 1, options: { includeDrafts: false, validate: true } },
+        progress: {
+          ...{ status: "done", finishedAt: NOW },
+          assetId: await addAsset("export-epub", "application/epub+zip"),
+          validation: { status: "pass", issues: [], omittedIssues: 0 },
+        },
+      }),
       uploaded: await db.insert("files", {
         ...{ ...file, pathname, kind: "image", contentType: "image/png" },
         state: { kind: "reserved" },
