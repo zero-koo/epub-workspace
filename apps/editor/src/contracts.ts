@@ -3,6 +3,7 @@
  */
 
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
+import type { PublicErrorCode } from "@epub/backend/convex/lib/publicErrors.js";
 import type { ChapterDoc } from "@epub/chapter";
 import type { Editor } from "@tiptap/core";
 
@@ -17,8 +18,10 @@ export type SaveStatus =
   | { kind: "retrying" }
   /** 다른 곳에서 먼저 저장해 멈췄다. */
   | { kind: "stale" }
-  /** 서버가 본문을 거절했다. `code` 는 서버의 오류 코드다(docs/SCREENS.md §16.1). */
-  | { kind: "rejected"; code: string };
+  /** 서버가 본문을 거절했다. 코드마다 문구가 있다(docs/SCREENS.md §16.1). */
+  | { kind: "rejected"; code: Exclude<PublicErrorCode, "image-not-found"> }
+  /** 지워진 이미지가 본문에 있어 거절했다. `ids` 는 빼면 저장되는 이미지다. */
+  | { kind: "rejected"; code: "image-not-found"; ids: readonly string[] };
 
 export type FlushResult = "saved" | "stale" | "rejected" | "offline";
 
@@ -31,7 +34,7 @@ export interface ChapterSession {
   readonly baseVersion: number;
   /** 기다리지 않고 바로 저장하고, 끝난 결과를 준다. */
   flush: () => Promise<FlushResult>;
-  /** 원고를 서버에서 온 글로 바꾼다. 저장할 것으로 세지 않는다. */
+  /** 챕터의 본문을 서버에서 온 글로 바꾼다. 저장할 것으로 세지 않는다. */
   replaceBody: (doc: ChapterDoc, version: number) => void;
   /** 자동 저장과 고치기를 멈춘다. */
   pause: () => void;

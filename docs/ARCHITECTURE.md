@@ -1167,4 +1167,4 @@ MVP 가 안고 가는 부채다. 어느 것도 MVP 를 막지 않지만 출시 �
 | `.gitignore` | 바꿈 | 로컬 Convex 백엔드가 쓰는 `.convex/` 를 더한다 |
 | `vercel.ts` | 바꿈 | 프로덕션 빌드 명령이 `convex deploy` 를 거치게 한다. Vercel 에 배포 키가 있어야 빌드가 되므로 뼈대 티켓이 아니라 Phase 1 마무리(epub-workspace#12)에서 키와 함께 한다. 분기는 `packages/backend/scripts/vercel-build.sh` 에 있다. `vercel.ts` 의 값은 모두 리터럴로 적는다. GitHub 연동 배포는 템플릿 문자열이나 상수가 있으면 빌드 전에 실패한다. `outputDirectory` 는 `apps/editor/dist/client` 이고 파일이 아닌 주소는 셸로 보낸다(ADR-0027). 없는 `assets/` 파일은 404 로 답한다. 셸로 답하면 새로 배포한 뒤 옛 화면이 HTML 을 스크립트로 읽는다. main 만 배포한다 |
 | `README.md` | 바꿈 | 설치 순서와 패키지 설명 |
-| `tsconfig.base.json`, `pnpm-workspace.yaml`, `.nvmrc`, `apps/editor/.gitkeep` | 그대로 | 저장소와 무관하다 |
+| `tsconfig.base.json`, `pnpm-workspace.yaml`, `.nvmrc` | 그대로 | 저장소와 무관하다 |

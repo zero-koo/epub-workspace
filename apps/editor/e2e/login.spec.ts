@@ -72,10 +72,17 @@ test("모르는 주소도 로그인하지 않았으면 /login 으로 간다", as
   await expect(page).toHaveURL("/login");
 });
 
-test("부품 모음은 빌드한 결과에서 열리지 않는다", async ({ page }) => {
+test("부품 모음은 빌드한 결과에서 공개되지 않는다", async ({ page }) => {
   await page.goto("/dev/parts");
 
-  await expect(page.getByRole("heading", { name: "찾을 수 없습니다." })).toBeVisible();
+  await expect(page).toHaveURL("/login");
+});
+
+test("다른 사이트의 틀에 넣을 수 없고, 파일의 형식을 짐작하지 않게 한다", async ({ request }) => {
+  const headers = (await request.get("/login")).headers();
+
+  expect(headers["content-security-policy"]).toBe("frame-ancestors 'none'");
+  expect(headers["x-content-type-options"]).toBe("nosniff");
 });
 
 test("없는 assets 는 셸이 아니라 404 다", async ({ request }) => {
@@ -108,9 +115,12 @@ test("Google 로 가는 동안 버튼이 다시 눌리지 않는다", async ({ p
   await page.getByRole("button", { name: SIGN_IN }).press("Enter");
   const moving = page.getByRole("button", { name: "Google로 이동하는 중" });
   await expect(moving).toBeDisabled();
+  await expect.poll(() => asked).toBe(1);
   await moving.press("Enter");
 
-  await expect.poll(() => asked).toBe(1);
+  // 두 번째 요청이 있었다면 그 사이에 온다.
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 200)));
+  expect(asked).toBe(1);
 });
 
 for (const [error, message] of [

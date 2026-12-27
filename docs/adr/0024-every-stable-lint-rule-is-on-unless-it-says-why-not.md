@@ -50,7 +50,7 @@
 | `.githooks/`, `biome/` | `noConsole` | 출력이 화면이다 |
 | `*.config.ts`, Convex 의 `schema.ts`·`http.ts`·`crons.ts` | `noDefaultExport` | 도구가 기본 내보내기를 읽는다 |
 | `apps/editor/src/routes/` | `useFilenamingConvention` | TanStack Router 가 파일 이름을 주소로 읽는다(`books.$projectId.index.tsx`) |
-| `apps/editor/src/styles.css` | `noHexColors` | 색을 값으로 적는 하나뿐인 곳이다. `docs/SCREENS.md` §2.1 의 표와 같은 모양으로 적어 견준다 |
+| `apps/editor/src/styles.css` | `noHexColors` | 토큰의 값과 Google 이 정한 로그인 버튼의 색을 적는다. 토큰은 `docs/SCREENS.md` §2.1 의 표와 같은 모양으로 적어 견준다 |
 | `packages/*/src/index.ts` | `noBarrelFile`, `noReExportAll` | 패키지의 입구다. 안쪽 파일을 모아 내보내는 것이 하는 일이다 |
 
 ### 기본값으로 두어 zk-note 보다 엄격한 것

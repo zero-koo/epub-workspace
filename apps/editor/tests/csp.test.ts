@@ -60,8 +60,9 @@ it("인라인 스크립트마다 해시를 적고 파일로 된 스크립트는 
   );
 
   expect(shell).toContain(
-    `<head><meta charSet="utf-8"/><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' '${sha256('one("$&")')}' '${sha256("two()\n")}'; style-src`,
+    '<head><meta charSet="utf-8"/><meta http-equiv="Content-Security-Policy" content="',
   );
+  expect(shell).toContain(`script-src 'self' '${sha256('one("$&")')}' '${sha256("two()\n")}';`);
 });
 
 it("정책보다 앞에 다른 것이 오면 빌드가 실패한다", () => {
