@@ -20,6 +20,16 @@ export interface AuditExceptions {
   checkedByConvex: readonly string[];
 }
 
+/** `convex/` 에서 던지는 `ConvexError` 의 코드. */
+export interface ErrorCodes {
+  /** 화면이 듣는 코드. */
+  heardByScreen: readonly string[];
+  /** 작업자만 듣는 코드. 던지는 파일마다 적어, 화면이 부르는 파일에서 던지면 걸리게 한다. */
+  heardByWorker: Readonly<Record<string, readonly string[]>>;
+  /** 글자로 적지 않은 코드. 자리(`파일: 소스`)마다 될 수 있는 값을 적는다. */
+  computed: Readonly<Record<string, readonly string[]>>;
+}
+
 interface Import {
   from: string;
   /** 모듈을 통째로 가져오면 `*`, 이름 없이 가져오면 빈 글자다. */
@@ -97,6 +107,50 @@ export function audit(files: readonly BackendFile[], exceptions: AuditExceptions
   ];
 }
 
+/** 던지는 코드와 목록이 어긋난 곳. 목록에 없는 코드와, 목록에만 남은 코드를 모두 찾는다. */
+export function auditErrorCodes(
+  files: readonly Pick<BackendFile, "path" | "source">[],
+  { heardByScreen, heardByWorker, computed }: ErrorCodes,
+): string[] {
+  const thrown = files.flatMap((file) =>
+    readSource(file).thrownCodes.map((code) => ({ ...code, path: file.path })),
+  );
+  const workerCodes = Object.entries(heardByWorker).flatMap(([path, values]) =>
+    values.map((code) => ({ path, code })),
+  );
+  const places = thrown.flatMap(({ path, source }) =>
+    source === undefined ? [] : [`${path}: ${source}`],
+  );
+  const codes = [
+    ...thrown.flatMap(({ path, code }) => (code === undefined ? [] : [{ path, code }])),
+    ...Object.entries(computed).flatMap(([place, values]) =>
+      values.map((code) => ({ path: place.slice(0, place.indexOf(": ")), code })),
+    ),
+  ];
+  return [
+    ...places
+      .filter((place) => !Object.hasOwn(computed, place))
+      .map((place) => `${place}: 될 수 있는 값을 적지 않은 오류 코드`),
+    ...Object.keys(computed)
+      .filter((place) => !places.includes(place))
+      .map((place) => `${place}: 예외에 적혀 있지만 없는 자리`),
+    ...codes
+      .filter(
+        ({ path, code }) => !(heardByScreen.includes(code) || heardByWorker[path]?.includes(code)),
+      )
+      .map(({ path, code }) => `${path}: 목록에 없는 오류 코드 ${code}`),
+    ...heardByScreen
+      .filter((code) => !codes.some((each) => each.code === code))
+      .map((code) => `${code}: 목록에 있지만 던지지 않는 오류 코드`),
+    ...workerCodes
+      .filter(({ path, code }) => !codes.some((each) => each.path === path && each.code === code))
+      .map(({ path, code }) => `${path}: ${code}: 목록에 있지만 던지지 않는 오류 코드`),
+    ...workerCodes
+      .filter(({ code }) => heardByScreen.includes(code))
+      .map(({ path, code }) => `${path}: ${code}: 두 목록에 모두 있는 오류 코드`),
+  ];
+}
+
 function auditFile(file: BackendFile, exceptions: AuditExceptions): string[] {
   const { path } = file;
   const facts = readSource(file);
@@ -169,6 +223,7 @@ function readSource({ path, source }: Pick<BackendFile, "path" | "source">) {
 
   const imports: Import[] = [];
   const exportedCalls: { name: string; callee: string }[] = [];
+  const thrownCodes: ThrownCode[] = [];
   let readsIdentity = false;
   let namesAuditLog = false;
   let changesRows = false;
@@ -196,6 +251,15 @@ function readSource({ path, source }: Pick<BackendFile, "path" | "source">) {
     CallExpression({ callee, arguments: [target] }) {
       if (nameOf(callee) === "require" && target !== undefined) {
         importsWhole(nameOf(target));
+      }
+    },
+    NewExpression({ callee, arguments: [data] }) {
+      const name = callee.type === "MemberExpression" ? nameOf(callee.property) : nameOf(callee);
+      const isRenamed = imports.some(
+        (each) => each.name === "ConvexError" && each.local === name && name !== "",
+      );
+      if (name === "ConvexError" || isRenamed) {
+        thrownCodes.push(codeOf(data, source));
       }
     },
     ExportAllDeclaration(node) {
@@ -245,7 +309,25 @@ function readSource({ path, source }: Pick<BackendFile, "path" | "source">) {
     },
   }).visit(program);
 
-  return { imports, exportedCalls, readsIdentity, namesAuditLog, changesRows };
+  return { imports, exportedCalls, thrownCodes, readsIdentity, namesAuditLog, changesRows };
+}
+
+/** 글자로 적은 코드는 `code`, 실행해야 아는 코드는 그 자리의 `source` 다. */
+type ThrownCode = { code: string; source?: never } | { code?: never; source: string };
+
+function codeOf(data: ESTree.Node | undefined, source: string): ThrownCode {
+  // 펼친 값이 코드를 덮을 수 있으면 실행해야 안다.
+  const property =
+    data?.type === "ObjectExpression" &&
+    data.properties.every((each) => each.type !== "SpreadElement")
+      ? data.properties.find((each) => each.type === "Property" && nameOf(each.key) === "code")
+      : undefined;
+  if (property?.type !== "Property") {
+    return { source: data === undefined ? "" : source.slice(data.start, data.end) };
+  }
+  const { value } = property;
+  const code = value.type === "Identifier" ? "" : nameOf(value);
+  return code === "" ? { source: source.slice(value.start, value.end) } : { code };
 }
 
 /** 이름이나 고정된 글자. 실행해야 아는 것은 빈 글자다. */

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
-import { internal } from "../convex/_generated/api.js";
+import { api, internal } from "../convex/_generated/api.js";
 import type { Doc, Id } from "../convex/_generated/dataModel.js";
 import { epubcheckCode, type LogEntry, record } from "../convex/log.js";
 import { seedBook, twoAuthors } from "./fixtures.js";
@@ -36,6 +36,7 @@ describe("받는 값", () => {
   it("글자, 모르는 이름, 모르는 필드는 타입 검사가 막는다", () => {
     const title: string = "비밀 제목";
     const jobId = "id" as Id<"exports">;
+    const [userId, projectId] = ["id" as Id<"users">, "id" as Id<"projects">];
     const attempts = [
       // @ts-expect-error 정하지 않은 이름
       () => record({ event: title, files: 1 }),
@@ -47,9 +48,13 @@ describe("받는 값", () => {
       () => record({ ...codes, byCode: [{ code: title, count: 1 }] }),
       // @ts-expect-error 아무 글자의 id
       () => record({ event: "epubcheck.requested", jobId: title, answer: "run" }),
+      // @ts-expect-error 편집기 카운터에 적은 글자
+      () => record({ event: "editor.restore_offered", userId, serverAhead: title }),
+      // @ts-expect-error 저장 충돌에 붙인 본문
+      () => record({ event: "chapter.save_stale", userId, projectId, doc: title }),
     ];
     const codes = { event: "epubcheck.errors_by_code", jobId, omitted: 0 } as const;
-    expect(attempts).toHaveLength(5);
+    expect(attempts).toHaveLength(7);
   });
 
   it("epubcheck 의 코드를 세고, 코드의 모양이 아닌 글자는 other 로 센다", () => {
@@ -64,6 +69,37 @@ describe("받는 값", () => {
         byCode: { "RSC-005": 2, HTM_058: 1, other: 2 },
       },
     ]);
+  });
+});
+
+describe("저장 충돌", () => {
+  it("오래된 저장마다 한 줄을 남기고 성공한 저장에는 남기지 않는다", async () => {
+    const { t, author } = await twoAuthors();
+    const book = await seedBook(t, author.id);
+    const { projects: projectId, chapters: chapterId, chapterVersions: versionId } = book;
+    const doc = '{"type":"doc","content":[{"type":"paragraph"}]}';
+    const savers = [
+      async (baseVersion: number) =>
+        await author.as.mutation(api.chapters.save, { chapterId, doc, baseVersion }),
+      async (baseVersion: number) =>
+        await author.as.mutation(api.chapters.saveManual, {
+          ...{ chapterId, doc, baseVersion, memo: "비밀 메모", keepsReplaced: true },
+        }),
+      async (baseVersion: number) =>
+        await author.as.mutation(api.chapterOps.restore, { versionId, baseVersion }),
+    ];
+
+    for (const [index, save] of savers.entries()) {
+      logs.length = 0;
+      // biome-ignore lint/performance/noAwaitInLoops: 앞 저장의 버전을 이어받는다
+      expect(await save(index + 1)).toMatchObject({ stale: false });
+      expect(logs).toEqual([]);
+
+      expect(await save(index + 1)).toMatchObject({ stale: true });
+      expect(logs).toEqual([
+        { level: "info", event: "chapter.save_stale", userId: author.id, projectId },
+      ]);
+    }
   });
 });
 

@@ -1,11 +1,19 @@
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel.js";
-import { dropRefs, findImages, imageNotFound, refsOf, setBodyRefs } from "./lib/assetRefs.js";
+import {
+  dropRefs,
+  findImages,
+  imageNotFound,
+  keepBodyRefs,
+  refsOf,
+  setBodyRefs,
+} from "./lib/assetRefs.js";
 import { checkChapterTitle } from "./lib/bookFields.js";
 import { checkBody, dropImages, EMPTY_BODY } from "./lib/chapterBody.js";
 import { lastPosition } from "./lib/chapterOrder.js";
 import { bumpProjectVersion } from "./lib/projectRevision.js";
 import { addToToc, removeFromToc } from "./lib/toc.js";
+import { record } from "./log.js";
 import {
   getOwned,
   type OwnerMutationCtx,
@@ -31,16 +39,21 @@ export interface SaveResult {
   version: number;
 }
 
-/** 빈 챕터를 책의 맨 끝에 만든다. */
+/** 챕터를 책의 맨 끝에 만든다. `doc` 은 첫 본문이고, 없으면 빈 챕터다. 저장할 수 없는 본문이면 챕터도 만들지 않는다. */
 export const create = ownerMutation({
-  args: { projectId: v.id("projects"), title: v.string() },
-  handler: async (ctx, { projectId, title }): Promise<Id<"chapters">> => {
+  args: {
+    projectId: v.id("projects"),
+    title: v.string(),
+    isDraft: v.optional(v.boolean()),
+    doc: v.optional(v.string()),
+  },
+  handler: async (ctx, { projectId, title, isDraft = false, doc }): Promise<Id<"chapters">> => {
     await getOwned(ctx, "projects", projectId);
     checkChapterTitle(title);
     const { chapterId } = await addChapter(
       ctx,
-      { projectId, title, isDraft: false },
-      { doc: EMPTY_BODY, source: "autosave" },
+      { projectId, title, isDraft },
+      doc === undefined ? { doc: EMPTY_BODY, source: "autosave" } : { doc, source: "manual" },
     );
     return chapterId;
   },
@@ -91,9 +104,13 @@ export const save = ownerMutation({
   },
 });
 
-/** 작가가 직접 남기는 저장. 정리 작업이 지우지 않는다. */
+/** 작가가 직접 남기는 저장. 정리 작업이 지우지 않는다. `keepsReplaced` 를 켜면 밀려나는 자동 저장도 지우지 않는다. */
 export const saveManual = ownerMutation({
-  args: { ...saveArgs, memo: v.optional(v.string()) },
+  args: {
+    ...saveArgs,
+    memo: v.optional(v.string()),
+    keepsReplaced: v.optional(v.boolean()),
+  },
   handler: async (ctx, edit): Promise<SaveResult> => {
     if (Array.from(edit.memo ?? "").length > MAX_MEMO_CHARACTERS) {
       throw new ConvexError({ code: "memo-too-long" });
@@ -143,7 +160,7 @@ export const remove = ownerMutation({
   },
 });
 
-export async function currentVersionOf(
+async function currentVersionOf(
   { db }: Pick<OwnerQueryCtx, "db">,
   chapterId: Id<"chapters">,
 ): Promise<Doc<"chapterVersions">> {
@@ -215,22 +232,34 @@ export async function addChapter(
   return { omittedImages, chapterId };
 }
 
+type Edit = Omit<NewVersion, "projectId" | "version" | "savedAt"> & {
+  baseVersion: number;
+  /** 켜면 밀려나는 자동 저장을 수동 저장으로 바꾼다. 그대로 두면 한 시간 뒤부터 정리 작업이 지울 수 있다. */
+  keepsReplaced?: boolean | undefined;
+};
+
 export async function saveBody(
   ctx: OwnerMutationCtx,
-  {
-    baseVersion,
-    ...edit
-  }: Omit<NewVersion, "projectId" | "version" | "savedAt"> & { baseVersion: number },
+  { baseVersion, keepsReplaced = false, ...edit }: Edit,
 ): Promise<SaveResult & Inserted> {
   const { projectId } = await getOwned(ctx, "chapters", edit.chapterId);
   const current = await currentVersionOf(ctx, edit.chapterId);
   if (current.version !== baseVersion) {
+    record({ event: "chapter.save_stale", userId: ctx.owner._id, projectId });
     return { stale: true, version: current.version, omittedImages: 0 };
+  }
+  const isPromoted = keepsReplaced && current.source === "autosave";
+  if (isPromoted) {
+    // 새 본문이 챕터의 참조를 바꾸기 전에 옮긴다.
+    await keepBodyRefs(ctx, current);
   }
   const version = current.version + 1;
   const savedAt = Date.now();
   const { omittedImages } = await insertVersion(ctx, { ...edit, projectId, version, savedAt });
-  await ctx.db.patch("chapterVersions", current._id, { supersededAt: savedAt });
+  await ctx.db.patch("chapterVersions", current._id, {
+    supersededAt: savedAt,
+    ...(isPromoted && { source: "manual" }),
+  });
   await bumpProjectVersion(ctx, projectId);
   return { omittedImages, stale: false, version };
 }

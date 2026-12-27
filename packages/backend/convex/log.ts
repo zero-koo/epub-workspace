@@ -46,6 +46,12 @@ export type LogEntry =
       jobId: Id<"exports">;
       answer: "cached" | "run" | "skipped-by-user" | "skipped-rate-limited";
     }
+  /** 다른 탭이나 기기가 먼저 저장해 받지 않은 저장. */
+  | { event: "chapter.save_stale"; userId: Id<"users">; projectId: Id<"projects"> }
+  /** 30초 넘게 밀렸다가 서버와 다시 이어진 저장. */
+  | { event: "editor.saves_delayed"; userId: Id<"users">; chapters: number; oldestMs: number }
+  /** 기기에 남은 글을 되살릴지 물었다. `serverAhead` 는 그 사이 서버에 다른 저장이 있었는지다. */
+  | { event: "editor.restore_offered"; userId: Id<"users">; serverAhead: boolean }
   | { event: "cleanup.deletions"; task: CleanupTask; count: number }
   | { event: "files.delete_retries" | "files.delete_stuck"; files: number }
   | { event: "files.drift"; filesWithoutRow: number; rowsWithoutFile: number }
