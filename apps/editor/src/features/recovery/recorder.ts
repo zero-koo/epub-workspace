@@ -46,6 +46,8 @@ interface Mirror {
   session: ChapterSession;
   context: DraftContext;
   isBodyUnsaved: boolean;
+  /** 마지막으로 안 상태. 끊긴 뒤에 고치면 상태가 그대로라 `settle` 이 불리지 않는다. */
+  status: SaveStatus;
   /** 저장이 밀리기 시작한 때. */
   delayedSince: number | null;
   isWriting: boolean;
@@ -143,7 +145,8 @@ export function createRecorder({ store, tabs, onDelayed }: RecorderOptions): Rec
       onDelayed({ chapters: delays.length, oldestMs: Math.max(...delays) });
     }
   };
-  const followDelay = (mirror: Mirror, { kind }: SaveStatus) => {
+  const followDelay = (mirror: Mirror) => {
+    const { kind } = mirror.status;
     if (kind === "offline" || kind === "retrying") {
       if (isUnsaved(mirror)) {
         mirror.delayedSince ??= Date.now();
@@ -157,7 +160,7 @@ export function createRecorder({ store, tabs, onDelayed }: RecorderOptions): Rec
   const start = (session: ChapterSession, context: DraftContext): Mirror => {
     const { editor, chapterId } = session;
     const mirror: Mirror = {
-      ...{ session, context },
+      ...{ session, context, status: session.status },
       ...{ isBodyUnsaved: false, delayedSince: null, isWriting: false, isBehind: false },
     };
     let seen = editor.state.doc;
@@ -165,12 +168,14 @@ export function createRecorder({ store, tabs, onDelayed }: RecorderOptions): Rec
       if (editor.state.doc !== seen) {
         seen = editor.state.doc;
         mirror.isBodyUnsaved = true;
+        followDelay(mirror);
         void write(mirror);
       }
     });
     // 숨은 챕터의 편집기는 서버가 글을 모두 받은 뒤에만 닫힌다(`features/writing/book.ts`).
     editor.on("destroy", () => {
-      followDelay(mirror, { kind: "saved", savedAt: null });
+      mirror.status = { kind: "saved", savedAt: null };
+      followDelay(mirror);
       mirror.session = { ...mirror.session, titleDraft: null };
       markSaved(mirror);
       if (mirrors.get(chapterId) === mirror) {
@@ -193,6 +198,7 @@ export function createRecorder({ store, tabs, onDelayed }: RecorderOptions): Rec
       mirror.session = session;
       mirror.context = context;
       if (isChanged) {
+        followDelay(mirror);
         void write(mirror);
       }
     },
@@ -200,7 +206,8 @@ export function createRecorder({ store, tabs, onDelayed }: RecorderOptions): Rec
       for (const [chapterId, mirror] of mirrors) {
         const status = statuses.get(chapterId);
         if (status !== undefined) {
-          followDelay(mirror, status);
+          mirror.status = status;
+          followDelay(mirror);
         }
         if (status?.kind === "saved" && mirror.isBodyUnsaved) {
           markSaved(mirror);
