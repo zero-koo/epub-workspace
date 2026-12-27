@@ -43,6 +43,32 @@ To roll back, revert the commit on `main` and push. The new build restores both 
 
 To try the build without deploying, run `VERCEL_ENV=preview sh packages/backend/scripts/vercel-build.sh`.
 
+## Worker deploy
+
+The worker (`apps/worker`) opens untrusted EPUB files, so it runs in its own Vercel projects, without a Convex deploy key and without a Blob store (ADR-0021).
+
+| | Vercel project | Convex deployment | How it deploys |
+|---|---|---|---|
+| Production | `epub-worker` | production | A push to `main` that changes the worker or a package it depends on |
+| Development | `epub-worker-dev` | development | By hand, with the command below |
+
+Deploy the development worker from the repo root. This deploys your working tree, not a commit:
+
+```sh
+npx vercel deploy --prod -p epub-worker-dev --scope zerokoos-projects
+```
+
+`--prod` is correct here. It is the production environment of the development project.
+
+Each project has two variables, in its **Production** environment only:
+
+| Variable | What it is |
+|---|---|
+| `WORKER_SECRET` | Shared secret with Convex. Mark it as sensitive. Use a different value in each project |
+| `CONVEX_URL` | Cloud URL of the Convex deployment that this worker serves. The worker rejects jobs from any other |
+
+The matching Convex deployment has the same `WORKER_SECRET`, and `WORKER_URL` with the address of the worker. To replace the secret, set the new value in both places and deploy the worker again, because a deployment keeps the values it was built with. For production, run `npx vercel redeploy epub-worker.vercel.app --scope zerokoos-projects`. Jobs that start in between fail.
+
 ## Project layout
 
 - `packages/backend` — Convex functions, schema and scheduled cleanup
@@ -51,6 +77,7 @@ To try the build without deploying, run `VERCEL_ENV=preview sh packages/backend/
 - `packages/epub` — reads an `.epub` into a book (`parseEpub`) and writes one (`buildEpub`)
 - `packages/xml` — XML parsing and writing with one implementation for Node and one for the browser
 - `fixtures` — sample books, their licences, and the round-trip tests
+- `apps/worker` — Vercel function that Convex calls to import and export books
 - `apps/editor` — TanStack Start frontend (Phase 4)
 
 ## Docs

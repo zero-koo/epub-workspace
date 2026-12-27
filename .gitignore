@@ -12,3 +12,6 @@ coverage/
 
 # 로컬 Convex 백엔드
 .convex/
+
+# 테스트용 epubcheck 와 JRE(약 230 MB). Vercel CLI 는 루트의 이 파일만 읽어, 여기 없으면 배포할 때 올린다
+packages/epub-validate/.toolchain/
