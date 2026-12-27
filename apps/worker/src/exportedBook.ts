@@ -11,13 +11,18 @@ import {
   nestToc,
 } from "@epub/epub";
 import { api, codeOf, type Job } from "./job.js";
+import { WorkerError } from "./workerError.js";
 
 /** 주소를 한 번에 받는 수. 백엔드의 한도와 같다. */
 const URL_BATCH = 100;
 
 /** 에셋이 없거나, Blob 이 거절했거나, 제한 시간 안에 다 오지 않았다. */
-export class AssetUnavailable extends Error {
+export class AssetUnavailable extends WorkerError {
   override readonly name = "AssetUnavailable";
+
+  constructor() {
+    super("asset-unavailable");
+  }
 }
 
 export async function readBook(

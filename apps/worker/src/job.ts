@@ -53,7 +53,7 @@ export interface JobCalls {
 }
 
 export interface Job extends JobCalls {
-  jobId: string;
+  jobId: JobId;
   /** 시간이 다 되면 중단된다. 오래 걸리는 일에 모두 건다. */
   signal: AbortSignal;
   /** 남은 밀리초. */
@@ -115,11 +115,14 @@ export async function runTogether(
   failure.signal.throwIfAborted();
 }
 
+/** `stopped` 는 이미 끝났거나, 밀려났거나, 다른 쪽이 잡은 작업이라 도중에 멈춘 것이다. */
+export type JobOutcome = "finished" | "stopped";
+
 /**
  * 작업을 잡은 쪽만 `work` 를 돌린다. `work` 가 던지면 `fail` 로 이유를 적고 그대로 던진다.
  *
  * 잡지 못하고 난 오류에는 `fail` 을 부르지 않는다. 같은 요청을 받은 다른 쪽이 일하고 있을 수 있다. 끝난 작업이면 아무것도
- * 적지 않고 조용히 돌아온다.
+ * 적지 않고 `stopped` 로 돌아온다.
  */
 export async function runJob(
   request: JobRequest,
@@ -130,7 +133,7 @@ export async function runJob(
     work: (job: Job) => Promise<void>;
     fail: (calls: JobCalls, error: unknown) => Promise<unknown>;
   },
-): Promise<void> {
+): Promise<JobOutcome> {
   const stopAt = Math.min(Date.now() + TIME_LIMIT_MS, request.deadlineAt);
   const timeLeft = () => Math.max(0, stopAt - Date.now());
   const signal = AbortSignal.timeout(timeLeft());
@@ -140,9 +143,10 @@ export async function runJob(
     await job.mutation(api.jobs.claim, {});
     isClaimed = true;
     await work(job);
+    return "finished";
   } catch (error) {
     if (hasEnded(error)) {
-      return;
+      return "stopped";
     }
     if (isClaimed) {
       // 적지 못하면 Convex 가 마감에 끝낸다. 처음의 오류를 가리지 않는다.

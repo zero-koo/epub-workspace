@@ -1,8 +1,10 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import type { JobId } from "@epub/backend/convex/jobAccess.js";
 import { convexToJson } from "convex/values";
 import { afterEach, expect, it, vi } from "vitest";
 import { api, type Job, runJob, runTogether } from "../src/job.js";
 
+const JOB_ID = "job1" as JobId;
 const CONVEX_URL = "https://backend.example";
 const claimed = { ended: false, value: null };
 
@@ -25,7 +27,7 @@ function setUp(answers: Record<string, unknown>) {
   const fail = vi.fn(() => Promise.resolve());
   const run = async (work: (job: Job) => Promise<void>, timeLimit = 60_000) =>
     await runJob(
-      { jobId: "job1", token: "token", convexUrl: CONVEX_URL, deadlineAt: Date.now() + timeLimit },
+      { jobId: JOB_ID, token: "token", convexUrl: CONVEX_URL, deadlineAt: Date.now() + timeLimit },
       { work, fail },
     );
   return { called, fail, run };
@@ -36,7 +38,7 @@ const success = (value: object) => ({ status: "success", value: convexToJson(val
 it("잡지 못한 작업은 하지 않는다", async () => {
   const { fail, run } = setUp({ "jobs:claim": success({ ended: true }) });
   const work = vi.fn(() => Promise.resolve());
-  await run(work);
+  expect(await run(work)).toBe("stopped");
   expect(work).not.toHaveBeenCalled();
   expect(fail).not.toHaveBeenCalled();
 });
@@ -58,10 +60,11 @@ it.each([
 ])("일하다 %s 을 들으면 조용히 멈춘다", async (_, answer) => {
   const { fail, run } = setUp({ "jobs:claim": success(claimed), "exportJob:readBook": answer });
   const after = vi.fn();
-  await run(async (job) => {
+  const outcome = await run(async (job) => {
     await job.query(api.exportJob.readBook, {});
     after();
   });
+  expect(outcome).toBe("stopped");
   expect(after).not.toHaveBeenCalled();
   expect(fail).not.toHaveBeenCalled();
 });

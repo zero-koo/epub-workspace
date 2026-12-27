@@ -40,8 +40,11 @@ export function createSvgUploadHandler(sanitize: SanitizeSvg): SvgUploadHandler 
 }
 
 /** 서명 주소와 주고받는다. 실패하면 `null` 이다. 오류의 글에는 주소가 있을 수 있어 종류만 적는다. */
-async function transfer(url: string, init: RequestInit = {}): Promise<Uint8Array | null> {
-  const method = init.method ?? "GET";
+async function transfer(
+  url: string,
+  init: RequestInit & { method: "GET" | "PUT" } = { method: "GET" },
+): Promise<Uint8Array | null> {
+  const { method } = init;
   try {
     const response = await fetch(url, {
       ...init,

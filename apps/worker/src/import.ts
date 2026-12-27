@@ -21,8 +21,10 @@ import { batchesOf, type PackedChapter, pack, toStorable } from "./importedChapt
 import { api, codeOf, type Job, runJob } from "./job.js";
 import { record } from "./log.js";
 import { retrying } from "./retry.js";
+import { stepTimer } from "./stepTimer.js";
 import type { SanitizeSvg } from "./svgSanitizer.js";
 import type { JobHandler } from "./worker.js";
+import { WorkerError } from "./workerError.js";
 
 const SOURCE_MS = 60_000;
 const UPLOAD_MS = 30_000;
@@ -32,6 +34,7 @@ const SANITIZE_MS = 100_000;
 const MAX_ITEMS = 8192;
 const COVER_TYPES: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/webp"]);
 
+export type ImportStep = "assets" | "chapters" | "read";
 type ImportError = FunctionArgs<typeof api.importJob.fail>["error"];
 
 export interface ImporterOptions {
@@ -70,13 +73,12 @@ export function createImporter({
 }
 
 /** 원본을 읽지 못했거나, 등록한 뒤에 바뀌었다. */
-class SourceError extends Error {
+class SourceError extends WorkerError {
   override readonly name = "SourceError";
-  readonly code: "source-changed" | "source-unreadable";
+  declare readonly code: "source-changed" | "source-unreadable";
 
   constructor(code: SourceError["code"]) {
     super(code);
-    this.code = code;
   }
 }
 
@@ -105,13 +107,7 @@ async function importBook(
   job: Job,
   { sourceTimeoutMs, ...options }: StoreAssetsOptions & { sourceTimeoutMs: number },
 ): Promise<void> {
-  const ms: Record<string, number> = {};
-  const timed = async <Value>(step: string, work: Promise<Value>): Promise<Value> => {
-    const startedAt = performance.now();
-    const value = await work;
-    ms[step] = Math.round(performance.now() - startedAt);
-    return value;
-  };
+  const { steps, timed } = stepTimer<ImportStep>();
 
   const source = await timed("read", readSource(job, sourceTimeoutMs));
   collectGarbage();
@@ -159,7 +155,7 @@ async function importBook(
     event: "import.measured",
     kind: "import",
     jobId: job.jobId,
-    steps: ms,
+    steps,
     byteSize: source.byteSize,
     chapters: chapters.length,
     assets: stored.size,

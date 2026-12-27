@@ -94,7 +94,7 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 | `blob-store` | Convex(Node 런타임) | `@vercel/blob` 을 부르는 유일한 곳(ADR-0020). `"use node"` 파일은 다른 런타임에서 import 할 수 없으므로 모두 내부 action 이다. `signPuts`, `signGets`, `heads`, `sniff`, `del` 은 여러 개를 한 번에 받고, `list` 는 한 쪽씩 준다. `sniff` 는 앞 1 MB 를 읽어 형식과 화소 수만 돌려준다. 그 값을 받아들일지는 부르는 쪽이 정한다. 비즈니스 로직이 없고, 테스트는 메모리에서 도는 가짜로 바꿔 끼운다. |
 | `files` | Convex | `files` 행의 상태 전이와 작가별 사용량. 다른 모듈은 `files` 를 직접 고치지 않는다. `reserveFiles`, `registerFiles`, `deleteFiles` 는 부르는 쪽의 mutation 안에서 도는 도우미다(§5.3). `claimDeletions`, `settleDeletions` 는 파일 지우기 작업만 쓴다. |
 | `assets` | Convex | 편집기의 이미지, 표지, 폰트(§8). 종류별 형식과 크기를 확인해 올리기 주소를 주고, 올라온 파일을 확인해 에셋으로 만들고, 읽기 주소를 준다. 형식과 화소 수는 순수 함수 `lib/sniffImage` 가 앞 1 MB 로 알아낸다. |
-| `log` | Convex | 로그를 남기는 유일한 곳. 정해진 이름과 숫자만 받는다(§13). |
+| `log` | Convex | 로그를 남기는 유일한 곳. 정해진 이름, 숫자, id, 코드만 받는다(§13). |
 | `job-access` | Convex | 작업 토큰 확인. `jobQuery`, `jobMutation`, `jobAction`, 작업의 프로젝트에 있는 문서만 주는 `getInJob`, 그리고 `jobAction` 이 부르는 단계를 선언하는 `internalJobMutation`(ADR-0021). 작업 토큰을 확인하는 유일한 곳. |
 | `jobs` | Convex | 작업의 시작(`startJob`), 작업자 호출, 잡기(`claim`), 마감, 실패(`failJob`). 가져오기와 내보내기가 함께 쓴다(ADR-0021). |
 | `exports` | Convex | 작가가 부르는 내보내기 함수. 시작(`begin`), 진행 구독(`get`), 목록(`list`), 다운로드 주소(`getDownloadUrl`). |
@@ -425,7 +425,7 @@ Convex 예약 작업이 하루에 한 번씩 돈다. 파일, 자동 저장, 멈�
 | 멈춘 작업 | 마감이 지났는데 끝나지 않은 가져오기와 내보내기를 실패로 처리한다. 보통은 예약한 마감 함수가 먼저 하고, 이 작업은 예약이 사라졌을 때를 맡는다. 프로젝트 없이 끝난 가져오기 행은 30일 뒤 지운다 | 상태+deadlineAt, 상태+finishedAt |
 | 지운 챕터 | `dueAt` 이 지난 `chapterPurges` 의 버전, 본문, 참조를 지우고 다 없어지면 그 행을 지운다 | dueAt |
 | 내보내기 조각 | 만든 지 1시간이 지난 `exportParts` 를 지운다. 작업 마감(15분)보다 길어 진행 중인 것은 읽을 수 있다. `exports` 행은 남는다 | 만든 시각 |
-| 어긋남 점검 | Blob 목록과 `files` 를 견줘 어긋난 수를 기록한다. 지우지 않는다 | Blob 목록과 `files` 를 커서로 |
+| 어긋남 점검 | Blob 목록과 `files` 를 견줘 어긋난 수를 기록한다. 종류별 저장량과 가장 큰 프로젝트도 남긴다. 지우지 않는다 | Blob 목록과 `files` 를 커서로 |
 
 파일 지우기는 action 을 부르기 전에 `nextAttemptAt` 을 10분 뒤로 미룬다. action 이 죽어도 10분 뒤에 다시 잡힌다. 겹쳐 돌아도 지우기는 두 번 해도 같다.
 
@@ -986,19 +986,53 @@ ADR-0011 의 요약.
 
 ## 13. 관측
 
-- **구조화 로그.** 작업자 함수와 Convex 함수가 작업 id, project id, user id, 소요 시간, 결과를 남긴다. Vercel 은 로그 드레인, Convex 는 로그 스트림(Pro 요금제)으로 앞으로 고를 관측 스택에 보낸다. 작업자는 `apps/worker/src/log.ts` 에서만 로그를 남기고, 오류는 이름과 정해진 코드만 적는다. 메시지에는 원고나 서명 주소가 들어 있을 수 있다. 사용자 입력 필드(`title`, 챕터 `title`, 파일 이름)는 로그 전에 CR/LF 를 지운다. 챕터 `doc` 내용은 로그·breadcrumb 에 들어가지 않는다. 어긋난 인자도 로그에 남지 않게 래퍼가 검사한다(§5.2). 그러지 않는 공개 함수가 있으면 감사 테스트가 실패한다. Convex Auth 가 만든 함수는 예외로 이름을 적어 둔다.
-- **카운터와 타이머.**
-  - 파이프라인: `import.duration`, `export.duration`, `epubcheck.duration`, `epubcheck.cache_hit_ratio`, `cleanup.deletions`(작업별), `files.delete_retries`, `files.delete_stuck`(10번 넘게 실패), `files.drift`(어긋남 점검)
-  - 편집기: `chapter.save.stale_rate`(작가별), `autosave.queue_depth`, `idb_recovery_prompt.shown`
-  - 스키마: 프로젝트별 `docSchemaVersion` 분포(이전 적체 감지)
-  - 저장소: `files.bytes_per_project`(한도에 걸리기 전 증가 감지), Convex 데이터베이스 I/O 와 저장량, Blob 저장량과 고급 작업 수(Hobby 한도 감시), `assets.kind` 히스토그램
-  - 품질: `import.warnings_by_code` 히스토그램(직렬화기 낮춤 지점 찾기), `epubcheck.errors_by_code` 히스토그램(픽스처 추가 근거)
-  - 동시성: `export.superseded_rate`, `jobs.deadline_exceeded`
-  - 작업자: `job.finished`, `job.failed`(걸린 시간, 오류의 이름, `ENOSPC` 나 `http-403` 같은 정해진 코드), `export.measured` 와 `import.measured`(단계마다 걸린 시간, 크기, 챕터와 에셋 수), `validation.failed`(epubcheck 가 답하지 않은 이유와 Vercel 의 HTTP 상태, 답을 적지 못했으면 `not-saved`)
-  - 작업자 호출: `jobs.worker_call_failed`(시도 번호와 HTTP 상태. 답이 없으면 0), `jobs.worker_call_lost`(몇 번째 호출이 사라졌는지), `jobs.worker_not_configured`. 편집기에서 올린 SVG 는 `svg.worker_call_failed`(HTTP 상태), `svg.worker_not_configured`
-  - SVG 정화(작업자): `svg.rejected`(거절한 이유), `svg.transfer_failed`(Blob 과 주고받지 못함), `svg.sanitizer_down`(스레드가 뜨지 않음. 배포가 잘못된 것이다)
-- **오늘의 epubcheck 실행 수**는 프로젝트별·작가별로 `validationRuns` 와 `usageDays` 에 남는다(상한 집행용).
-- **오류 추적**은 모든 소프트 실패 경로에 붙는다(예: `legacy-2.epub` 식 가져오기 경고가 퍼지는지). 오류에는 로그 대조용 작업 id 를 넣고 챕터 내용은 넣지 않는다.
+로그는 한 줄에 JSON 하나다. Convex 함수는 `convex/log.ts`, 작업자는 `apps/worker/src/log.ts` 에서만 남긴다. 이벤트와 필드의 전체 목록은 두 파일의 `LogEntry` 타입이다.
+
+**담는 것.** 정해진 이름, 숫자, 우리가 정한 코드, 작업·프로젝트·사용자 id 만 담는다. 아무 글자나 받는 필드가 없어 원고, 책 제목, 파일 이름, 서명 주소, 토큰을 넘기면 타입 검사가 막는다. 밖에서 온 글자는 실행할 때 거른다.
+
+- 작업자가 잡은 오류는 이름과 코드만 적는다. 우리 오류 클래스의 코드, 운영체제의 오류 이름(`ENOSPC`), 백엔드의 `ConvexError` 코드가 아니면 `other` 다. 메시지와 원인은 적지 않는다.
+- epubcheck 의 코드는 `RSC-005` 꼴이 아니면 `other` 로 센다.
+- 어긋난 인자도 로그에 남지 않게 래퍼가 검사한다(§5.2). 그러지 않는 공개 함수가 있으면 감사 테스트가 실패한다. Convex Auth 가 만든 함수는 예외로 이름을 적어 둔다.
+
+### 13.1 지금 있는 것
+
+**작업의 끝은 Convex 의 `job.ended` 하나로 센다.** 행을 끝난 상태로 바꾸는 mutation 이 남긴다. `kind`(`import`, `export`), `jobId`, `projectId`, `userId`, `ms`, `result` 가 있다. 가져오기에 프로젝트가 아직 없으면 `projectId` 가 없다. `ms` 는 작업을 시작한 때부터다. 시작하지 못한 가져오기는 올리기를 요청한 때부터다.
+
+| 알고 싶은 것 | 이벤트 | 남기는 곳 |
+|---|---|---|
+| 가져오기와 내보내기의 시간과 결과 | `job.ended`. `result` 는 `done`, `failed`, `duplicate`(가져오기), `superseded`(내보내기) | Convex |
+| 실패한 이유. 마감 초과, 작업자를 부르지 못함도 여기 있다 | `job.ended` 의 `error`. 마감 초과는 `deadline-exceeded` | Convex |
+| 밀려난 비율 | `job.ended` 가운데 `superseded` 의 비율 | Convex |
+| 책이 검증을 통과했나 | 끝난 내보내기의 `job.ended` 에 있는 `validation` | Convex |
+| 코드별 가져오기 경고 | `import.warnings_by_code`. 드러낸 책마다 한 줄. `omitted` 는 작업자가 줄이느라 코드를 잃은 수 | Convex |
+| 코드별 epubcheck 오류 | `epubcheck.errors_by_code`. epubcheck 를 돌린 때만 남고 캐시를 쓰면 남지 않는다. 경고는 세지 않는다. `omitted` 는 잘려서 등급도 코드도 모르는 수 | Convex |
+| 검증 캐시의 적중률 | `epubcheck.requested` 의 `answer`. `cached` 와 `run` 의 비율. 건너뛴 것은 `skipped-by-user`, `skipped-rate-limited` | Convex |
+| 정리에서 지운 수 | `cleanup.deletions`. `task` 는 `convex/cleanup/` 의 파일 이름. 한 묶음마다 한 줄이고 지운 것이 없으면 남지 않는다. `abandoned`, `orphans` 는 지우기로 한 수, `files` 는 Blob 에서 지운 수, `trash` 는 영구 삭제를 시작한 프로젝트 수, `purge` 는 지운 행의 수다 | Convex |
+| 지우지 못한 파일 | `files.delete_retries`, `files.delete_stuck`(10번 넘게 실패) | Convex |
+| 어긋난 파일, 저장량 | 일주일에 한 번 `files.drift`, 종류마다 `files.stored`(파일 수와 바이트), `files.largest_project` | Convex |
+| 작업자 호출의 실패 | `jobs.worker_call_failed`(시도 번호와 HTTP 상태. 답이 없으면 0), `jobs.worker_call_lost`(몇 번째 호출이 사라졌는지) | Convex |
+| 편집기에서 올린 SVG | `svg.worker_call_failed`(HTTP 상태), `svg.worker_not_configured` | Convex |
+| 작업자가 한 번 돈 시간과 메모리 | `job.finished`, `job.stopped`(이미 끝났거나 밀려났다는 답을 듣고 멈춤), `job.failed`(오류의 이름과 코드) | 작업자 |
+| 단계마다 걸린 시간, 책의 크기 | `import.measured`, `export.measured`. epubcheck 의 시간은 내보내기의 `validate` 단계다 | 작업자 |
+| epubcheck 가 답하지 않은 이유 | `validation.failed`. Vercel 의 HTTP 상태도 있다. 답을 적지 못했으면 `not-saved` | 작업자 |
+| SVG 정화 | `svg.rejected`(거절한 이유), `svg.transfer_failed`(Blob 과 주고받지 못함), `svg.sanitizer_down`(스레드가 뜨지 않음. 배포가 잘못된 것이다) | 작업자 |
+
+작업자의 `job.*` 는 작업의 결과가 아니라 함수가 돈 것을 적는다. 같은 요청이 두 번 오면 두 줄이고, 함수가 죽으면 한 줄도 없다. `peakRssMb` 는 인스턴스가 뜬 뒤 가장 많이 쓴 메모리다. 한 인스턴스가 여러 작업을 하므로, `peakRssMbAtStart` 보다 클 때만 이 작업이 도는 동안 늘어난 것이다. 메모리가 모자라 죽으면 `job.ended` 의 `deadline-exceeded` 만 남는다.
+
+**Convex 의 줄은 실제로 일어난 일보다 많을 수 있다.** mutation 이 다른 쓰기와 부딪히면 Convex 가 처음부터 다시 돌리는데, 버려진 실행의 로그도 남는다. 예외로 되돌린 mutation 의 로그도 남는다. 로컬 백엔드에서 한 행을 고치는 mutation 12개를 함께 부르니 12개가 모두 한 번씩 적용됐고 로그는 33줄이었다(2026-12-27, convex 1.52.0). 버려진 실행의 줄은 값까지 틀릴 수 있다. 세기 전에 이렇게 거른다.
+
+- 작업의 줄은 `jobId` 로 묶는다. 작업은 한 번만 끝나므로 한 작업에 `job.ended` 가 둘 이상이면 하나만 맞다.
+- 로그 스트림의 `function_execution` 이벤트에 `occ_info` 가 있거나 실패한 실행의 줄은 버린다([Log Streams](https://docs.convex.dev/production/integrations/log-streams/)). `jobId` 가 없는 `cleanup.deletions` 같은 줄은 이것으로만 가릴 수 있다.
+- 로그 스트림은 줄을 잃거나 두 번 보낼 수도 있다. 정확한 값은 `imports` 와 `exports` 의 행에 있다. 한도를 집행하는 수(오늘의 epubcheck 실행 수, 저장량)는 로그가 아니라 `validationRuns`, `usageDays`, `ownerUsage` 에 있다.
+
+### 13.2 뒤로 미룬 것
+
+- **편집기 카운터(Phase 4).** `chapter.save.stale_rate`(작가별), `autosave.queue_depth`, `idb_recovery_prompt.shown`.
+- **`docSchemaVersion` 분포.** 버전이 둘이 되는 첫 스키마 상승 때 넣는다(D14). 지금은 모두 같은 값이다.
+- **모든 프로젝트의 저장량.** 지금은 가장 큰 하나만 남긴다. 한도는 작가마다이고 `ownerUsage` 가 센다.
+- **Convex 와 Blob 의 사용량**(데이터베이스 I/O, 저장량, 고급 작업 수). 우리 코드가 알 수 없다. 두 서비스의 대시보드에서 본다.
+- **로그 드레인.** 관측 서비스를 고르지 않았다. Vercel 은 로그 드레인, Convex 는 로그 스트림(Pro 요금제)으로 보낼 수 있다.
+- **오류 추적.** 서비스를 고르지 않았다. 붙일 때도 오류에는 로그와 견줄 작업 id 만 넣고 챕터 내용은 넣지 않는다.
 
 ---
 
@@ -1030,7 +1064,7 @@ MVP 가 안고 가는 부채다. 어느 것도 MVP 를 막지 않지만 출시 �
 | D20 | Blob 토큰 교체 런북. | 토큰은 Convex 환경 변수 한 곳에만 있다. | 토큰 유출이 의심될 때. 출시 전에 쓴다. 교체하는 동안 서명이 실패하는 시간을 잰다. |
 | D21 | 내보낸 책에서 폰트가 쓰이지 않는다. 파일만 들어간다. | 어느 글에 어느 폰트를 쓸지 책 모델에도 편집기에도 없다. 임의로 본문에 씌우면 장식용 폰트가 본문이 될 수 있다. | 작가가 올린 폰트로 읽히기를 기대할 때. 폰트를 고르는 자리를 정하고, 미리보기와 `epub-build` 가 같은 `@font-face` 를 쓰게 한다. |
 | D22 | 약 500 MB 를 넘는 책은 내보낼 수 없다. Vercel 함수의 `/tmp` 가 500 MB 다([Runtimes](https://vercel.com/docs/functions/runtimes)). 같은 함수에서 함께 도는 내보내기가 나눠 쓴다. | 1 000화 책의 본문은 EPUB 으로 몇 MB 다. 10 MB 이미지가 50장쯤 있어야 닿는다. 넘으면 `worker-failed` 로 끝난다. 그때 같은 함수에서 파일을 쓰던 다른 내보내기도 함께 실패할 수 있다. | 작업자의 `job.failed` 에 `ENOSPC` 가 보일 때. 만들면서 바로 올리려면 크기를 먼저 알아야 하므로 두 번 만든다. |
-| D23 | 큰 가져오기 둘이 한 인스턴스에서 겹치면 메모리가 모자랄 수 있다. 책 하나가 최대 1.7 GB 를 쓰고 인스턴스는 2 279 MB 다. | 상한 가까이 채운 책끼리만 닿는다. 죽으면 두 작업 모두 마감에 `deadline-exceeded` 로 끝나고 남는 것이 없다. 작가가 다시 가져오면 된다. | 가져오기의 `jobs.deadline_exceeded` 가 보일 때. 인스턴스마다 큰 가져오기를 하나만 돌리거나 Vercel Pro 의 4 GB 로 옮긴다. |
+| D23 | 큰 가져오기 둘이 한 인스턴스에서 겹치면 메모리가 모자랄 수 있다. 책 하나가 최대 1.7 GB 를 쓰고 인스턴스는 2 279 MB 다. | 상한 가까이 채운 책끼리만 닿는다. 죽으면 두 작업 모두 마감에 `deadline-exceeded` 로 끝나고 남는 것이 없다. 작가가 다시 가져오면 된다. | 가져오기의 `job.ended` 에 `deadline-exceeded` 가 보일 때. 인스턴스마다 큰 가져오기를 하나만 돌리거나 Vercel Pro 의 4 GB 로 옮긴다. |
 
 ---
 
