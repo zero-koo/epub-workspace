@@ -7,8 +7,8 @@ import { expectAccessible } from "./support/accessibility.js";
 import { paragraphs, seedBook } from "./support/books.js";
 import { browserConvex } from "./support/browserConvex.js";
 import { PNG, seedImage } from "./support/images.js";
-import { it } from "./support/it.js";
 import { controlNetwork } from "./support/network.js";
+import { test } from "./support/test.js";
 import { atEachWidth } from "./support/widths.js";
 
 const MINIMAL = join(import.meta.dirname, "../../../fixtures/synthetic/minimal-3.epub");
@@ -16,7 +16,7 @@ const MINIMAL = join(import.meta.dirname, "../../../fixtures/synthetic/minimal-3
 const EPUB_HEAD = "mimetypeapplication/epub+zip";
 const HEAD_OFFSET = 30;
 
-it("로그인한 작가는 서재에 머물고, 남의 책을 물으면 not-found 다", async ({
+test("로그인한 작가는 서재에 머물고, 남의 책을 물으면 not-found 다", async ({
   page,
   author,
   stranger,
@@ -30,7 +30,7 @@ it("로그인한 작가는 서재에 머물고, 남의 책을 물으면 not-foun
   await expect(page.getByRole("heading", { name: "서재" })).toBeVisible();
   const own = await browserConvex(page, stack.convexUrl);
   expect(await own.query(api.users.me, {})).toMatchObject({ _id: author.userId });
-  expect(await own.query(api.chapters.list, { projectId })).toHaveLength(1);
+  expect(await own.query(api.projects.get, { projectId })).toMatchObject({ _id: projectId });
   await expect(page).toHaveURL("/");
 
   const strangerPage = await openAs(stranger);
@@ -42,7 +42,7 @@ it("로그인한 작가는 서재에 머물고, 남의 책을 물으면 not-foun
   });
 });
 
-it("이미지 한 장을 올리고 등록하고 읽는다", async ({ page, author, stack }) => {
+test("이미지 한 장을 올리고 등록하고 읽는다", async ({ page, author, stack }) => {
   const { projectId } = await seedBook(author);
   await page.goto("/");
   const convex = await browserConvex(page, stack.convexUrl);
@@ -74,7 +74,9 @@ it("이미지 한 장을 올리고 등록하고 읽는다", async ({ page, autho
   expect(size).toEqual([7, 3]);
 });
 
-it("EPUB 을 가져오고 다시 내보내 파일을 받는다", async ({ page, stack }) => {
+test("EPUB 을 가져오고 다시 내보내 파일을 받는다", async ({ page, stack }) => {
+  // 작업 둘을 차례로 기다린다.
+  test.setTimeout(60_000);
   await page.goto("/");
   const convex = await browserConvex(page, stack.convexUrl);
   const source = await readFile(MINIMAL);
@@ -111,7 +113,7 @@ it("EPUB 을 가져오고 다시 내보내 파일을 받는다", async ({ page, 
   );
 });
 
-it("심은 이미지를 본문에 넣은 책을 만든다", async ({ author }) => {
+test("심은 이미지를 본문에 넣은 책을 만든다", async ({ author }) => {
   const { projectId, chapterIds } = await seedBook(author, {
     title: "그림책",
     chapters: [{ title: "1화" }, { title: "2화", doc: paragraphs("하나", "둘") }],
@@ -131,7 +133,7 @@ it("심은 이미지를 본문에 넣은 책을 만든다", async ({ author }) =
   });
 });
 
-it("네트워크를 끊으면 구독도 끊기고, 돌리면 다시 이어진다", async ({ context, page, stack }) => {
+test("네트워크를 끊으면 구독도 끊기고, 돌리면 다시 이어진다", async ({ context, page, stack }) => {
   const network = await controlNetwork(context);
   await page.goto("/");
   const convex = await browserConvex(page, stack.convexUrl);
@@ -143,7 +145,7 @@ it("네트워크를 끊으면 구독도 끊기고, 돌리면 다시 이어진다
   await expect.poll(convex.isConnected).toBe(true);
 });
 
-it("두 화면색과 폭 세 가지에서 접근성 위반이 없다", async ({ page }) => {
+test("두 화면색과 폭 세 가지에서 접근성 위반이 없다", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "서재" })).toBeVisible();
   await atEachWidth(page, async () => await expectAccessible(page));

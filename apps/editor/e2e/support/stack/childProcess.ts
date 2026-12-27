@@ -15,7 +15,7 @@ export function isolatedEnv(home: string, extra: Record<string, string> = {}) {
   return { PATH: process.env.PATH, HOME: home, TMPDIR: home, CI: "1", ...extra };
 }
 
-/** 이 프로세스가 끝나면 함께 끝나게 한다. 정리할 틈 없이 끊겨도 포트를 잡은 프로세스가 남지 않는다. */
+/** 이 프로세스가 끝나면 함께 끝나게 한다. 정리하기 전에 끊겨도 포트를 잡은 프로세스가 남지 않는다. SIGKILL 로 끊기면 남는다. */
 export function killOnExit(child: ChildProcess): void {
   const kill = () => child.kill("SIGKILL");
   process.once("exit", kill);

@@ -1,6 +1,6 @@
 // biome-ignore-all lint/correctness/noEmptyPattern: Playwright 는 쓰지 않는 fixture 자리에도 구조 분해를 요구한다
 /**
- * 로그인한 화면의 테스트가 쓰는 `it`. 여기서 가져오면 `page` 가 새 작가 `author` 로 로그인해 있다.
+ * 로그인한 화면의 테스트가 쓰는 `test`. 여기서 가져오면 `page` 가 새 작가 `author` 로 로그인해 있다.
  *
  * 테스트마다 작가가 다르므로 서로의 책이 섞이지 않는다.
  */
@@ -37,7 +37,7 @@ interface TestFixtures {
   openAs: (author: Author) => Promise<Page>;
 }
 
-export const it = base.extend<TestFixtures, { stack: StackAddress }>({
+export const test = base.extend<TestFixtures, { stack: StackAddress }>({
   stack: [
     async ({}, use) => {
       await use(sharedStack());

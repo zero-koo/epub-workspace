@@ -44,9 +44,10 @@ export const signPuts = internalAction({
   returns: v.array(v.string()),
   handler: async (_ctx, { puts }) =>
     await call("sign", {
-      grants: puts.map(({ pathname, maxBytes, expiresAt }) => ({
+      grants: puts.map(({ pathname, contentType, maxBytes, expiresAt }) => ({
         operation: "put",
         pathname,
+        contentType,
         maxBytes,
         expiresAt,
       })),

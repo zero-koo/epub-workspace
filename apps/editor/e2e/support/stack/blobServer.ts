@@ -12,7 +12,7 @@ import {
   type OutgoingHttpHeaders,
   type ServerResponse,
 } from "node:http";
-import { extname } from "node:path";
+import { basename, extname } from "node:path";
 import { buffer, json } from "node:stream/consumers";
 import { listenLocally, type RunningServer } from "./listen.js";
 
@@ -31,7 +31,6 @@ const CORS = { "access-control-allow-origin": "*" };
 const READ_HEADERS = {
   ...CORS,
   "cache-control": "private",
-  "content-disposition": "attachment",
   "content-security-policy":
     "default-src 'none'; media-src 'self'; style-src 'unsafe-inline'; img-src 'self'",
   "x-content-type-options": "nosniff",
@@ -43,11 +42,20 @@ const PREFLIGHT_HEADERS = {
 };
 const RANGE = /^bytes=0-(?<last>\d+)$/u;
 const PAGE = 100;
+/** 진짜 `blobStore.ts` 의 `assertBatch` 가 받는 것. */
+const MAX_BATCH = 100;
+const PATHNAME = /^files\/[0-9a-z]+\.[0-9a-z]+$/u;
 
 /** 서명 주소 하나가 허락하는 것. */
 export type Grant =
   | { operation: "get"; pathname: string; expiresAt: number }
-  | { operation: "put"; pathname: string; expiresAt: number; maxBytes: number };
+  | {
+      operation: "put";
+      pathname: string;
+      expiresAt: number;
+      contentType: string;
+      maxBytes: number;
+    };
 
 export interface BlobHead {
   byteSize: number;
@@ -80,6 +88,12 @@ class Refused extends Error {
 
 const notAllowed = () => new Refused(403, "forbidden");
 
+function assertBatch(pathnames: readonly string[]): void {
+  if (pathnames.length > MAX_BATCH || !pathnames.every((pathname) => PATHNAME.test(pathname))) {
+    throw new Refused(400, "bad_request");
+  }
+}
+
 function send(
   response: ServerResponse,
   status: number,
@@ -102,8 +116,9 @@ export async function startBlobServer(): Promise<BlobServer> {
   let origin = "";
 
   const control: BlobControl = {
-    sign: (args) =>
-      args.grants.map((grant) => {
+    sign: (args) => {
+      assertBatch(args.grants.map(({ pathname }) => pathname));
+      return args.grants.map((grant) => {
         const signature = randomBytes(16).toString("hex");
         grants.set(signature, grant);
         const url = new URL(
@@ -115,17 +130,22 @@ export async function startBlobServer(): Promise<BlobServer> {
         }
         url.searchParams.set("signature", signature);
         return url.href;
-      }),
-    heads: ({ pathnames }) =>
-      pathnames.map((pathname) => {
+      });
+    },
+    heads: ({ pathnames }) => {
+      assertBatch(pathnames);
+      return pathnames.map((pathname) => {
         const file = files.get(pathname);
         return file === undefined ? null : { byteSize: file.bytes.length, etag: file.etag };
-      }),
-    del: ({ pathnames }) =>
-      pathnames.map((pathname) => {
+      });
+    },
+    del: ({ pathnames }) => {
+      assertBatch(pathnames);
+      return pathnames.map((pathname) => {
         files.delete(pathname);
         return true;
-      }),
+      });
+    },
     list: ({ cursor }) => {
       const start = Number(cursor ?? 0);
       const end = start + PAGE;
@@ -158,7 +178,9 @@ export async function startBlobServer(): Promise<BlobServer> {
     const bytes = await buffer(request);
     // 만료 전에 시작했어도 만료 뒤에 끝나면 거절한다.
     const grant = allow("put", pathname, signature);
-    if (bytes.length > grant.maxBytes) {
+    // `content-type` 은 보지 않는다. 형식은 경로의 확장자로 정해진다.
+    const claimedType = request.headers["x-content-type"] ?? grant.contentType;
+    if (bytes.length > grant.maxBytes || claimedType !== grant.contentType) {
       throw notAllowed();
     }
     if (files.has(grant.pathname)) {
@@ -180,6 +202,7 @@ export async function startBlobServer(): Promise<BlobServer> {
     send(response, last === undefined ? 200 : 206, part, {
       ...READ_HEADERS,
       etag,
+      "content-disposition": `attachment; filename="${basename(pathname)}"`,
       "content-type": CONTENT_TYPES.get(extname(pathname)),
       "content-length": part.length,
       ...(last !== undefined && {

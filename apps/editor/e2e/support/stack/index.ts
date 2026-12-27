@@ -23,6 +23,9 @@ export async function startStack(origin: string): Promise<Stack> {
   // 준비하는 도중에 Ctrl+C 로 끊으면 Playwright 가 `stop` 을 부르지 못한다. 띄운 프로세스는 `childProcess.ts` 가 끈다.
   const removeDir = () => rmSync(dir, { recursive: true, force: true });
   process.once("exit", removeDir);
+  // Node 는 이 신호로 죽을 때 `exit` 를 내지 않아 정리가 빠진다.
+  process.once("SIGTERM", () => process.exit(143));
+  process.once("SIGHUP", () => process.exit(129));
   const cleanups = [
     async () => {
       await rm(dir, { recursive: true, force: true });
@@ -77,7 +80,11 @@ export async function startStack(origin: string): Promise<Stack> {
 }
 
 /** 함께 띄우던 다른 것이 실패했을 때도, 뜨기를 기다려 끈다. 뜨지 못했으면 끌 것이 없다. */
-const whenStarted = (starting: Promise<() => Promise<void>>) => async () => {
-  const stop = await starting.catch(() => null);
-  await stop?.();
+const whenStarted = (starting: Promise<() => Promise<void>>) => {
+  // 거절을 바로 받아 둔다. 정리할 차례에 받으면 그 전에 Node 가 처리하지 않은 거절로 보고 죽는다.
+  const started = starting.catch(() => null);
+  return async () => {
+    const stop = await started;
+    await stop?.();
+  };
 };

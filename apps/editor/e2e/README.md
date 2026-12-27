@@ -25,14 +25,14 @@ pnpm --filter @epub/editor test:browser
 
 ## 테스트 쓰기
 
-`it` 을 `./support/it.js` 에서 가져오면 `page` 가 새 작가로 로그인해 있다. 로그인하지 않은 화면은 `@playwright/test` 의 것을 그대로 쓴다.
+`test` 를 `./support/test.js` 에서 가져오면 `page` 가 새 작가로 로그인해 있다. 로그인하지 않은 화면은 `@playwright/test` 의 것을 그대로 쓴다.
 
 ```ts
 import { expect } from "@playwright/test";
 import { paragraphs, seedBook } from "./support/books.js";
-import { it } from "./support/it.js";
+import { test } from "./support/test.js";
 
-it("챕터를 연다", async ({ page, author }) => {
+test("챕터를 연다", async ({ page, author }) => {
   const { projectId, chapterIds } = await seedBook(author, {
     chapters: [{ title: "1화", doc: paragraphs("첫 문단", "둘째 문단") }],
   });

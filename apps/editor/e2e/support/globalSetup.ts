@@ -1,8 +1,9 @@
 import { execFile } from "node:child_process";
+import { resolve } from "node:path";
 import { promisify } from "node:util";
 import type { FullConfig } from "@playwright/test";
-import { shareStack } from "./it.js";
 import { startStack } from "./stack/index.js";
+import { shareStack } from "./test.js";
 
 /** 백엔드와 편집기를 한 번 띄우고, 모든 테스트가 끝나면 끈다. */
 // biome-ignore lint/style/noDefaultExport: Playwright 가 기본 내보내기를 부른다
@@ -17,9 +18,11 @@ export default async function setUp({ projects }: FullConfig): Promise<() => Pro
   return stop;
 }
 
-/** 이미 있으면 아무것도 받지 않는다. CI 는 시스템 라이브러리까지 앞 단계에서 깐다. */
+/** 이미 있으면 아무것도 받지 않는다. CI 의 컨테이너에는 들어 있다. */
 async function installBrowsers(): Promise<void> {
   await promisify(execFile)("pnpm", ["exec", "playwright", "install", "chromium", "webkit"], {
-    cwd: import.meta.dirname,
+    cwd: resolve(import.meta.dirname, "../.."),
+  }).catch(({ stdout, stderr }: { stdout?: string; stderr?: string }) => {
+    throw new Error(`브라우저를 설치하지 못했다\n${stdout ?? ""}${stderr ?? ""}`);
   });
 }
