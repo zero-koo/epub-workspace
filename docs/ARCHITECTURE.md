@@ -97,7 +97,6 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 | `job-access` | Convex | 작업 토큰 확인. `jobQuery`, `jobMutation`, `jobAction`, 작업의 프로젝트에 있는 문서만 주는 `getInJob`, 그리고 `jobAction` 이 부르는 단계를 선언하는 `internalJobMutation`(ADR-0021). 작업 토큰을 확인하는 유일한 곳. |
 | `jobs` | Convex | 작업의 시작(`startJob`), 작업자 호출, 잡기(`claim`), 마감, 실패(`failJob`). 가져오기와 내보내기가 함께 쓴다(ADR-0021). |
 | `chapter-ops` | Convex | 간격을 둔 위치로 순서 바꾸기, 초안 표시, 버전 기록 목록과 미리보기, 현재로 복원과 새 챕터로 복원, 분할 시 각주 무결성, `assets` 를 조회하는 `validateReferences(doc, projectId)`. 순서 바꾸기, 버전 기록, 복원은 `chapterOps.ts` 에, 만들기, 저장, 초안 표시, 지우기는 `chapters.ts` 에 있다. |
-| `job-access` | Convex | 작업 토큰 확인. `jobQuery`, `jobMutation`, `jobAction`, 작업의 프로젝트에 있는 문서만 주는 `getInJob`, 그리고 `jobAction` 이 부르는 단계를 선언하는 `internalJobMutation`(ADR-0021). 작업 토큰을 확인하는 유일한 곳. |
 | `toc` | Convex | 가져온 책의 목차(§5.1). 영구 삭제 말고 `tocs` 를 다루는 유일한 곳이고 파일은 `lib/toc.ts` 다. 가져오기는 `saveToc`, 내보내기는 `getToc` 와 `toFlatToc` 를 부른다. |
 | `worker` | Vercel | `apps/worker`. Convex 가 부르는 주소(§7.1). 비밀, 경로, 메서드, 본문을 차례로 확인하고 202 로 답한 뒤 `import` 나 `export` 처리기를 돌린다. 처리기가 던진 예외는 여기서 끝난다. |
 | `audit` | Convex | 감사 로그(`auditLog`)에 쓰는 유일한 곳(epub-workspace#9). |
