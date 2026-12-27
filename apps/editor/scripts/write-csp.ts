@@ -23,4 +23,7 @@ const environment = process.env.VERCEL_ENV === "production" ? "production" : "de
 const blobOrigin = BLOB_ORIGINS[environment];
 const previewOrigin = PREVIEW_ORIGINS[environment];
 
-await writeFile(SHELL, withCsp(await readFile(SHELL, "utf8"), { convexUrl, blobOrigin, previewOrigin }));
+await writeFile(
+  SHELL,
+  withCsp(await readFile(SHELL, "utf8"), { convexUrl, blobOrigin, previewOrigin }),
+);

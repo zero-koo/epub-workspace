@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { currentTheme } from "../../theme.js";
 
 const darkDevice = () => matchMedia("(prefers-color-scheme: dark)");
 
@@ -14,9 +15,9 @@ function subscribe(onChange: () => void): () => void {
 }
 
 function screenTheme(): "light" | "dark" {
-  const { theme } = document.documentElement.dataset;
-  if (theme === "light" || theme === "dark") {
-    return theme;
+  const chosen = currentTheme();
+  if (chosen !== "system") {
+    return chosen;
   }
   return darkDevice().matches ? "dark" : "light";
 }
