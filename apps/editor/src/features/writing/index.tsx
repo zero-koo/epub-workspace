@@ -9,6 +9,7 @@ import { ShortcutsDialog } from "../../ui/shortcutsDialog.js";
 import { BookInfo } from "../bookInfo/index.js";
 import { ChapterList } from "../chapters/index.js";
 import { Exporting } from "../exporting/index.js";
+import { ExportingMark } from "../exporting/mark.js";
 import { Find } from "../find/index.js";
 import { History, KeepVersion } from "../history/index.js";
 import { Images } from "../images/index.js";
@@ -72,6 +73,7 @@ export function Writing({ projectId, chapterId, at }: WritingProps) {
           )
         }
         characters={characters}
+        exportingMark={<ExportingMark key={projectId} projectId={projectId} />}
         hasLocalBackup={hasLocalBackup}
         manuscript={
           chapterId === null ? (

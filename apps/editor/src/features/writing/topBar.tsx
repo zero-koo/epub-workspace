@@ -1,5 +1,5 @@
 import { Ellipsis, PanelLeft, Smartphone } from "lucide-react";
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 import type { SaveStatus } from "../../contracts.js";
 import { shortcutLabel } from "../../lib/shortcuts.js";
 import { Button, IconButton } from "../../ui/button.js";
@@ -17,6 +17,8 @@ interface TopBarProps {
   onSave: () => void;
   onOpenHistory: () => void;
   onWindow: (window: WritingWindow) => void;
+  /** 내보내는 동안 「내보내기」 버튼에 붙는 점. */
+  exportingMark: ReactNode;
 }
 
 export function TopBar({
@@ -29,6 +31,7 @@ export function TopBar({
   onSave,
   onOpenHistory,
   onWindow,
+  exportingMark,
 }: TopBarProps) {
   const openBookInfo = () => onWindow({ kind: "bookInfo" });
   const openExport = () => onWindow({ kind: "export" });
@@ -68,7 +71,7 @@ export function TopBar({
             />
             <Menu align="end" trigger={<IconButton icon={Ellipsis} label="더 보기" />}>
               <MenuItem onSelect={openBookInfo}>책 정보</MenuItem>
-              <MenuItem onSelect={openExport}>내보내기</MenuItem>
+              <MenuItem onSelect={openExport}>내보내기 {exportingMark}</MenuItem>
             </Menu>
           </>
         ) : (
@@ -85,7 +88,7 @@ export function TopBar({
               책 정보
             </Button>
             <Button onClick={openExport} variant="primary">
-              내보내기
+              내보내기 {exportingMark}
             </Button>
           </>
         )}

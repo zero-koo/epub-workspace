@@ -33,6 +33,8 @@ export interface WritingFrameProps {
   preview: ReactNode;
   /** 찾기와 통계. 닫혀 있으면 아무것도 그리지 않는다. */
   sidePanels: ReactNode;
+  /** 내보내는 동안 위 막대에 붙는 점. */
+  exportingMark?: ReactNode;
 }
 
 /** 집필 화면의 배치(docs/SCREENS.md §9.1, §3.6). 안에 무엇이 오는지는 모른다. */
@@ -94,6 +96,7 @@ export function WritingFrame(props: WritingFrameProps) {
         ]}
       />
       <TopBar
+        exportingMark={props.exportingMark}
         isNarrow={isNarrow}
         isPreviewOn={isPreviewOn}
         onOpenHistory={props.onOpenHistory}
