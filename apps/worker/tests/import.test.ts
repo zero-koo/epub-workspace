@@ -438,6 +438,19 @@ describe("받지 못한 파일", () => {
     expect(most).toBe(20);
   });
 
+  it("Blob 이 요청이 많다고 답한 이미지는 쉬었다가 다시 올린다", async () => {
+    const world = await setUpImport();
+    let calls = 0;
+    world.hooks.onUpload = () => {
+      calls += 1;
+      return Promise.resolve(calls === 1 ? new Response(null, { status: 429 }) : undefined);
+    };
+    const files = { "1.png": ["image/png", pngOf(1, 1)] as const };
+    const { warnings } = await world.runImport(await epub(["<p>글</p>"], { files }));
+    expect(warnings).toEqual([]);
+    expect((await world.storedBook()).assets).toHaveLength(1);
+  });
+
   it("한 챕터의 501번째 이미지부터는 빼고 알린다", async () => {
     const files = Object.fromEntries(
       Array.from({ length: 501 }, (_, at) => [

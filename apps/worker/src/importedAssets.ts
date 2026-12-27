@@ -2,6 +2,7 @@
 /** 책의 이미지와 폰트를 올려 에셋으로 만든다(docs/ARCHITECTURE.md §7.2). */
 
 import { once } from "node:events";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import type { Book, NonEmpty } from "@epub/epub";
 import type { FunctionArgs } from "convex/server";
@@ -15,6 +16,8 @@ const BATCH_FILES = 50;
 const BATCH_BYTES = 20_000_000;
 /** 하나에 2초가 넘게 걸려 하나씩 올리면 이미지 500장이 작업의 시간에 들지 않는다(docs/ARCHITECTURE.md §7.2). */
 const UPLOADS_AT_ONCE = 20;
+const TOO_MANY_REQUESTS = 429;
+const BUSY_PAUSE_MS = 1000;
 
 type UploadKind = FunctionArgs<typeof api.importJob.requestAssetUploads>["uploads"][number]["kind"];
 
@@ -170,7 +173,10 @@ async function storeBatch(
   });
 }
 
-/** 올라갔는지는 답이 아니라 등록이 가린다. 답만 잃은 올리기를 다시 하면 거절된다. */
+/**
+ * 올라갔는지는 답이 아니라 등록이 가린다. 답만 잃은 올리기를 다시 하면 거절된다. 계정의 요청 한도에 걸린 것은 이미지의
+ * 잘못이 아니라서 제한 시간까지 다시 올린다.
+ */
 async function put(
   url: string,
   { contentType, bytes }: Upload,
@@ -178,15 +184,23 @@ async function put(
   timeoutMs: number,
 ): Promise<void> {
   const timeout = AbortSignal.timeout(timeoutMs);
-  try {
-    const { body } = await fetch(url, {
+  const either = AbortSignal.any([signal, timeout]);
+  const send = async () => {
+    const { body, status } = await fetch(url, {
       method: "PUT",
       headers: { "content-type": contentType },
       body: bytes as Uint8Array<ArrayBuffer>,
-      signal: AbortSignal.any([signal, timeout]),
+      signal: either,
       redirect: "error",
     });
     await body?.cancel();
+    return status;
+  };
+  try {
+    // biome-ignore lint/performance/noAwaitInLoops: 한도가 풀리기를 기다린다
+    while ((await send()) === TOO_MANY_REQUESTS) {
+      await sleep(BUSY_PAUSE_MS, undefined, { signal: either });
+    }
   } catch {
     // 멈춘 Blob 을 파일마다 기다리지 않는다.
     signal.throwIfAborted();
