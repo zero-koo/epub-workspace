@@ -252,6 +252,13 @@ describe("루비", () => {
       contentOf("<p><ruby><rt>한</rt></ruby><ruby>漢<rt/></ruby><ruby><rb/><rt>자</rt></ruby></p>"),
     ).toStrictEqual([paragraph(text("한漢자"))]);
   });
+
+  it.each([
+    '<ruby style="white-space: pre-wrap"><div> </div><rtc>한</rtc></ruby>',
+    '<div><ruby style="white-space: pre-wrap"> <rt>한</rt></ruby></div>',
+  ])("지키는 공백에만 붙은 읽기를 잃지 않는다: %s", (body) => {
+    expect(contentOf(body)).toStrictEqual([paragraph(text(" ", ruby("한")))]);
+  });
 });
 
 describe("루비의 읽기도 본문과 같은 규칙으로 읽는다", () => {
