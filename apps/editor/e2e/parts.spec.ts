@@ -6,7 +6,7 @@ import { expectAccessible } from "./support/accessibility.js";
 import { test } from "./support/partsPage.js";
 
 test.beforeEach(async ({ page, openParts }) => {
-  await openParts();
+  await openParts("/dev/parts");
   await expect(page.getByRole("heading", { name: "부품 모음" })).toBeVisible();
 });
 
@@ -141,16 +141,19 @@ test.describe("메뉴", () => {
 test.describe("알림", () => {
   test("5초 뒤에 사라지고, 되돌리기가 있으면 10초 남는다", async ({ page }) => {
     await page.clock.install();
+    const plain = page.getByText("새 챕터로 꺼냈습니다.");
     await button(page, "알리기").click();
-    await button(page, "되돌리기와 함께 알리기").click();
-    const notices = page.getByRole("region", { name: "알림" });
-    await expect(notices.getByText("새 챕터로 꺼냈습니다.")).toBeVisible();
-
+    await expect(plain).toBeVisible();
     await page.clock.runFor(6000);
-    await expect(notices.getByText("새 챕터로 꺼냈습니다.")).toHaveCount(0);
-    await expect(notices.getByText("휴지통으로 옮겼습니다.")).toBeVisible();
+    await expect(plain).toHaveCount(0);
+
+    const undoable = page.getByText("휴지통으로 옮겼습니다.");
+    await button(page, "되돌리기와 함께 알리기").click();
+    await expect(undoable).toBeVisible();
+    await page.clock.runFor(6000);
+    await expect(undoable).toBeVisible();
     await page.clock.runFor(5000);
-    await expect(notices.getByText("휴지통으로 옮겼습니다.")).toHaveCount(0);
+    await expect(undoable).toHaveCount(0);
   });
 
   test("마우스를 올리거나 초점이 있으면 사라지지 않는다", async ({ page }) => {

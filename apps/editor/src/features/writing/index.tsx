@@ -1,7 +1,6 @@
 import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import type { ChapterDoc } from "@epub/chapter";
-import { useQuery } from "convex/react";
 import { useEffect, useState } from "react";
 import { MANUSCRIPT_FONT, rememberChapter, useSetting } from "../../lib/settings.js";
 import { ShortcutsDialog } from "../../ui/shortcutsDialog.js";
@@ -15,6 +14,7 @@ import { Preview } from "../preview/index.js";
 import { Recovery } from "../recovery/index.js";
 import { Stats } from "../stats/index.js";
 import { WritingFrame } from "./frame.js";
+import { useKeptQuery } from "./keptQuery.js";
 import { Manuscript } from "./manuscript.js";
 import { NoChapters } from "./noChapters.js";
 import { useBookSession } from "./session.js";
@@ -33,7 +33,7 @@ export interface WritingProps {
 
 /** 집필 화면(docs/SCREENS.md §9). */
 export function Writing({ projectId, chapterId, at }: WritingProps) {
-  const project = useQuery(api.projects.get, { projectId });
+  const project = useKeptQuery(api.projects.get, { projectId });
   const [window, setWindow] = useState<WritingWindow | null>(null);
   const [side, setSide] = useState<SidePanel | null>(null);
   const { book, hasLocalBackup } = useBookSession(projectId, setWindow);

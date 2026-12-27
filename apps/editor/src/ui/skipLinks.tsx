@@ -1,5 +1,5 @@
 export interface SkipLinksProps {
-  /** 건너뛸 곳. `id` 의 요소는 초점을 받을 수 있어야 한다(`tabIndex={-1}`). */
+  /** 건너뛸 곳. 그 `id` 의 요소가 없으면 `<main>` 으로 간다. */
   links: readonly { id: string; label: string }[];
 }
 
@@ -15,7 +15,13 @@ export function SkipLinks({ links }: SkipLinksProps) {
           onClick={(event) => {
             // 주소에 `#` 를 남기지 않는다.
             event.preventDefault();
-            document.querySelector<HTMLElement>(`#${id}`)?.focus();
+            const target =
+              document.querySelector<HTMLElement>(`#${id}`) ??
+              document.querySelector<HTMLElement>("main");
+            if (target !== null) {
+              target.tabIndex = -1;
+              target.focus();
+            }
           }}
         >
           {label}

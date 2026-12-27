@@ -76,9 +76,7 @@ describe("색 토큰", () => {
           },
         ]),
       );
-    const { "on-found-current": _, ...ours } = Object.fromEntries(TOKENS);
-
-    expect(ours).toEqual(Object.fromEntries(documented));
+    expect(Object.fromEntries(TOKENS)).toEqual(Object.fromEntries(documented));
   });
 
   it.each(PAIRS)("$screen: $under 위의 $over 는 $ratio", ({ screen, over, under, ratio }) => {

@@ -1,6 +1,6 @@
 /** 창, 서랍, 메뉴를 닫을 때 초점이 갈 곳(docs/SCREENS.md §3.3). */
 
-import { type RefCallback, useLayoutEffect, useRef } from "react";
+import { type RefCallback, type RefObject, useLayoutEffect, useRef } from "react";
 
 /** 열려 있는 큰 창과 서랍에 붙는 표시. 단축키도 이것으로 뒤의 화면을 가린다. */
 export const WINDOW_SELECTOR = "[data-window]:not([data-closed])";
@@ -26,6 +26,23 @@ if (typeof document !== "undefined") {
   document.addEventListener("pointerdown", remember, true);
 }
 
+/** 창마다 그것을 연 버튼. 창 둘이 함께 닫히면 거슬러 올라가 찾는다. */
+const openers = new WeakMap<Element, RefObject<HTMLElement | null>>();
+
+/** 닫히는 중이거나 이미 없어진 창 안에 있으면 그 창. */
+function closedWindowAround(element: Element): Element | null {
+  const around = element.closest("[data-window]");
+  return around !== null && (!around.isConnected || around.matches("[data-closed]"))
+    ? around
+    : null;
+}
+
+/** 창을 연 버튼. 그 버튼이 함께 닫히는 창 안에 있으면 그 창을 연 버튼이다. */
+function remainingOpener(opener: HTMLElement | null): HTMLElement | null {
+  const closed = opener === null ? null : closedWindowAround(opener);
+  return closed === null ? opener : remainingOpener(openers.get(closed)?.current ?? null);
+}
+
 interface ReturnFocus {
   popupRef: RefCallback<HTMLElement>;
   /** 초점이 갈 요소. `false` 면 옮기지 않는다. */
@@ -47,15 +64,22 @@ export function useReturnFocus(open: boolean): ReturnFocus {
   return {
     popupRef: (element) => {
       popup.current = element ?? popup.current;
+      if (element !== null) {
+        openers.set(element, opener);
+      }
     },
     finalFocus: () => {
       const active = document.activeElement;
       const hasMoved =
-        active !== null && active !== document.body && !popup.current?.contains(active);
+        active !== null &&
+        active !== document.body &&
+        !popup.current?.contains(active) &&
+        closedWindowAround(active) === null;
       if (hasMoved) {
         return false;
       }
-      return opener.current?.checkVisibility() ? opener.current : titleBehind(popup.current);
+      const target = remainingOpener(opener.current);
+      return target?.checkVisibility() ? target : titleBehind(popup.current);
     },
   };
 }

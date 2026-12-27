@@ -14,9 +14,9 @@ const ORIGIN = "http://parts.localhost";
 /** 부품 모음은 백엔드를 부르지 않지만, 주소가 없으면 앱이 뜨지 않는다. */
 const NO_BACKEND = "http://127.0.0.1:9";
 
-interface Fixtures {
-  /** `/dev/parts` 를 연다. `view` 가 `writing` 이면 집필 화면의 틀이다. */
-  openParts: (view?: "writing") => Promise<void>;
+export interface Fixtures {
+  /** 부품 모음을 넣어 빌드한 편집기에서 주소를 연다. */
+  openParts: (path: `/${string}`) => Promise<void>;
 }
 
 export const test = base.extend<Fixtures, { partsFiles: string }>({
@@ -41,8 +41,8 @@ export const test = base.extend<Fixtures, { partsFiles: string }>({
 
   openParts: async ({ page, partsFiles }, use) => {
     await serve(page, partsFiles);
-    await use(async (view) => {
-      await page.goto(`${ORIGIN}/dev/parts${view === undefined ? "" : `?view=${view}`}`);
+    await use(async (path) => {
+      await page.goto(`${ORIGIN}${path}`);
     });
   },
 });

@@ -2,20 +2,18 @@
 
 import { expect, type Page } from "@playwright/test";
 import { expectAccessible } from "./support/accessibility.js";
-import { test } from "./support/partsPage.js";
+import { type Fixtures, test } from "./support/partsPage.js";
 
 const HEIGHT = 800;
 
-type OpenParts = (view: "writing") => Promise<void>;
-
 async function open(
   page: Page,
-  openParts: OpenParts,
+  openParts: Fixtures["openParts"],
   width: number,
   height = HEIGHT,
 ): Promise<void> {
   await page.setViewportSize({ width, height });
-  await openParts("writing");
+  await openParts("/dev/parts?view=writing");
   await expect(page.getByText("원고가 오는 자리")).toBeVisible();
 }
 
@@ -166,6 +164,15 @@ test.describe("320px", () => {
     expect((await box(page.getByRole("main"))).height).toBeGreaterThan(100);
     expect(await overflow(page)).toBe(0);
   });
+});
+
+test("다른 화면의 첫 Tab 은 본문으로 건너뛰는 링크다", async ({ page, browserName, openParts }) => {
+  await openParts("/login");
+  await expect(page.getByRole("main")).toBeVisible();
+  await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
+  await expect(page.getByRole("link", { name: "본문으로 건너뛰기" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("main")).toBeFocused();
 });
 
 test("첫 Tab 은 원고와 챕터 목록으로 건너뛰는 링크다", async ({ page, browserName, openParts }) => {

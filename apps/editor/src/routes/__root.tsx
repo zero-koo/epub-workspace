@@ -15,6 +15,9 @@ import { ImportProgress } from "../features/imports/index.js";
 import styles from "../styles.css?url";
 import { THEME_SCRIPT } from "../theme.js";
 import { Notices } from "../ui/notices.js";
+import { SkipLinks } from "../ui/skipLinks.js";
+
+const SKIP_TO_MAIN = [{ id: "main", label: "본문으로 건너뛰기" }];
 
 export const Route = createRootRoute({
   head: () => ({
@@ -50,12 +53,16 @@ function Root() {
   const isPublic = useMatches({
     select: (matches) => matches.some(({ staticData }) => staticData.isPublic === true),
   });
+  const hasOwnSkipLinks = useMatches({
+    select: (matches) => matches.some(({ staticData }) => staticData.hasOwnSkipLinks === true),
+  });
   // 셸 하나로 모든 주소를 연다. 처음에는 셸과 같은 것을 그려야 React 가 이어받는다.
   if (!useHydrated()) {
     return <Checking />;
   }
   return (
     <AuthProvider>
+      {!hasOwnSkipLinks && <SkipLinks links={SKIP_TO_MAIN} />}
       {isPublic ? (
         <Outlet />
       ) : (

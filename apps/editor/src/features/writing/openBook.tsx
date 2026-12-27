@@ -1,15 +1,15 @@
 import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import { type ErrorComponentProps, Navigate } from "@tanstack/react-router";
-import { useQuery } from "convex/react";
 import { errorCode } from "../../lib/messages.js";
 import { lastChapterOf } from "../../lib/settings.js";
 import { Failure, NotFound } from "../../ui/states.js";
 import { Writing } from "./index.js";
+import { useKeptQuery } from "./keptQuery.js";
 
 /** 책을 열면 이 기기에서 마지막으로 연 챕터로, 없으면 첫 챕터로 넘긴다(docs/SCREENS.md §1). */
 export function OpenBook({ projectId }: { projectId: Id<"projects"> }) {
-  const chapters = useQuery(api.chapters.list, { projectId });
+  const chapters = useKeptQuery(api.chapters.list, { projectId });
   if (chapters === undefined) {
     return null;
   }

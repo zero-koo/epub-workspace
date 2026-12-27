@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { BookError, OpenBook } from "../features/writing/openBook.js";
 
 export const Route = createFileRoute("/books/$projectId/")({
+  staticData: { hasOwnSkipLinks: true },
   component: OpenBookRoute,
   errorComponent: BookError,
 });

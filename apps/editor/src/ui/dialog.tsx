@@ -165,9 +165,13 @@ export function ConfirmDialog({
     onClose();
   };
   const confirm = async () => {
-    setStep("working");
     try {
-      await onConfirm();
+      const work = onConfirm();
+      // 기다릴 것이 없으면 뒤의 창과 한 번에 닫는다.
+      if (work instanceof Promise) {
+        setStep("working");
+        await work;
+      }
       close();
     } catch (error) {
       setStep({ failed: errorMessage(error) });

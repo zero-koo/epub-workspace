@@ -14,6 +14,8 @@ export default defineConfig(async (env) => {
   // 캐시를 나누는 것은 Vite 가 캐시 폴더마다 빌드를 하나만 허락해서다.
   return mergeConfig(app.config, {
     build: { outDir },
+    // 주소를 `localhost` 로 두면 IPv6 에만 붙어, CI 의 컨테이너에서 프리렌더가 닿지 못한다.
+    preview: { host: "127.0.0.1" },
     cacheDir: `node_modules/.vite-parts/${outDir}`,
   });
 });
