@@ -10,9 +10,15 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
-    "@vercel/functions": "4.0.8"
+    "@epub/chapter": "workspace:*",
+    "@epub/epub": "workspace:*",
+    "@epub/epub-validate": "workspace:*",
+    "@vercel/functions": "4.0.8",
+    "convex": "1.52.0"
   },
   "devDependencies": {
+    "@epub/backend": "workspace:*",
+    "@epub/fixtures": "workspace:*",
     "@types/node": "24.0.0",
     "@vercel/config": "^0.5.1",
     "typescript": "7.1.2",

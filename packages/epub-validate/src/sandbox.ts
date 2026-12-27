@@ -21,7 +21,7 @@ const OUTCOME = "/vercel/sandbox/outcome.json";
 const PORT = 3000;
 
 /** 작업자가 죽어도 Sandbox 는 이만큼만 돈다. 작업자도 만들기부터 결과 읽기까지 이보다 오래 기다리지 않는다. */
-const SANDBOX_MS = 90_000;
+export const SANDBOX_MS = 90_000;
 /** 안의 러너가 60초에 JVM 을 끝내고 결과를 적는다. 그러지 못하면 Sandbox 가 밖에서 끝낸다. */
 const COMMAND_MS = 70_000;
 /** `SIGKILL` 로 끝난 명령의 종료 코드. */

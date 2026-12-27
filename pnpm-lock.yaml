@@ -26,10 +26,28 @@ importers:
 
   apps/worker:
     dependencies:
+      '@epub/chapter':
+        specifier: workspace:*
+        version: link:../../packages/chapter
+      '@epub/epub':
+        specifier: workspace:*
+        version: link:../../packages/epub
+      '@epub/epub-validate':
+        specifier: workspace:*
+        version: link:../../packages/epub-validate
       '@vercel/functions':
         specifier: 4.0.8
         version: 4.0.8(ws@8.23.1)
+      convex:
+        specifier: 1.52.0
+        version: 1.52.0
     devDependencies:
+      '@epub/backend':
+        specifier: workspace:*
+        version: link:../../packages/backend
+      '@epub/fixtures':
+        specifier: workspace:*
+        version: link:../../fixtures
       '@types/node':
         specifier: 24.0.0
         version: 24.0.0

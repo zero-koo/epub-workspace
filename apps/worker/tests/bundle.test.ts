@@ -46,6 +46,7 @@ it("묶은 파일은 node_modules 없이 혼자 떠서 받은 일을 Vercel 에 
   await bundle({ outDir });
   const { href } = pathToFileURL(join(outDir, "functions/worker.func/index.mjs"));
   vi.stubEnv("CONVEX_URL", "https://happy-animal-123.convex.cloud");
+  vi.stubEnv("EPUBCHECK_SNAPSHOT_ID", "snap_1");
   vi.stubEnv("WORKER_SECRET", "");
   await expect(import(/* @vite-ignore */ `${href}?without-secret`)).rejects.toThrow(
     "WORKER_SECRET",
