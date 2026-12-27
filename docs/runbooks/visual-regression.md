@@ -21,13 +21,13 @@ git ls-files -co --exclude-standard | COPYFILE_DISABLE=1 tar --no-xattrs -cf - -
       tar -xf -
       npm install -g pnpm@10.33.4 >&2
       pnpm install --frozen-lockfile >&2
-      pnpm --filter @epub/editor test:browser parts --project=chromium -g "기준 그림" --update-snapshots >&2
+      pnpm --filter @epub/editor test:browser parts --project=chromium -g "기준 그림" --retries=2 --update-snapshots >&2
       tar -cf - apps/editor/e2e/*-snapshots' |
   tar -xf -
 ```
 
 - 작업 폴더를 붙이지 않고 복사한다. macOS 에서 설치한 `node_modules` 는 리눅스에서 돌지 않고, 컨테이너가 덮어쓰면 이쪽이 망가진다.
-- Apple 칩에서는 amd64 를 흉내 내어 몇 분이 걸린다.
+- Apple 칩에서는 amd64 를 흉내 내어 몇 분이 걸린다. 첫 화면이 늦어 한 번 실패할 수 있어 `--retries=2` 를 준다.
 - colima 는 `colima start --vm-type vz --vz-rosetta --memory 8` 로 켠다.
 
 ## 확인하기
