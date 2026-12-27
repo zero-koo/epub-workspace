@@ -16,11 +16,19 @@ import type { BookSession, ChapterSession, FlushResult } from "../../contracts.j
 import { History } from "./index.js";
 import { byDay, type Version } from "./versions.js";
 
-const fake = vi.hoisted(() => ({ call: (_name: string, _args: object): unknown => undefined }));
+const fake = vi.hoisted(() => ({
+  call: (_name: string, _args: object): unknown => undefined,
+  isConnected: true,
+}));
 vi.mock("convex/react", () => {
   const send = async (ref: never, args: object) =>
     await Promise.resolve(fake.call(getFunctionName(ref), args));
-  const convex = { query: send, mutation: send, action: send };
+  const convex = {
+    query: send,
+    mutation: send,
+    action: send,
+    connectionState: () => ({ isWebSocketConnected: fake.isConnected }),
+  };
   return { useConvex: () => convex, useQueries: () => ({ latest: undefined }) };
 });
 
@@ -101,6 +109,7 @@ beforeEach(() => {
   // jsdom 에 없다. 창을 닫을 때 초점이 돌아갈 버튼이 보이는지 묻는다.
   HTMLElement.prototype.checkVisibility = () => true;
   calls = [];
+  fake.isConnected = true;
   answer();
   document.body.innerHTML = "<div></div>";
   root = createRoot(document.querySelector("div")!);
@@ -113,16 +122,20 @@ afterEach(async () => {
 });
 
 function createSession(result: FlushResult = "saved", isEditable = true) {
-  return {
+  const session = {
     chapterId: OPEN,
-    editor: { isEditable, state: { doc: {} } } as ChapterSession["editor"],
-    status: { kind: "saved", savedAt: null },
+    editor: { isEditable } as ChapterSession["editor"],
+    status: { kind: "saved" as const, savedAt: null },
     baseVersion: 3,
     flush: vi.fn(async () => await Promise.resolve(result)),
-    replaceBody: vi.fn(),
+    replaceBody: vi.fn((_doc: unknown, base: number) => {
+      session.baseVersion = base;
+    }),
     pause: vi.fn(),
     resume: vi.fn(),
-  } as unknown as ChapterSession;
+    titleDraft: null,
+  };
+  return session;
 }
 
 async function open(chapterId: Id<"chapters">, book: Partial<BookSession>) {
@@ -218,6 +231,10 @@ describe("상태", () => {
     isBroken = false;
     await press("다시 시도");
     expect(options()).toHaveLength(3);
+    const cursors = callsOf("chapterOps:listVersions").map(
+      ({ args }) => (args as { paginationOpts: { cursor: string | null } }).paginationOpts.cursor,
+    );
+    expect(cursors).toEqual([null, "next", "next"]);
   });
 
   it("더 새 버전의 편집기에서 쓴 글은 보이지 않는다", async () => {
@@ -248,9 +265,9 @@ describe("현재로 복원", () => {
   });
 
   it.each<[Exclude<FlushResult, "saved">, string]>([
-    ["offline", "서버와 이어진 뒤에"],
+    ["offline", "서버와 이어지지 않아"],
     ["stale", "어느 글을 둘지 먼저 골라 주세요."],
-    ["rejected", "원고 위의 안내대로 고쳐 주세요."],
+    ["rejected", "원고 위 안내대로 고쳐 주세요."],
   ])("저장하지 못한 글이 %s 면 되돌리지 않고 알린다", async (result, message) => {
     const { onClose } = await open(OPEN, { current: createSession(result) });
     await press("현재로 복원");
@@ -300,16 +317,44 @@ it("기록을 남기는 사이 다른 곳에서 바뀌었으면 남기지 않고
   );
   await press("기록 남기기");
   expect(callsOf("chapters:saveManual")[0]?.args).toMatchObject({ baseVersion: 4 });
-  expect(current.replaceBody).toHaveBeenCalledExactlyOnceWith(expect.anything(), 5);
+  expect(current.replaceBody).toHaveBeenLastCalledWith(expect.anything(), 5);
+});
+
+it.each(["현재로 복원", "새 챕터로 복원", "기록 남기기"])(
+  "끊겨 있으면 %s 을 쌓아 두지 않고 알린다",
+  async (name) => {
+    await open(OPEN, { current: createSession() });
+    fake.isConnected = false;
+    if (name === "기록 남기기") {
+      await press("기록 남기기…");
+    }
+    await press(name);
+    expect(document.querySelector("[role=alert]")?.textContent).toContain("서버와 이어지지 않아");
+    expect(calls.filter((call) => /restore|saveManual/u.test(call.name))).toEqual([]);
+  },
+);
+
+it("창을 연 뒤 제목만 저장됐어도, 그 사이 다른 탭이 저장한 본문을 덮지 않는다", async () => {
+  const flush = vi.fn<() => Promise<FlushResult>>();
+  flush.mockResolvedValueOnce("offline").mockResolvedValue("saved");
+  answer({ "chapterOps:restore": () => ({ stale: true, version: 4, omittedImages: 0 }) });
+  const current = { ...createSession(), flush };
+  await open(OPEN, { current });
+  await press("현재로 복원");
+  expect(callsOf("chapterOps:restore")[0]?.args).toMatchObject({ baseVersion: 3 });
+  expect(windowText()).toContain("다른 곳에서 바뀌었습니다. 목록을 새로 불러왔습니다.");
 });
 
 describe("열지 않은 챕터", () => {
   it("그 챕터를 복원하고 열린 원고는 건드리지 않는다", async () => {
+    answer({ "chapterOps:listVersions": () => page(version(7), version(6)) });
     const current = createSession();
     await open(OTHER, { current });
     expect(callsOf("chapterOps:listVersions")[0]?.args).toMatchObject({ chapterId: OTHER });
     await press("현재로 복원");
-    expect(callsOf("chapterOps:restore")).toHaveLength(1);
+    expect(callsOf("chapterOps:restore").map(({ args }) => args)).toEqual([
+      { versionId: "v6", baseVersion: 7 },
+    ]);
     expect(current.pause).not.toHaveBeenCalled();
     expect(current.replaceBody).not.toHaveBeenCalled();
   });
@@ -320,7 +365,7 @@ describe("열지 않은 챕터", () => {
     await open(OTHER, { current: createSession(), flushAll });
     await press("현재로 복원");
     expect(callsOf("chapterOps:restore")).toEqual([]);
-    expect(windowText()).toContain("지금 글을 저장하지 못해 멈췄습니다.");
+    expect(windowText()).toContain("서버와 이어지지 않아 멈췄습니다.");
   });
 });
 

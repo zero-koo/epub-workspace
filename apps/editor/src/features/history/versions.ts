@@ -51,8 +51,8 @@ interface Pages {
 export interface VersionPages extends Pages {
   /** 다음 쪽을 받는다. 실패했으면 같은 쪽을 다시 받는다. */
   loadNext: () => Promise<void>;
-  /** 처음부터 다시 받는다. 올 때까지 앞의 목록을 둔다. */
-  refresh: () => Promise<void>;
+  /** 처음부터 다시 받는다. 올 때까지, 못 받으면 그 뒤에도 앞의 목록을 둔다. */
+  refresh: () => Promise<"loaded" | "failed">;
 }
 
 const START: Pages = { versions: [], cursor: null, isDone: false, status: "loading" };
@@ -67,7 +67,7 @@ export function useVersions(chapterId: Id<"chapters">, isReady: boolean): Versio
   /** 늦게 온 옛 답을 버린다. */
   const turn = useRef(0);
 
-  const load = async (from: Pages): Promise<void> => {
+  const load = async (from: Pages): Promise<"loaded" | "failed"> => {
     turn.current += 1;
     const mine = turn.current;
     const settle = (next: Pages) => {
@@ -83,8 +83,10 @@ export function useVersions(chapterId: Id<"chapters">, isReady: boolean): Versio
       });
       const versions = from.cursor === null ? page : [...from.versions, ...page];
       settle({ versions, isDone, cursor: continueCursor, status: "idle" });
+      return "loaded";
     } catch {
       settle({ ...from, status: "failed" });
+      return "failed";
     }
   };
   const refresh = async () => await load({ ...START, versions: pages.versions });
@@ -96,5 +98,5 @@ export function useVersions(chapterId: Id<"chapters">, isReady: boolean): Versio
     }
   }, [isReady]);
 
-  return { ...pages, refresh, loadNext: async () => await load(pages) };
+  return { ...pages, refresh, loadNext: async () => void (await load(pages)) };
 }

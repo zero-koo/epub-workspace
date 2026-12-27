@@ -18,7 +18,7 @@ export function VersionList({ pages, selected, onSelect }: VersionListProps) {
   const scroller = useRef<HTMLDivElement>(null);
   return (
     <div className="flex h-72 shrink-0 flex-col gap-3 md:h-auto md:w-70">
-      <div className="min-h-0 flex-1 overflow-y-auto p-0.5" ref={scroller}>
+      <div className="min-h-0 flex-1 overflow-y-auto p-1" ref={scroller}>
         {versions.length > 0 && (
           <Options onSelect={onSelect} selected={selected} versions={versions} />
         )}
@@ -73,7 +73,7 @@ function Options({ versions, selected, onSelect }: OptionsProps) {
     // biome-ignore lint/a11y/useFocusableInteractive: 초점은 목록에 있고 `aria-activedescendant` 가 줄을 가리킨다
     <div
       aria-selected={version._id === selected?._id}
-      className="cursor-default select-none rounded-row px-3 py-1.5 hover:bg-selected aria-selected:bg-selected aria-selected:font-semibold"
+      className="cursor-default select-none rounded-row px-3 py-1 hover:bg-selected aria-selected:bg-selected aria-selected:font-semibold"
       id={`${id}${version._id}`}
       key={version._id}
       onClick={() => onSelect(version)}
@@ -98,7 +98,8 @@ function Options({ versions, selected, onSelect }: OptionsProps) {
       role="listbox"
       tabIndex={0}
     >
-      {current !== undefined && option(current, "현재", formatMoment(current.savedAt, now))}
+      {current !== undefined &&
+        option(current, "현재", `${formatMoment(current.savedAt, now)} · ${sourceLabel(current)}`)}
       {byDay(older, now).map(({ label, versions: saved }, day) => (
         // biome-ignore lint/a11y/useSemanticElements: `fieldset` 은 목록의 자식이 될 수 없다
         <div aria-labelledby={`${id}day${day}`} key={label} role="group">

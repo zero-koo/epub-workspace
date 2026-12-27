@@ -25,6 +25,11 @@ const oldTextOf = (page: Page): Locator => page.getByRole("region", { name: "고
 const manuscriptOf = (page: Page): Locator => page.getByRole("textbox", { name: "원고" });
 const buttonOf = (page: Page, name: string): Locator =>
   page.getByRole("button", { name, exact: true });
+/** 복원 버튼은 고른 글이 보인 뒤에 켜진다. */
+async function pressButton(page: Page, name: string) {
+  await expect(buttonOf(page, name)).toBeEnabled();
+  await buttonOf(page, name).press("Enter");
+}
 const noticeOf = (page: Page): Locator => page.getByRole("status", { name: "알림" });
 
 async function versionsOf({ convex }: Author, chapterId: ChapterId): Promise<Version[]> {
@@ -155,7 +160,7 @@ test("출처 넷의 라벨과 메모를 날짜로 묶어 보이고, 고르면 �
 
   await expect(page.getByRole("dialog", { name: "버전 기록 · 1화" })).toBeVisible();
   await expect(optionsOf(page)).toHaveText([
-    /^현재\d\d:\d\d$/u,
+    /^현재\d\d:\d\d · 자동 저장$/u,
     /^\d\d:\d\d자동 저장$/u,
     /^\d\d:\d\d직접 저장 · 메모결말을 바꾸기 전$/u,
     /^\d\d:\d\d직접 저장$/u,
@@ -199,7 +204,7 @@ test("현재로 복원하면 원고가 바뀌고, 저장하지 못했던 글까�
   await expect(optionsOf(page)).toHaveCount(3);
   expect((await textsOf(author, chapterId))[0]).toBe("지금 글");
   await expect(oldTextOf(page)).toContainText("옛 글");
-  await buttonOf(page, "현재로 복원").press("Enter");
+  await pressButton(page, "현재로 복원");
 
   await expect(windowOf(page)).toHaveCount(0);
   await expect(manuscriptOf(page)).toHaveText("옛 글");
@@ -225,7 +230,7 @@ test("새 챕터로 복원하면 책 끝에 생기고 원래 챕터는 그대로
   const { projectId, chapterId, otherId } = await seedVersions(author, "옛 글", "지금 글");
   await openChapter(page, projectId, chapterId);
   await openHistory(page);
-  await buttonOf(page, "새 챕터로 복원").press("Enter");
+  await pressButton(page, "새 챕터로 복원");
 
   await expect(noticeOf(page)).toContainText("새 챕터로 꺼냈습니다.");
   await expect(manuscriptOf(page)).toHaveText("지금 글");
@@ -267,13 +272,13 @@ test("지워진 이미지는 자리에 적고, 되살리면 뺀 수를 알린다
     "naturalWidth",
     7,
   );
-  await buttonOf(page, "새 챕터로 복원").press("Enter");
+  await pressButton(page, "새 챕터로 복원");
   await expect(noticeOf(page)).toContainText(
     "새 챕터로 꺼냈습니다. 지워진 이미지 2장은 되살리지 못하고 캡션만 남겼습니다.",
   );
 
   await openHistory(page);
-  await buttonOf(page, "현재로 복원").press("Enter");
+  await pressButton(page, "현재로 복원");
   await expect(noticeOf(page)).toContainText(
     "버전 기록에 있습니다. 지워진 이미지 2장은 되살리지 못하고 캡션만 남겼습니다.",
   );
@@ -286,7 +291,7 @@ test("창을 연 동안 다른 탭이 저장하면 덮어쓰지 않고 알린다
   await openHistory(page);
   await expect(oldTextOf(page)).toContainText("옛 글");
   await save(author, chapterId, "다른 탭의 글");
-  await buttonOf(page, "현재로 복원").press("Enter");
+  await pressButton(page, "현재로 복원");
 
   await expect(windowOf(page).getByRole("status")).toContainText(
     "다른 곳에서 바뀌었습니다. 목록을 새로 불러왔습니다.",
@@ -295,7 +300,7 @@ test("창을 연 동안 다른 탭이 저장하면 덮어쓰지 않고 알린다
   expect((await textsOf(author, chapterId))[0]).toBe("다른 탭의 글");
   // 보던 기록이 그대로 골라져 있어, 한 번 더 누르면 그 글로 되돌린다.
   await expect(oldTextOf(page)).toContainText("옛 글");
-  await buttonOf(page, "현재로 복원").press("Enter");
+  await pressButton(page, "현재로 복원");
   await expect(manuscriptOf(page)).toHaveText("옛 글");
   expect((await textsOf(author, chapterId)).slice(0, 2)).toEqual(["옛 글", "다른 탭의 글"]);
 });
@@ -334,7 +339,7 @@ test("기록을 남기면 메모와 함께 목록에 있고, 501자는 막는다
   await expect(windowOf(page).getByRole("status")).toContainText("기록을 남겼습니다.");
   await expect(optionsOf(page).first()).toContainText("창에서 남김");
   await optionsOf(page).nth(1).dispatchEvent("click");
-  await buttonOf(page, "현재로 복원").press("Enter");
+  await pressButton(page, "현재로 복원");
   await expect(manuscriptOf(page)).toHaveText("지금 글 더 이어서");
 });
 
@@ -430,6 +435,7 @@ test("마우스 없이 기록을 남기고, 고르고, 되돌린다", async ({ p
   await page.keyboard.press("End");
   await page.keyboard.press("ArrowUp");
   await expect(oldTextOf(page)).toContainText("옛 글");
+  await expect(buttonOf(page, "현재로 복원")).toBeEnabled();
   await tabTo(oldTextOf(page));
   await tabTo(buttonOf(page, "현재로 복원"));
   await page.keyboard.press("Enter");

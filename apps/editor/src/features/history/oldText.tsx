@@ -4,12 +4,14 @@ import { type ChapterDoc, ChapterError } from "@epub/chapter";
 import { getSchema } from "@tiptap/core";
 import { DOMSerializer } from "@tiptap/pm/model";
 import { useConvex } from "convex/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { MANUSCRIPT_FONT, useSetting } from "../../lib/settings.js";
-import { Failure, Loading, Skeleton } from "../../ui/states.js";
+import { Button } from "../../ui/button.js";
+import { Empty, Failure, Loading, Skeleton } from "../../ui/states.js";
 import { readBody } from "../writing/body.js";
 import { writingExtensions } from "../writing/extensions/index.js";
 import type { ImageUrls } from "../writing/imageUrls.js";
+import { refresh } from "../writing/newerEditor.js";
 import { GONE } from "./oldImages.js";
 import type { Version } from "./versions.js";
 
@@ -22,16 +24,19 @@ export interface OldTextProps {
   version: Version;
   images: ImageUrls;
   language: string | undefined;
+  /** 글이 보인다. 보지 못한 글은 되살리지 않는다. */
+  onShown: () => void;
   onRetry: () => void;
 }
 
 /** 고른 기록의 본문. 기록마다, 다시 시도할 때마다 `key` 를 달리해 그린다. */
-export function OldText({ version, images, language, onRetry }: OldTextProps) {
+export function OldText({ version, images, language, onShown, onRetry }: OldTextProps) {
   const convex = useConvex();
   const [font] = useSetting(MANUSCRIPT_FONT);
   const [body, setBody] = useState<Body>({ kind: "loading" });
   const { _id: versionId, version: number } = version;
 
+  const report = useEffectEvent(onShown);
   useEffect(() => {
     let isCurrent = true;
     const load = async (): Promise<Body> => {
@@ -47,6 +52,9 @@ export function OldText({ version, images, language, onRetry }: OldTextProps) {
       const next = await load();
       if (isCurrent) {
         setBody(next);
+        if (next.kind === "ready") {
+          report();
+        }
       }
     }, PAUSE_MS);
     return () => {
@@ -67,7 +75,11 @@ export function OldText({ version, images, language, onRetry }: OldTextProps) {
         </Loading>
       );
     case "newer":
-      return <Failure message="새 버전의 편집기에서 쓴 글입니다. 새로고침해 주세요." />;
+      return (
+        <Empty title="새 버전의 편집기에서 쓴 글입니다. 새로고침해 주세요.">
+          <Button onClick={refresh}>새로고침</Button>
+        </Empty>
+      );
     case "failed":
       return <Failure message="불러오지 못했습니다." onRetry={onRetry} />;
     case "ready":

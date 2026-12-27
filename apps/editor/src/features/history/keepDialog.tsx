@@ -7,7 +7,8 @@ import { codeMessage, errorMessage } from "../../lib/messages.js";
 import { Button } from "../../ui/button.js";
 import { Dialog, DialogClose } from "../../ui/dialog.js";
 import { TextArea } from "../../ui/field.js";
-import { keepVersion, UNSAVED_MESSAGES } from "./actions.js";
+import { notify } from "../../ui/notices.js";
+import { BLOCKED_MESSAGES, keepVersion } from "./actions.js";
 import type { Hold } from "./hold.js";
 
 /** docs/REQUIREMENTS.md §7.1. 서버도 막는다. */
@@ -29,33 +30,37 @@ export function KeepDialog({ chapterId, hold, seen, open, onClose, onKept }: Kee
   const [memo, setMemo] = useState("");
   const [isWorking, setIsWorking] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  /** 다른 곳에서 먼저 저장한 버전. 알린 뒤에 다시 누르면 그 글을 남긴다. */
-  const [overtakenBy, setOvertakenBy] = useState<number | null>(null);
   const isTooLong = countCharacters(memo) > MEMO_LIMIT;
 
   const keep = async () => {
     if (hold === null) {
       return;
     }
+    /** 기다리는 동안 창을 닫았으면 알림으로 남긴다. */
+    const fail = (text: string) => {
+      if (hold.isReleased()) {
+        notify(`기록을 남기지 못했습니다. ${text}`);
+      } else {
+        setFailure(text);
+      }
+    };
     setIsWorking(true);
     setFailure(null);
     try {
-      const target = { convex, hold, chapterId, seen: overtakenBy ?? seen };
-      const result = await keepVersion(target, memo.trim());
+      const result = await keepVersion({ convex, hold, chapterId, seen }, memo.trim());
       switch (result.kind) {
         case "kept":
           await onKept();
           break;
         case "stale":
-          setOvertakenBy(result.version);
-          setFailure("다른 곳에서 바뀌었습니다. 다시 누르면 바뀐 글을 기록으로 남깁니다.");
+          fail("다른 곳에서 바뀌었습니다. 다시 누르면 바뀐 글을 기록으로 남깁니다.");
           break;
-        case "unsaved":
-          setFailure(UNSAVED_MESSAGES[result.reason]);
+        case "blocked":
+          fail(BLOCKED_MESSAGES[result.reason]);
           break;
       }
     } catch (error) {
-      setFailure(errorMessage(error));
+      fail(errorMessage(error));
     } finally {
       setIsWorking(false);
     }

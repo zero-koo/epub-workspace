@@ -4,14 +4,14 @@ import { useNavigate } from "@tanstack/react-router";
 import { useConvex } from "convex/react";
 import { useState } from "react";
 import type { BookSession, PanelProps } from "../../contracts.js";
-import { formatMoment } from "../../lib/format.js";
+import { formatCount, formatMoment } from "../../lib/format.js";
 import { errorMessage } from "../../lib/messages.js";
 import { Banner } from "../../ui/banner.js";
 import { Button } from "../../ui/button.js";
 import { Dialog } from "../../ui/dialog.js";
 import { notify } from "../../ui/notices.js";
 import { useKeptQuery } from "../writing/keptQuery.js";
-import { restoreVersion, UNSAVED_MESSAGES } from "./actions.js";
+import { BLOCKED_MESSAGES, copyVersion, restoreVersion } from "./actions.js";
 import { useHold } from "./hold.js";
 import { KeepDialog } from "./keepDialog.js";
 import { createOldImages } from "./oldImages.js";
@@ -31,7 +31,7 @@ interface Notice {
 }
 
 const omittedText = (count: number): string =>
-  count === 0 ? "" : ` 지워진 이미지 ${count}장은 되살리지 못하고 캡션만 남겼습니다.`;
+  count === 0 ? "" : ` 지워진 이미지 ${formatCount(count)}장은 되살리지 못하고 캡션만 남겼습니다.`;
 
 /** 한 번 연 버전 기록 창. 열 때마다 새로 만든다. */
 export function HistoryWindow({ book, chapterId: opened, open, onClose }: HistoryWindowProps) {
@@ -49,18 +49,31 @@ export function HistoryWindow({ book, chapterId: opened, open, onClose }: Histor
   const [working, setWorking] = useState<"restore" | "copy" | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [retries, setRetries] = useState(0);
+  const [shownId, setShownId] = useState<Version["_id"] | null>(null);
   const [isKeeping, setIsKeeping] = useState(false);
   const keepings = useOpenings(isKeeping);
 
   const [current, previous] = pages.versions;
   const selected = picked ?? previous ?? current;
-  const canRestore = hold !== null && current !== undefined && selected?._id !== current._id;
+  const canRestore =
+    hold !== null &&
+    current !== undefined &&
+    selected?._id !== current._id &&
+    selected?._id === shownId;
   const title = chapters?.find(({ _id }) => _id === chapterId)?.title || "제목 없음";
 
   /** 새 목록에서도 보던 기록이 골라져 있다. */
   const refresh = async () => {
     setPicked(selected ?? null);
-    await pages.refresh();
+    return await pages.refresh();
+  };
+  /** 기다리는 동안 창을 닫았으면 알림으로 남긴다. */
+  const report = (tone: Notice["tone"], text: string) => {
+    if (hold?.isReleased() === true) {
+      notify(`되살리지 못했습니다. ${text}`);
+    } else {
+      setNotice({ tone, text });
+    }
   };
   const work = async (kind: "restore" | "copy", run: () => Promise<void>) => {
     setWorking(kind);
@@ -68,7 +81,7 @@ export function HistoryWindow({ book, chapterId: opened, open, onClose }: Histor
     try {
       await run();
     } catch (error) {
-      setNotice({ tone: "danger", text: errorMessage(error) });
+      report("danger", errorMessage(error));
     } finally {
       setWorking(null);
     }
@@ -94,14 +107,15 @@ export function HistoryWindow({ book, chapterId: opened, open, onClose }: Histor
         );
         break;
       case "stale":
-        await refresh();
-        setNotice({
-          tone: "warning",
-          text: "다른 곳에서 바뀌었습니다. 목록을 새로 불러왔습니다.",
-        });
+        report(
+          "warning",
+          (await refresh()) === "loaded"
+            ? "다른 곳에서 바뀌었습니다. 목록을 새로 불러왔습니다."
+            : "다른 곳에서 바뀌었습니다.",
+        );
         break;
-      case "unsaved":
-        setNotice({ tone: "danger", text: UNSAVED_MESSAGES[result.reason] });
+      case "blocked":
+        report("danger", BLOCKED_MESSAGES[result.reason]);
         break;
     }
   };
@@ -109,7 +123,11 @@ export function HistoryWindow({ book, chapterId: opened, open, onClose }: Histor
     if (selected === undefined) {
       return;
     }
-    const created = await convex.mutation(api.chapterOps.restoreAsNew, { versionId: selected._id });
+    const created = await copyVersion(convex, selected._id);
+    if (created.kind === "blocked") {
+      report("danger", BLOCKED_MESSAGES[created.reason]);
+      return;
+    }
     close();
     notify(`새 챕터로 꺼냈습니다.${omittedText(created.omittedImages)}`, {
       label: "열기",
@@ -172,6 +190,7 @@ export function HistoryWindow({ book, chapterId: opened, open, onClose }: Histor
                   images={images}
                   key={`${selected._id}${retries}`}
                   language={project?.language}
+                  onShown={() => setShownId(selected._id)}
                   onRetry={() => setRetries(retries + 1)}
                   version={selected}
                 />
@@ -204,7 +223,11 @@ function Heading({ version, isCurrent }: { version: Version; isCurrent: boolean 
   const moment = formatMoment(version.savedAt, Date.now());
   return (
     <div className="flex flex-col gap-1 text-muted text-status">
-      <p>{isCurrent ? `현재 · ${moment}` : `${moment} · ${sourceLabel(version)}`}</p>
+      <p>
+        {isCurrent
+          ? `현재 · ${moment} · ${sourceLabel(version)}`
+          : `${moment} · ${sourceLabel(version)}`}
+      </p>
       {version.memo !== undefined && (
         <p className="wrap-anywhere whitespace-pre-line text-text">{version.memo}</p>
       )}
