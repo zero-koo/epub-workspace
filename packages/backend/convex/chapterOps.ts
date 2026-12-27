@@ -3,14 +3,7 @@
 import { type PaginationResult, paginationOptsValidator } from "convex/server";
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel.js";
-import {
-  addChapter,
-  currentVersionOf,
-  type Inserted,
-  type SaveResult,
-  saveBody,
-} from "./chapters.js";
-import { keepBodyRefs } from "./lib/assetRefs.js";
+import { addChapter, type Inserted, type SaveResult, saveBody } from "./chapters.js";
 import { migrateBody } from "./lib/chapterBody.js";
 import { moveChapter } from "./lib/chapterOrder.js";
 import { bumpProjectVersion } from "./lib/projectRevision.js";
@@ -61,22 +54,15 @@ export const getVersionBody = ownerQuery({
 });
 
 /**
- * 현재로 복원. `stale` 이면 아무것도 쓰지 않았다.
- *
- * 밀려나는 본문이 자동 저장이면 수동 저장으로 바꾼다. 그대로 두면 한 시간 뒤부터 정리 작업이 지울 수 있다.
+ * 현재로 복원. `stale` 이면 아무것도 쓰지 않았다. 밀려나는 본문은 지워지지 않는 기록으로 남는다.
  */
 export const restore = ownerMutation({
   args: { versionId: v.id("chapterVersions"), baseVersion: v.number() },
   handler: async (ctx, { versionId, baseVersion }): Promise<SaveResult & Inserted> => {
     const { chapter, ...body } = await readVersion(ctx, versionId);
-    const current = await currentVersionOf(ctx, chapter._id);
-    if (current.version === baseVersion && current.source === "autosave") {
-      await keepBodyRefs(ctx, current);
-      await ctx.db.patch("chapterVersions", current._id, { source: "manual" });
-    }
     return await saveBody(ctx, {
       ...{ chapterId: chapter._id, baseVersion, source: "manual" },
-      ...{ doc: migrateBody(body), dropsMissingImages: true },
+      ...{ doc: migrateBody(body), dropsMissingImages: true, keepsReplaced: true },
     });
   },
 });

@@ -1,12 +1,29 @@
 // @vitest-environment node
 
+import type { ChapterErrorCode } from "@epub/chapter";
 import { mutationGeneric, queryGeneric } from "convex/server";
-import { describe, expect, it } from "vitest";
+import type { GenericValidator } from "convex/values";
+import { describe, expect, expectTypeOf, it } from "vitest";
+import { record } from "../convex/editorEvents.js";
 import { jobMutation } from "../convex/jobAccess.js";
+import { PUBLIC_ERROR_CODES, type PublicErrorCode } from "../convex/lib/publicErrors.js";
 import { unloggedArgs } from "../convex/lib/unloggedArgs.js";
 import { ownerQuery } from "../convex/owner.js";
-import { audit, type BackendFile, backendFiles } from "./audit.js";
-import { checkedByConvex, unwrappedFunctions, wrapperFiles } from "./audit-exceptions.js";
+import {
+  audit,
+  auditErrorCodes,
+  type BackendFile,
+  backendFiles,
+  declaredArgs,
+  type ErrorCodes,
+} from "./audit.js";
+import {
+  checkedByConvex,
+  computedErrorCodes,
+  unwrappedFunctions,
+  workerErrorCodes,
+  wrapperFiles,
+} from "./audit-exceptions.js";
 
 const define = { args: {}, handler: () => null };
 
@@ -217,4 +234,90 @@ describe("감사 로그를 고치거나 지우는 코드", () => {
       "audit.ts: 추가만 하는 auditLog 를 고치거나 지움",
     ]);
   });
+});
+
+describe("던지는 오류 코드", () => {
+  const none: ErrorCodes = { heardByScreen: [], heardByWorker: {}, computed: {} };
+  const codesOf = (source: string, codes: Partial<ErrorCodes> = {}) =>
+    auditErrorCodes([{ path: "notes.ts", source }], { ...none, ...codes });
+
+  it("지금 백엔드가 던지는 코드는 모두 목록에 있고, 목록에는 던지는 코드만 있다", async () => {
+    expect(
+      auditErrorCodes(await backendFiles(), {
+        heardByScreen: PUBLIC_ERROR_CODES,
+        heardByWorker: workerErrorCodes,
+        computed: computedErrorCodes,
+      }),
+    ).toEqual([]);
+  });
+
+  it("화면이 보는 타입에는 본문 검사의 코드까지 있고 아무 글자나 되지는 않는다", () => {
+    expectTypeOf<ChapterErrorCode>().toExtend<PublicErrorCode>();
+    expectTypeOf<"image-not-found">().toExtend<PublicErrorCode>();
+    expectTypeOf<"invalid-job-token">().not.toExtend<PublicErrorCode>();
+    expectTypeOf<string>().not.toExtend<PublicErrorCode>();
+  });
+
+  it.each([
+    'throw new ConvexError({ code: "new-code" });',
+    "throw new ConvexError({ code: `new-code` });",
+    'const failure = () => new ConvexError({ field: "제목", code: "new-code" });',
+    'import { ConvexError as Failure } from "convex/values"; throw new Failure({ code: "new-code" });',
+    'import * as values from "convex/values"; throw new values.ConvexError({ code: "new-code" });',
+  ])("목록에 없는 코드를 던지면 실패한다: %s", (source) => {
+    expect(codesOf(source)).toEqual(["notes.ts: 목록에 없는 오류 코드 new-code"]);
+    expect(codesOf(source, { heardByScreen: ["new-code"] })).toEqual([]);
+    expect(codesOf(source, { heardByWorker: { "notes.ts": ["new-code"] } })).toEqual([]);
+    // 작업자의 파일에만 적은 코드를 다른 파일이 던지면 화면이 듣는다.
+    expect(codesOf(source, { heardByWorker: { "job.ts": ["new-code"] } })).toContain(
+      "notes.ts: 목록에 없는 오류 코드 new-code",
+    );
+  });
+
+  it.each([
+    ['throw new ConvexError({ code: "missing-" + field });', '"missing-" + field'],
+    ["/* 한글 */ throw new ConvexError({ code });", "code"],
+    ["throw new ConvexError({ code: error.code });", "error.code"],
+    ["throw new ConvexError(data);", "data"],
+    ['throw new ConvexError({ code: "a", ...data });', '{ code: "a", ...data }'],
+    ['throw new ConvexError("원고");', '"원고"'],
+  ])("실행해야 아는 코드는 될 수 있는 값을 적어야 한다: %s", (source, place) => {
+    const key = `notes.ts: ${place}`;
+
+    expect(codesOf(source)).toEqual([`${key}: 될 수 있는 값을 적지 않은 오류 코드`]);
+    expect(codesOf(source, { computed: { [key]: ["new-code"] } })).toEqual([
+      "notes.ts: 목록에 없는 오류 코드 new-code",
+    ]);
+    expect(
+      codesOf(source, { computed: { [key]: ["new-code"] }, heardByScreen: ["new-code"] }),
+    ).toEqual([]);
+  });
+
+  it("더 던지지 않는 코드나 자리가 목록에 남거나 두 목록에 함께 있으면 실패한다", () => {
+    expect(codesOf("", { heardByScreen: ["gone"], computed: { "notes.ts: code": [] } })).toEqual([
+      "notes.ts: code: 예외에 적혀 있지만 없는 자리",
+      "gone: 목록에 있지만 던지지 않는 오류 코드",
+    ]);
+    const source = 'throw new ConvexError({ code: "both" });';
+    expect(
+      codesOf(source, { heardByScreen: ["both"], heardByWorker: { "notes.ts": ["both"] } }),
+    ).toEqual(["notes.ts: both: 두 목록에 모두 있는 오류 코드"]);
+  });
+});
+
+it("editorEvents.record 의 인자에는 정해진 이름, 숫자, 참거짓만 들어간다", () => {
+  const kindsOf = (type: GenericValidator): string[] => {
+    switch (type.kind) {
+      case "object":
+        return Object.values<GenericValidator>(type.fields).flatMap(kindsOf);
+      case "union":
+        return type.members.flatMap(kindsOf);
+      default:
+        return [type.kind];
+    }
+  };
+
+  expect(new Set(kindsOf(declaredArgs(record)!))).toEqual(
+    new Set(["literal", "float64", "boolean"]),
+  );
 });

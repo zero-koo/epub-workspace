@@ -70,6 +70,11 @@ const matrix: readonly Row[] = [
   row(api.projects.save, ({ projects, cover }) => ({ projectId: projects, coverAssetId: cover })),
 
   row(api.chapters.create, ({ projects }) => ({ projectId: projects, title: "2화" })),
+  row(
+    api.chapters.create,
+    ({ projects }) => ({ projectId: projects, title: "2화", isDraft: true, doc }),
+    { note: "본문" },
+  ),
   row(api.chapters.list, ({ projects }) => ({ projectId: projects })),
   row(api.chapters.getBody, ({ chapters }) => ({ chapterId: chapters })),
   row(api.chapters.currentVersion, ({ chapters }) => ({ chapterId: chapters })),
@@ -78,6 +83,14 @@ const matrix: readonly Row[] = [
     note: "오래된 저장",
   }),
   row(api.chapters.saveManual, ({ chapters }) => ({ chapterId: chapters, doc, baseVersion: 1 })),
+  row(
+    api.chapters.saveManual,
+    ({ chapters }) => ({
+      ...{ chapterId: chapters, doc, baseVersion: 1 },
+      ...{ memo: "초고", keepsReplaced: true },
+    }),
+    { note: "밀려난 글 남기기" },
+  ),
   row(api.chapters.rename, ({ chapters }) => ({ chapterId: chapters, title: "고친 제목" })),
   row(api.chapters.setDraft, ({ chapters }) => ({ chapterId: chapters, isDraft: true })),
   row(api.chapters.remove, ({ chapters }) => ({ chapterId: chapters })),
@@ -99,6 +112,10 @@ const matrix: readonly Row[] = [
   ),
   row(api.chapterOps.restoreAsNew, ({ chapterVersions }) => ({ versionId: chapterVersions })),
 
+  row(api.assets.list, ({ projects }) => ({
+    projectId: projects,
+    paginationOpts: { numItems: 10, cursor: null },
+  })),
   row(api.assets.requestUploads, ({ projects }) => ({
     projectId: projects,
     uploads: [{ kind: "image" as const, contentType: "image/png", byteSize: 1 }],
@@ -123,6 +140,19 @@ const matrix: readonly Row[] = [
   row(api.imports.begin, ({ imports }) => ({ importId: imports })),
   row(api.imports.cancel, ({ imports }) => ({ importId: imports })),
   row(api.imports.get, ({ imports }) => ({ importId: imports })),
+  row(api.imports.list, () => ({})),
+  row(api.imports.ofProject, ({ projects }) => ({ projectId: projects })),
+
+  row(
+    api.editorEvents.record,
+    () => ({ event: "editor.saves_delayed" as const, chapters: 1, oldestMs: 1 }),
+    { note: "밀린 저장" },
+  ),
+  row(
+    api.editorEvents.record,
+    () => ({ event: "editor.restore_offered" as const, serverAhead: true }),
+    { note: "복구 제안" },
+  ),
 
   row(api.audit.listMine, () => ({ paginationOpts: { numItems: 10, cursor: null } })),
 

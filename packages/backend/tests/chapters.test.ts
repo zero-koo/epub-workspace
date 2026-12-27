@@ -79,6 +79,20 @@ const stateOf = async (t: Backend, projectId: Id<"projects">) => ({
   projectVersion: await projectVersionOf(t, projectId),
 });
 
+const image = (src: string) => ({ type: "image", attrs: { src, alt: "" } });
+/** 아직 어디에도 넣지 않은 이미지. */
+const addImage = async (t: Backend, ownerId: Id<"users">, projectId: Id<"projects">) =>
+  await t.run(async ({ db }) => {
+    const file = { projectId, kind: "image", contentType: "image/png" } as const;
+    const fileId = await db.insert("files", {
+      ...{ ...file, ownerId, pathname: "files/x.png", byteSize: 1 },
+      ...{ uploadExpiresAt: 0, state: { kind: "stored", etag: "x" } },
+    });
+    return await db.insert("assets", { ...file, fileId, uploadFileId: fileId, orphanedAt: NOW });
+  });
+const isOrphan = async (t: Backend, assetId: Id<"assets">) =>
+  await t.run(async ({ db }) => (await db.get("assets", assetId))!.orphanedAt !== undefined);
+
 const isCurrent = ({ supersededAt }: Doc<"chapterVersions">) => supersededAt === undefined;
 
 describe("chapters.create", () => {
@@ -96,6 +110,137 @@ describe("chapters.create", () => {
     expect(JSON.parse(doc)).toEqual({ type: "doc", content: [{ type: "paragraph" }] });
     expect(rest).toEqual({ docSchemaVersion: 1, version: 1 });
     expect(await projectVersionOf(t, projectId)).toBe(before + 1);
+  });
+});
+
+describe("본문을 준 chapters.create", () => {
+  it("doc 이 버전 1 의 본문이 되고 manual 이며 초안 표시를 따른다", async () => {
+    const { t, author, projectId } = await setUp();
+    const src = await addImage(t, author.id, projectId);
+    const doc = docOf(paragraph({ type: "text", text: "내 글" }), image(src));
+
+    const chapterId = await author.as.mutation(api.chapters.create, {
+      ...{ projectId, title: "1화 (내 글)", isDraft: true, doc },
+    });
+
+    expect(await author.as.query(api.chapters.getBody, { chapterId })).toEqual({
+      ...{ doc, docSchemaVersion: 1, version: 1 },
+    });
+    const { versions, chapters } = await stateOf(t, projectId);
+    expect(versions.at(-1)).toMatchObject({ chapterId, version: 1, source: "manual" });
+    expect(chapters.at(-1)).toMatchObject({ title: "1화 (내 글)", isDraft: true });
+    expect(await isOrphan(t, src)).toBe(false);
+  });
+
+  it("doc 이 없으면 isDraft 를 켜도 빈 자동 저장이다", async () => {
+    const { t, author, projectId } = await setUp();
+
+    await author.as.mutation(api.chapters.create, { projectId, title: "2화", isDraft: true });
+
+    const { versions, chapters } = await stateOf(t, projectId);
+    expect(chapters.map(({ isDraft }) => isDraft)).toEqual([false, true]);
+    expect(versions.map(({ source }) => source)).toEqual(["autosave", "autosave"]);
+  });
+
+  it("거절되면 챕터도 생기지 않는다", async () => {
+    const { t, author, projectId } = await setUp();
+    // 자기 것이라도 다른 책의 이미지다.
+    const { assets: foreign } = await seedBook(t, author.id);
+    const before = await stateOf(t, projectId);
+    const rejected = [
+      [docOf(image(foreign)), "image-not-found"],
+      [docOf({ type: "table" }), "unknown-node"],
+      ["비밀 원고", "invalid-json"],
+    ] as const;
+
+    for (const [doc, code] of rejected) {
+      await expect(
+        author.as.mutation(api.chapters.create, { projectId, title: "2화", doc }),
+      ).rejects.toMatchObject({ data: { code } });
+      expect(await stateOf(t, projectId)).toEqual(before);
+    }
+  });
+});
+
+describe("saveManual 의 keepsReplaced", () => {
+  /** 이미지가 든 자동 저장(버전 2)이 있는 챕터. */
+  const setUpReplaced = async () => {
+    const world = await setUp();
+    const { t, author, projectId, chapterId } = world;
+    const src = await addImage(t, author.id, projectId);
+    const replaced = docOf(paragraph({ type: "text", text: "다른 탭의 글" }), image(src));
+    await author.as.mutation(api.chapters.save, { chapterId, doc: replaced, baseVersion: 1 });
+    const saveManual = async (baseVersion: number, keepsReplaced?: boolean) =>
+      await author.as.mutation(api.chapters.saveManual, {
+        ...{ chapterId, doc: paragraphs("내 글"), baseVersion },
+        ...(keepsReplaced !== undefined && { keepsReplaced }),
+      });
+    const version = async (number: number) =>
+      (await rowsOf(t)).versions.find(
+        (row) => row.chapterId === chapterId && row.version === number,
+      );
+    const refs = async () =>
+      await t.run(async ({ db }) =>
+        (await db.query("assetRefs").take(100)).map(({ holderId, assetId }) => [holderId, assetId]),
+      );
+    const cleanUpAfterEightDays = async () => {
+      vi.setSystemTime(NOW + 8 * 24 * HOUR);
+      await t.mutation(internal.cleanup.autosaves.run, {});
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+    };
+    return { ...world, src, replaced, saveManual, version, refs, cleanUpAfterEightDays };
+  };
+
+  it("켜면 밀려난 자동 저장이 이미지 참조를 가진 수동 저장이 되어 8일 뒤에도 남는다", async () => {
+    const { t, author, src, replaced, saveManual, version, refs, cleanUpAfterEightDays } =
+      await setUpReplaced();
+
+    expect(await saveManual(2, true)).toEqual({ stale: false, version: 3 });
+    await cleanUpAfterEightDays();
+
+    const kept = await version(2);
+    expect(kept).toMatchObject({ source: "manual", supersededAt: (await version(3))!.savedAt });
+    expect(
+      await author.as.query(api.chapterOps.getVersionBody, { versionId: kept!._id }),
+    ).toMatchObject({ doc: replaced });
+    expect(await refs()).toEqual([[kept!._id, src]]);
+    expect(await isOrphan(t, src)).toBe(false);
+    // 켜기 전에 밀려난 자동 저장은 지워진다.
+    expect(await version(1)).toBeUndefined();
+  });
+
+  it.each([undefined, false])("켜지 않으면(%s) 8일 뒤 지워진다", async (keepsReplaced) => {
+    const { saveManual, version, refs, cleanUpAfterEightDays } = await setUpReplaced();
+
+    await saveManual(2, keepsReplaced);
+    expect(await version(2)).toMatchObject({ source: "autosave" });
+    expect(await refs()).toEqual([]);
+    await cleanUpAfterEightDays();
+
+    expect(await version(2)).toBeUndefined();
+    expect(await version(3)).toMatchObject({ source: "manual" });
+  });
+
+  it("오래된 저장이면 아무것도 바꾸지 않는다", async () => {
+    const { t, projectId, saveManual, refs } = await setUpReplaced();
+    const before = [await stateOf(t, projectId), await refs()];
+
+    expect(await saveManual(1, true)).toEqual({ stale: true, version: 2 });
+
+    expect([await stateOf(t, projectId), await refs()]).toEqual(before);
+  });
+
+  it("본문이 거절되면 밀려날 뻔한 버전도 그대로다", async () => {
+    const { t, author, projectId, chapterId, refs } = await setUpReplaced();
+    const before = [await stateOf(t, projectId), await refs()];
+
+    await expect(
+      author.as.mutation(api.chapters.saveManual, {
+        ...{ chapterId, doc: docOf(image("없는 이미지")), baseVersion: 2, keepsReplaced: true },
+      }),
+    ).rejects.toMatchObject({ data: { code: "image-not-found" } });
+
+    expect([await stateOf(t, projectId), await refs()]).toEqual(before);
   });
 });
 

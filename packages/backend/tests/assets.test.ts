@@ -593,6 +593,87 @@ describe("assets.register", () => {
   );
 });
 
+describe("assets.list", () => {
+  /** 등록을 마친 본문 이미지. 만든 순서대로 id 를 준다. */
+  const addImages = async (
+    { t, author, projectId }: Awaited<ReturnType<typeof setUp>>,
+    count: number,
+  ) =>
+    await t.run(async ({ db }) => {
+      const image = { projectId, kind: "image", contentType: "image/png" } as const;
+      const fileId = await db.insert("files", {
+        ...{ ...image, ownerId: author.id, pathname: "files/x.png", byteSize: 1 },
+        ...{ uploadExpiresAt: 0, state: { kind: "stored", etag: "x" } },
+      });
+      const ids: Id<"assets">[] = [];
+      for (let index = 0; index < count; index += 1) {
+        // biome-ignore lint/performance/noAwaitInLoops: 만든 순서를 본다
+        const id = await db.insert("assets", {
+          ...{ ...image, fileId, uploadFileId: fileId, orphanedAt: NOW },
+        });
+        ids.push(id);
+      }
+      return ids;
+    });
+  const pageOf = async (
+    { author, projectId }: Awaited<ReturnType<typeof setUp>>,
+    cursor: string | null = null,
+  ) =>
+    await author.as.query(api.assets.list, {
+      projectId,
+      paginationOpts: { numItems: 50, cursor },
+    });
+
+  it("이 책의 본문 이미지만 주고 표지와 폰트는 주지 않는다", async () => {
+    const world = await setUp();
+    const { t, author, store } = world;
+    const image = await store("image", "image/png", png);
+    await store("cover", "image/png", png);
+    await store("font", "font/woff2", woff2);
+    await seedBook(t, author.id);
+
+    const { page, isDone } = await pageOf(world);
+
+    expect(page).toEqual([
+      { assetId: image, contentType: "image/png", orphanedAt: expect.any(Number) },
+    ]);
+    expect(isDone).toBe(true);
+  });
+
+  it("51장이면 최근 것부터 50장과 한 장, 두 쪽이다", async () => {
+    const world = await setUp();
+    const ids = await addImages(world, 51);
+
+    const first = await pageOf(world);
+    const second = await pageOf(world, first.continueCursor);
+
+    expect([first.page.length, first.isDone]).toEqual([50, false]);
+    expect([second.page.length, second.isDone]).toEqual([1, true]);
+    expect([...first.page, ...second.page].map(({ assetId }) => assetId)).toEqual(ids.toReversed());
+  });
+
+  it("본문에 넣어 저장하면 orphanedAt 이 없어지고, 본문에서 빼면 뺀 때가 있다", async () => {
+    const world = await setUp();
+    const { author, projectId } = world;
+    const [assetId] = await addImages(world, 1);
+    const chapterId = await author.as.mutation(api.chapters.create, { projectId, title: "1화" });
+    const save = async (baseVersion: number, ...content: object[]) =>
+      await author.as.mutation(api.chapters.save, {
+        ...{ chapterId, baseVersion },
+        doc: JSON.stringify({ type: "doc", content }),
+      });
+
+    await save(1, { type: "image", attrs: { src: assetId, alt: "" } });
+    expect((await pageOf(world)).page).toEqual([{ assetId, contentType: "image/png" }]);
+
+    vi.setSystemTime(NOW + HOUR);
+    await save(2, { type: "paragraph" });
+    const { page } = await pageOf(world);
+    expect(page).toEqual([{ assetId, contentType: "image/png", orphanedAt: expect.any(Number) }]);
+    expect(page[0]!.orphanedAt).toBeGreaterThanOrEqual(NOW + HOUR);
+  });
+});
+
 describe("assets.getUrls", () => {
   it("받은 순서대로 15분 동안만 읽히는 주소를 준다", async () => {
     const { store, author, blob } = await setUp();
