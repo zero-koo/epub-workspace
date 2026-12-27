@@ -2,9 +2,9 @@ import { attributeOf, type XmlElement } from "@epub/xml";
 import type { Block, ChapterDoc, FootnoteBlock, ListItem, Mark } from "./document.js";
 import { ChapterError } from "./error.js";
 import type { FootnoteIndex } from "./importFootnotes.js";
-import { isInvisible, type Piece, type Ruby, toInlines } from "./inlines.js";
+import { isInvisible, isRubyBase, type Piece, type Ruby, toInlines } from "./inlines.js";
 import { MAX_BYTES } from "./validateShape.js";
-import { isBlank, PRESERVING } from "./whitespace.js";
+import { PRESERVING } from "./whitespace.js";
 
 export type ImportWarningCode =
   /** 스크립트나 이벤트 속성을 뺐다. */
@@ -141,10 +141,11 @@ export function addText(text: string, context: Context): void {
   if (chapter.markSize > MAX_MARK_SIZE) {
     throw new ChapterError("body-too-large");
   }
-  if (ruby !== undefined && text !== "" && (keepsWhitespace || !isBlank(text))) {
+  const piece = { text, marks, keepsWhitespace, ruby };
+  if (ruby !== undefined && isRubyBase(piece)) {
     ruby.hasBase = true;
   }
-  flow.pieces.push({ text, marks, keepsWhitespace, ruby });
+  flow.pieces.push(piece);
 }
 
 const EVENT = /^on/iu;

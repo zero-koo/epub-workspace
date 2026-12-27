@@ -18,9 +18,18 @@ export interface TextPiece {
 
 export type Piece = TextPiece | "break";
 
-/** 화면에 자리를 차지하지 않는 조각뿐인가. 태그 사이의 들여쓰기가 그렇다. */
+/** 읽기가 붙을 글자인가. 지키는 공백도 글자다. */
+export const isRubyBase = ({ text, keepsWhitespace }: TextPiece) =>
+  text !== "" && (keepsWhitespace || !isBlank(text));
+
+/** 버려도 되는 조각뿐인가. 태그 사이의 들여쓰기가 그렇다. 읽기가 붙은 공백을 버리면 읽기도 사라진다. */
 export const isInvisible = (pieces: readonly Piece[]) =>
-  pieces.every((piece) => piece !== "break" && isBlank(piece.text));
+  pieces.every(
+    (piece) =>
+      piece !== "break" &&
+      isBlank(piece.text) &&
+      ((piece.ruby?.reading ?? "") === "" || !isRubyBase(piece)),
+  );
 
 /** 조각을 브라우저가 그리는 대로 한 줄로 만든다. */
 export function toInlines(pieces: readonly Piece[]): Inline[] {
