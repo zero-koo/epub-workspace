@@ -68,6 +68,7 @@ Convex Auth v2 가 세션을 가진다(ADR-0022). 신원은 소유자 module 한
 - Google 콜백은 컴포넌트가 `/oauth/google/callback` 에서 직접 받는다. 경로는 `convex.config.ts` 의 `httpPrefix` 가 정하고 앱의 `http.ts` 는 없다.
 - 로그인한 뒤 돌아갈 수 있는 곳은 `SITE_URL` 하나다. 값이 없으면 로그인을 시작할 수 없다.
 - 백엔드 테스트는 `convex-test` 안에서 실제로 세션을 만들어 로그인한다. Google 의 응답만 흉내 낸다.
+- 브라우저 테스트는 로컬 백엔드의 관리자 키로 인증 컴포넌트의 내부 함수를 불러 세션을 만들고, 받은 토큰을 `localStorage` 에 넣어 연다. 배포되는 함수에는 테스트용 로그인이 없다.
 
 가입 정책, 계정 설정, 계정 삭제는 Auth 하위 프로젝트에 남는다.
 
@@ -943,6 +944,7 @@ ADR-0011 의 요약.
 | 플랫폼 한도 | 실제 dev 배포 | `convex-test` 는 크기와 시간 한도를 집행하지 않는다([문서](https://docs.convex.dev/testing/convex-test)). 1 MB 본문 저장과 1 000 챕터 읽기는 실제 배포에서 확인한다. Blob 의 서명, 만료, 크기 상한, 덮어쓰기 금지, 응답 헤더도 개발용 저장소에서 확인한다. `packages/backend/scripts/verify-live.ts` 가 하고, 결과는 ADR-0020 「실제 저장소에서 확인한 것」에 있다. |
 | 가져오기·내보내기 작업 | Vitest + `convex-test` + 작업자 함수 직접 호출 | 부분 실패 복구를 포함한 전체 파이프라인. 단계 전환은 모두 작업 행의 갱신이므로 그 행을 테스트 이음새로 쓴다. 두 탭 경합(두 번째 저장은 오래된 저장), 내보내기 밀어내기 경합(`supplantedBy` 사슬, 밀려난 쪽에 `assets` 행 없음), 저장 중 내보내기의 스냅샷, 마감을 넘긴 작업의 실패 처리, 끝난 작업 토큰 거부, 다섯 한도 각각의 바로 아래·바로 위, 실패한 가져오기가 프로젝트와 파일을 남기지 않음. |
 | 종단 간 | Playwright(chromium + webkit) | (1) 빈 프로젝트 → 타이핑 → 내보내기가 Calibre 에서 열림. (2) 가져오기 → 편집 → 다시 내보내기 왕복. (3) 편집 중 탭 닫기(`context.close({force:true})`) → 다시 열기 → 복구 제안. Playwright 는 제안 배선만 보고 판단 로직은 `shouldOfferRestore` Vitest 단위 테스트가 본다(§9.2 결정표). |
+| 로그인한 브라우저 | Playwright(chromium + webkit) + 로컬 Convex 백엔드 | 빌드한 편집기를 로그인한 작가로 열어 진짜 함수, 권한 확인, 작업자를 지난다. 계정과 클라우드를 쓰지 않는다. 함수를 임시 폴더에 옮겨 `blobStore.ts` 만 가짜 Blob 을 부르는 것으로 바꿔 올리고, 모양이 다르면 타입 검사가 막는다. SVG 정화는 작업자가 실제 Blob 의 주소만 받아 빠지고, epubcheck 는 Sandbox 가 없어 「검사하지 못함」으로 끝나는 것까지 본다. 돌리는 법은 `apps/editor/e2e/README.md` 에 있다. |
 | 시각 회귀(미리보기 iframe과 화면) | Playwright 의 `toHaveScreenshot()` | 픽스처 챕터마다 미리보기를 그려 기준 그림과 견줌. HTML diff 로 못 잡는 직렬화기·스타일 표류를 잡음. 집필 화면은 밝은 것과 어두운 것을 한 장씩 봄. |
 | 접근성 | 편집기와 미리보기 iframe 안의 axe-core | **편집기 화면**: CI 의 WCAG 2.1 AA 게이트(AA 위반이면 빌드 실패). 밝은 화면과 어두운 화면을 모두 봄. axe 가 보지 못하는 키보드 동작(`docs/SCREENS.md` §3.5)은 화면마다 테스트로 적음. `axe-allowlist.json` 항목은 PR 에 근거 필요. **미리보기 iframe**: AA 문서 규칙만(제목 순서, 이미지 alt 유무, 루비 `<rt>`/`<rb>` 의미, 언어 속성). 미리보기는 작가 내용을 렌더하므로 편집기 크롬은 범위 밖. |
 | 유효성(외부) | epubcheck CLI(고정 버전) | 버전과 sha256 은 `packages/epub-validate/src/toolchain.ts` 에 고정하고, 파일은 공식 배포처에서 받아 확인한다(ADR-0025). JRE 도 같다. 설치하지 않으면 테스트가 실패하며 설치 명령을 알려 준다. 모든 내보내기 테스트가 오류 0 을 단언. 테스트는 `checkFixture()`(`@epub/epub-validate/testing`)로 부르며, 여기서만 JVM 의 최적화 컴파일러를 끈다(`-XX:TieredStopAtLevel=1`). 한 번에 드는 CPU 시간이 8~11초에서 3초쯤으로 준다. 운영은 켠 채로 둔다(ADR-0025). 기대 경고는 `KNOWN_WARNINGS.md` 에 `{rule_id, fixture, reason}` 으로 둠. 추가하려면 PR 근거 필요, epubcheck 업그레이드는 의도된 변경으로 결정 기록. 호출당 60 s 시간 제한. 시간을 넘기거나 보고서가 망가지면 이슈가 아니라 실행 실패다. |

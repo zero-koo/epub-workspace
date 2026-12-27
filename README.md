@@ -10,11 +10,11 @@ Online EPUB editor — Editor Core sub-project.
 4. Push to a local Convex backend, no account needed. In `packages/backend`: `CONVEX_AGENT_MODE=anonymous pnpm exec convex dev --once`. Leave out `--once` to keep it running and push on every change.
 5. Download the pinned epubcheck and Java runtime that the tests need: `pnpm --filter @epub/epub-validate toolchain`. They go into `packages/epub-validate/.toolchain/`, and nothing is installed on your system.
 6. Run tests at the repo root: `pnpm test`
-7. Install the browsers for the browser tests: `pnpm --filter @epub/editor exec playwright install chromium webkit`. Then run `pnpm --filter @epub/editor test:browser`.
+7. Run the browser tests: `pnpm --filter @epub/editor test:browser`. The first run downloads the browsers and a pinned Convex backend.
 
 To open the editor, keep step 4 running without `--once` and start `pnpm --filter @epub/editor dev` in another terminal. It reads `VITE_CONVEX_URL` from `packages/backend/.env.local` and opens on `http://localhost:5173`.
 
-The browser tests start a local Convex backend, build the editor against it, and serve the result with the rewrites and headers of `vercel.ts`. They use no account. Stop your own `convex dev` first, because both use the same local deployment. The tests also set its `SITE_URL` to `http://localhost:4173` (`E2E_PORT` changes the port), so set it back before you sign in on the dev server.
+The browser tests start their own local Convex backend, build the editor against it, and serve the result with the rewrites and headers of `vercel.ts`. They use no account and leave your own `convex dev` alone. See `apps/editor/e2e/README.md`.
 
 Step 4 writes `packages/backend/.env.local` and regenerates `packages/backend/convex/_generated/`, which is committed. If `_generated/` conflicts in a merge, run step 4 again instead of resolving it by hand.
 
