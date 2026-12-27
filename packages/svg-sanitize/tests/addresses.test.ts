@@ -118,6 +118,95 @@ describe("스타일시트", () => {
   });
 });
 
+describe("주소로 읽힐 글자", () => {
+  const evil = "https://evil.example/y";
+
+  // laws.test.ts 의 seed -1837680163 이 찾은 반례와, 같은 자리에 바깥 주소를 넣은 것.
+  it.each(["#a", evil])(
+    "닫지 않은 따옴표가 삼킨 규칙의 주소 %s 를 남기지 않는다",
+    async (address) => {
+      const css = `a{fill:url(#a)aurl(#a")}a{fill:url(${address})}`;
+      expect(await sanitizeBody(`<g><style>${css}</style></g>`)).toBe(
+        "<g><style>a{fill:none}</style></g>",
+      );
+    },
+  );
+
+  it.each([
+    ["content", `"url(${evil})"`],
+    ["content", `"${evil}"`],
+    ["content", '"//evil.example/y"'],
+    ["content", '"url(#red)"'],
+    ["content", '"javascript:alert(1)"'],
+    ["content", '"data:text/html,x"'],
+    ["content", String.raw`"u\72l(x.svg)"`],
+    ["content", String.raw`"https\3a /\2f evil.example"`],
+    ["content", String.raw`"\\\\evil.example\\y"`],
+    ["content", `"@import 'x.css'"`],
+    ["content", '"data:,x"'],
+    ["content", '"file:/etc/passwd"'],
+    ["font-family", `Arial, 'url(${evil})'`],
+    ["font-family", `Arial, "${evil}`],
+    ["font-family", String.raw`url\(x\.woff\)`],
+    ["fill", `f("${evil}")`],
+    ["fill", `var(--x, "url(${evil})")`],
+    ["fill", `f(url(#red) "url(#none)")`],
+    ["--x", `"url(${evil})"`],
+  ])("%s 의 %s 를 스타일시트, style 속성, 표현 속성에서 뺀다", async (property, value) => {
+    const escaped = value.replaceAll('"', "&quot;");
+    const output = await within(
+      `<style>a{${property}:${value}}</style><g style="${property}:${escaped}"/><g font-family="${escaped}"/>`,
+    );
+    expect(output).toBe(
+      `<style>a{${property}:none}</style><g style="${property}:none"/><g font-family="none"/>`,
+    );
+  });
+
+  it.each([
+    String.raw`fill:red!\75rl\(https\:\/\/evil\.example\)`,
+    String.raw`fill:red!url\(x\.svg\)`,
+    `fill:${evil}`,
+    "https:evil/y",
+    "http:/evil/y",
+    "javascript:alert(1)",
+    "file:/etc/passwd",
+    "data:text/html,x",
+  ])("이름이나 ! 뒤에 주소를 적은 선언 %s 를 뺀다", async (declaration) => {
+    expect(
+      await within(
+        `<style>a{${declaration};stroke:red!important}</style><g style="${declaration};stroke:red"/>`,
+      ),
+    ).toBe('<style>a{stroke:red!important}</style><g style="stroke:red"/>');
+  });
+
+  it("주석으로 쪼갠 주소를 잇지 않는다", async () => {
+    const value = "ur/**/l(ht/**/tps:/evil.example/y)";
+    expect(await within(`<g font-family="${value}" style="fill:${value}"/>`)).not.toContain("evil");
+  });
+
+  it.each([
+    `[href="${evil}"]`,
+    '[href="url(#red)"]',
+    String.raw`.url\(x\)`,
+    String.raw`.https\:\/\/evil`,
+    `a:not([href^='${evil}'])`,
+  ])("선택자 %s 를 쓴 규칙만 뺀다", async (selector) => {
+    expect(await within(`<style>${selector}{fill:red}b{fill:blue}</style>`)).toBe(
+      "<style>b{fill:blue}</style>",
+    );
+  });
+
+  it("조건에 주소가 있는 @규칙을 뺀다", async () => {
+    expect(await within("<style>@supports (a:/ /x){a{fill:red}}</style>")).toBe("<style/>");
+  });
+
+  it("주소가 아닌 글자는 적힌 그대로 둔다", async () => {
+    const body = String.raw`<style>.data:hover,.image,[id="a/b"],.a\:b{content:"12:30 a/b; (url) \201c ";font-family:"Source Sans 3",'Image (Bold)'}</style><g font-family="'Noto Sans KR', 'Source Sans 3'" style="font-family: 'A:b', serif; --url: 1"/>`;
+    const css = String.raw`<style>.data:hover,.image,[id="a/b"],.a\:b{content:"12:30 a/b; (url) “";font-family:"Source Sans 3","Image (Bold)"}</style>`;
+    expect(await within(body)).toBe(`${css}${body.slice(body.indexOf("<g"))}`);
+  });
+});
+
 describe("파일 안", () => {
   it("#id 를 가리키는 주소는 남는다", async () => {
     const body =
