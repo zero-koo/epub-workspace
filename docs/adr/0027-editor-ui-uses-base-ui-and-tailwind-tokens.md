@@ -29,14 +29,29 @@
 2. **Tailwind 의 기본 색을 지운다.** `@theme` 에 `--color-*: initial` 을 적고 `docs/SCREENS.md` §2.1 의 이름만 더한다. 없는 색은 클래스가 만들어지지 않는다. 어두운 화면은 변수의 값만 바꾸고 `dark:` 를 쓰지 않는다.
 3. **Base UI 는 `src/ui/` 에서만 부른다.** 화면은 우리 부품(`Button`, `Dialog`, `Drawer`, `Menu`)을 쓴다. 키보드와 문구 규칙을 한 곳에서 지킨다.
 4. **TipTap 의 유료 확장을 쓰지 않는다.** 댓글, 버전 스냅샷, 문서 변환, AI 가 여기 든다. 버전 기록은 우리 서버가 한다. 노드와 마크의 이름이 우리 스키마(`docs/ARCHITECTURE.md` §5.4)와 달라 `StarterKit` 을 그대로 쓰지 않고 따로 정의한다.
-5. **끌기에는 언제나 메뉴와 키보드로 하는 같은 일이 있다.** 고른 라이브러리는 마우스와 터치만 맡는다.
+5. **CSP 는 빌드가 셸의 `<meta>` 에 적는다.** `frame-ancestors` 만 `<meta>` 에서 듣지 않아 `vercel.ts` 의 헤더에 `frame-ancestors 'none'` 을 둔다. 헤더에 `default-src` 나 `script-src` 를 적으면 두 정책이 모두 걸려 셸의 스크립트가 막힌다. 값은 다음과 같고 개발과 운영의 출처는 빌드할 때 고른다.
+
+   | 지시어 | 값 |
+   |---|---|
+   | `default-src` | `'none'` |
+   | `script-src` | `'self'` 와 셸 스크립트의 `sha256` |
+   | `style-src` | `'self' 'unsafe-inline'` |
+   | `font-src` | `'self'` |
+   | `img-src` | `'self' blob: <Blob 저장소의 출처>` |
+   | `connect-src` | `'self'`, Convex 의 `https://<배포>.convex.cloud` 와 `wss://<배포>.convex.cloud`, 올리기의 `https://vercel.com/api/blob/`, 내려받기의 `<Blob 저장소의 출처>` |
+   | `frame-src` | `<미리보기 출처>`(ADR-0013) |
+   | `base-uri`, `form-action`, `object-src` | `'none'` |
+
+   올리기 주소는 `@vercel/blob` 3.0.1 의 기본 API 주소다. 토큰이 `localStorage` 에 있으므로 `connect-src` 를 `https:` 처럼 넓히지 않는다.
+6. **끌기에는 언제나 메뉴와 키보드로 하는 같은 일이 있다.** 고른 라이브러리는 마우스와 터치만 맡는다.
 
 ## 근거
 
 화면 하나짜리 앱을 레포 밖에서 빌드해 확인했다(2026-12-27, Vite 8.4.6, React 19.3.1).
 
 - SPA 모드의 빌드는 `dist/client` 에 `_shell.html` 과 `assets/` 를 만든다. `index.html` 은 없다. 그래서 `vercel.ts` 의 `outputDirectory` 와 rewrite 를 함께 고쳐야 한다.
-- 셸에는 인라인 스크립트가 하나 있고 그 안에 빌드한 시각이 들어간다. 해시가 빌드마다 바뀌므로 CSP 의 `script-src` 를 `vercel.ts` 에 적어 둘 수 없다. 빌드한 뒤 셸의 `<meta>` 에 해시를 적고, `frame-src` 와 `frame-ancestors` 처럼 바뀌지 않는 것은 헤더에 둔다.
+- 셸에는 인라인 스크립트가 하나 있고 그 안에 빌드한 시각이 들어간다. 해시가 빌드마다 바뀌므로 CSP 의 `script-src` 를 `vercel.ts` 에 적어 둘 수 없다. 빌드한 뒤 셸의 `<meta>` 에 적었더니 chromium 과 webkit 에서 앱이 뜨고 위반이 없었다. 해시를 틀리게 적으면 두 브라우저 모두 화면이 비었다.
+- `<meta>` 에 적은 `frame-src` 도 두 브라우저에서 미리보기 프레임이 다른 사이트로 옮겨 가는 것을 막았다. Convex 와 Blob 의 `connect-src` 는 아직 시험하지 않았다.
 - `--color-*: initial` 을 적으면 `text-red-500` 의 CSS 가 나오지 않고 우리 토큰만 나온다.
 
 ## 고려한 대안

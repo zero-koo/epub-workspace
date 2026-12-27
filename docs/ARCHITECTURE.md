@@ -505,10 +505,10 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 - **잡았는지 모르는 채 난 오류**에는 실패를 적지 않는다. 같은 요청을 받은 다른 쪽이 일하고 있을 수 있다. 아무도 잡지 못했으면 마감에 끝난다.
 
 - **마감은 시작하고 15분 뒤다.** 한 번에 닿은 작업에는 Vercel Pro 의 800초에 호출 두 번(60초)을 더한 것보다 길고, 진행 중인 내보내기가 읽는 버전을 지키는 1시간보다 짧다(ADR-0023). 넘기면 `deadline-exceeded` 로 끝난다.
-- **올리기가 실패하면** 화면이 `imports.cancel` 을 부른다. `awaiting-upload` 인 가져오기를 `failed` 로, 파일을 `deleting` 으로 바꾼다. 부르지 못하고 탭이 닫히면 버려진 업로드 정리가 약 2시간 안에 같은 일을 한다.
+- **올리기가 실패하면** 화면이 먼저 `imports.begin` 으로 파일이 올라갔는지 묻고, `file-not-uploaded` 일 때만 다시 올린다. 그래도 안 되면 `imports.cancel` 을 부른다. `awaiting-upload` 인 가져오기를 `failed` 로, 파일을 `deleting` 으로 바꾼다. 부르지 못하고 탭이 닫히면 버려진 업로드 정리가 약 2시간 안에 같은 일을 한다.
 - **`imports.begin` 의 확인이 실패하면** 같은 길로 끝낸다. 파일이 아직 없을 때만 `awaiting-upload` 로 두고 다시 올리라고 답한다.
 - **화면이 받는 답.** `imports.requestUpload` 는 `{ importId, uploadUrl }` 이고, 이미 시작한 요청 키면 `uploadUrl` 이 `null` 이다. `imports.begin` 과 `imports.cancel` 은 지금 상태를 준다. 시작한 가져오기는 취소되지 않고 그 상태를 그대로 돌려준다. 아직 올리지 않았으면 `begin` 이 `file-not-uploaded` 예외다. 빈 파일과 80 MB 를 넘는 파일은 `failed`(`file-empty`, `file-too-large`)로 끝난다.
-- **새로고침한 뒤 다시 찾기(Phase 4).** 새 `imports.list` 가 소유자의 진행 중인 가져오기를 모두, `done` 과 `failed` 를 최근 5건씩 준다. `by_owner_and_status` 인덱스로 읽는다. `duplicate` 와 프로젝트가 활성이 아닌 `done` 은 뺀다. `done` 에는 프로젝트의 id 와 제목이 있다. 지난 시간으로 거르는 일은 화면이 한다. query 는 시계를 읽지 않는다. 새 `imports.ofProject` 는 프로젝트를 만든 가져오기의 id 나 `null` 을 준다(`docs/SCREENS.md` §7, §8).
+- **새로고침한 뒤 다시 찾기(Phase 4).** 새 `imports.list` 가 소유자의 진행 중인 가져오기를 모두, `done` 과 `failed` 를 최근 5건씩 준다. `by_owner_and_status` 인덱스로 읽고 `duplicate` 와 프로젝트가 활성이 아닌 `done` 은 뺀다. 답의 모양은 `docs/SCREENS.md` §7 에 있다. 지난 시간으로 거르는 일은 화면이 한다. query 는 시계를 읽지 않는다. 새 `imports.ofProject` 는 프로젝트를 만든 가져오기의 id 나 `null` 을 준다(`docs/SCREENS.md` §7, §8).
 - **진행 조회**는 `imports.get` 이다. `{ progress, warnings, omittedWarnings }` 를 준다. 토큰 해시와 마감은 빼고, `projectId` 는 `done` 일 때만 준다.
 - **시작할 때의 오류 코드**는 `import-limit-reached`(동시 3), `project-limit-reached`(20), `file-quota-exceeded`(5 GB), `file-too-large`(80 MB), `invalid-file-size`, `invalid-request-key`(빈 값이거나 100자 초과)다.
 - **프로젝트 수 한도**는 활성 프로젝트와 진행 중인 가져오기를 더해 센다. 새로 만들기, 되살리기, 가져오기 시작이 같은 도우미로 센다. 그래서 드러낼 때 한도를 넘지 않는다.
@@ -699,7 +699,7 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 - `Cross-Origin-Resource-Policy` 는 오지 않는다. 편집기나 미리보기에 `Cross-Origin-Embedder-Policy: require-corp` 를 붙이면 `<img>` 에 `crossorigin` 이 있어야 한다.
 - 파일의 형식은 Blob 이 경로의 확장자로 정한다. 올리는 쪽이 `Content-Type` 을 다르게 말해도 바뀌지 않는다. 바이트가 그 형식인지는 등록할 때 우리가 본다(§8.1).
 - 이미지 50개의 주소를 받는 데 1초쯤 걸린다. 그 대부분은 주소마다 Blob 에 서명 재료를 묻는 시간이다.
-- 미리보기 CSP 의 `img-src` 와 `font-src` 에는 `assets.<eTLD+1>` 대신 이 저장소의 출처 하나만 적는다. `*.blob.vercel-storage.com` 으로 넓히지 않는다.
+- 편집기와 미리보기 CSP 의 `img-src` 에는 이 저장소의 출처 하나만 적는다. 미리보기가 폰트를 쓰게 되면(§14 D21) `font-src` 에도 같은 것을 적는다. `*.blob.vercel-storage.com` 으로 넓히지 않는다.
 - 내려받는 파일 이름은 경로에서 나와 책 제목이 아니다. 제목을 경로에 넣지 않는다. 주소와 로그에 원고 정보가 남기 때문이다. 화면이 서명 주소의 내용을 `fetch` 로 읽어 `<a download>` 로 이름을 붙인다. `Access-Control-Allow-Origin: *` 가 있어 된다. 실패하면 주소를 바로 연다(`docs/SCREENS.md` §13.2).
 - 책의 이미지를 나열하는 `assets.list` 는 Phase 4 에서 더한다. `by_project_and_kind` 인덱스로 쪽을 나눠 `{ assetId, contentType, orphanedAt }` 을 준다(`docs/SCREENS.md` §14).
 
@@ -732,16 +732,17 @@ ProseMirror 변경 → 로컬 대기 문서 → 디바운스 800 ms 또는 마�
 
 ### 9.2 동시성과 복구 제안
 
-- **낙관적 동시성**은 챕터마다 단조 증가하는 `chapterVersions.version` 으로 한다(ADR-0010). 클라이언트는 불러온 값을 보내고, 서버는 현재 값과 같을 때만 새 버전을 더한다. 다르면 쓰지 않고 오래된 저장이라고 답한다. 두 저장이 동시에 와도 mutation 트랜잭션이 하나만 통과시킨다. UI 는 자동 저장을 멈추고 파괴적이지 않은 배너를 띄운다. 「내 글로 저장」은 최신 버전 번호로 `chapters.saveManual` 을 부르고, 「내 글은 새 챕터로 두고 불러오기」는 새 초안 챕터에 저장한 뒤 서버의 본문을 불러온다(`docs/SCREENS.md` §9.5). 시각은 동시성 토큰으로 쓰지 않는다.
-- **IndexedDB 복구 버퍼.** 대기 문서를 ProseMirror 트랜잭션(편집)마다 기반 `version` 과 함께 IndexedDB 에 비춘다. 기록은 작가, 챕터, 탭마다 하나다. 서버가 같은 글을 받으면 지우고, 로그아웃하거나 30일이 지나도 지운다. 살아 있는 다른 탭의 기록은 Web Locks 로 가려 묻지 않는다. 다시 열 때 남은 기록이 있으면 되살릴지 묻는다(문구는 `docs/SCREENS.md` §9.6). 판단은 순수 함수 `shouldOfferRestore({ localDoc, localVersion, localTs, serverDoc, serverVersion }) → boolean` 이 하며 아래 결정표가 그대로 테스트 케이스가 된다.
+- **낙관적 동시성**은 챕터마다 단조 증가하는 `chapterVersions.version` 으로 한다(ADR-0010). 클라이언트는 불러온 값을 보내고, 서버는 현재 값과 같을 때만 새 버전을 더한다. 다르면 쓰지 않고 오래된 저장이라고 답한다. 두 저장이 동시에 와도 mutation 트랜잭션이 하나만 통과시킨다. UI 는 자동 저장을 멈추고 파괴적이지 않은 배너를 띄운다. 「내 글로 저장」은 최신 버전 번호로 `chapters.saveManual` 을 부르고, 「내 글은 새 챕터로 두고 불러오기」는 `chapters.create` 에 본문과 초안 표시를 함께 주어 만든 뒤 서버의 본문을 불러온다(`docs/SCREENS.md` §9.5). 시각은 동시성 토큰으로 쓰지 않는다.
+- **IndexedDB 복구 버퍼.** 대기 문서를 ProseMirror 트랜잭션(편집)마다 기반 `version` 과 함께 IndexedDB 에 비춘다. 기록은 작가, 챕터, 탭마다 하나이고 챕터 제목도 담는다. 서버가 같은 글을 받으면 지우고, 로그아웃하거나 30일이 지나도 지운다. 살아 있는 다른 탭의 기록은 Web Locks 로 가려 묻지 않는다. 챕터를 다시 열 때와 서재에서 남은 기록을 되살릴지 묻는다(문구는 `docs/SCREENS.md` §9.6). 판단은 순수 함수 `shouldOfferRestore({ localDoc, localVersion, localTs, serverDoc, serverVersion }) → boolean` 이 하며 아래 결정표가 그대로 테스트 케이스가 된다.
 
 | localDoc | localVersion | serverDoc | serverVersion | 판단 |
 |---|---|---|---|---|
 | null | — | — | — | `false`(복원할 것 없음) |
+| 있음 | 아무 값 | 로컬 문서와 `normalize` 한 결과가 같음 | 아무 값 | `false`(이미 저장된 글). 아래 어느 줄보다 먼저 본다. 탭을 닫을 때 저장은 되고 답만 잃으면 서버가 V+1 이고 글은 같다. 물으면 내 저장을 남의 저장으로 알리게 된다 |
 | 있음 | null | 있음 | 아무 값 | `true`(한 번도 저장되지 않은 편집, 가장 강한 경우) |
 | 있음 | V | 있음 | V | `false`(동기화됨, 저장 안 된 편집 없음) |
 | 있음 | V | 있음 | V(값은 같지만 로컬 문서가 서버 문서와 다름) | `true`(마지막 저장 이후 저장 안 된 편집) |
-| 있음 | V | 있음 | V+k(서버가 앞섬) | `true` + 다른 탭이나 기기에서 저장한 글도 있다는 알림. 복원은 `source='manual'` 버전을 새로 남겨 로컬 작업을 잃지 않게 한다 |
+| 있음 | V | 있음 | V+k(서버가 앞섬) | `true` + 다른 탭이나 기기에서 저장한 글도 있다는 알림. 복원은 `source='manual'` 버전을 새로 남기고, 밀려난 자동 저장도 같은 mutation 에서 `manual` 로 바꾼다(`chapters.saveManual` 의 새 인자 `keepsReplaced`). 그러지 않으면 밀려난 글이 한 시간 뒤부터 지워질 수 있다(§9.4) |
 | 있음 | V | 있음 | V−k(단조 증가에서는 불가능) | `true` + 구조화된 이상 로그. UX 는 V+k 와 같게 |
 | 있음 | V | null(서버 행 없음) | — | `true` + 새 챕터로 되살릴지 묻는다. 프로젝트도 없으면 새 프로젝트로 되살릴지 묻는다 |
 
@@ -889,7 +890,7 @@ ADR-0011 의 요약.
 | SVG 를 통한 XSS | 저장 전 모든 SVG 를 DOMPurify `USE_PROFILES: { svg: true, svgFilters: true }` 를 바탕으로 정화(아래 「SVG 정화」). 편집기 업로드는 작업자가 정화하고 정화본만 에셋이 됨(§8.1). 래스터화는 편집증 모드용 선택지. |
 | 미리보기 iframe XSS | 미리보기는 다른 사이트인 별도 Vercel 프로젝트. iframe 은 `sandbox="allow-scripts"` 이고 `allow-same-origin` 이 없어 출처가 `null` 이다. 도는 스크립트는 우리 파일 하나뿐이고(`script-src 'self'`) 요청을 보낼 수 없다(`connect-src 'none'`). 편집기의 세션 토큰은 편집기 출처에 있어 미리보기에서 읽을 수 없음. CSP 는 ADR-0013 참고. `img-src` 는 이 배포의 에셋 출처 하나로 좁혀(§8.2) `validateShape` 를 우회한 문서의 추적 픽셀도 막음. |
 | 미리보기가 다른 사이트로 옮겨 가 원고를 받음 | 편집기의 `frame-src` 가 미리보기 출처 하나만 허용하고, 프레임의 스크립트가 링크를 막음. 막지 않으면 옮겨 간 사이트가 다음 원고를 받는 것을 확인함(ADR-0013). |
-| 편집기 출처의 XSS | 토큰이 `localStorage` 에 있어 편집기에서 도는 스크립트는 세션을 읽는다. 편집기의 `script-src` 는 우리 파일과 셸 스크립트의 해시만 허용한다(ADR-0027). 원고는 TipTap 의 스키마를 거쳐서만 화면에 들어간다. |
+| 편집기 출처의 XSS | 토큰이 `localStorage` 에 있어 편집기에서 도는 스크립트는 세션을 읽는다. 편집기의 `script-src` 는 우리 파일과 셸 스크립트의 해시만, `connect-src` 는 Convex 와 Blob 만 허용한다. 지시어 전체는 ADR-0027 에 있다. 원고는 TipTap 의 스키마를 거쳐서만 화면에 들어간다. |
 | 매니페스트 원격 URL(SSRF) | 가져오기 2단계에서 거절. 서버는 외부 URL 을 가져오지 않음. |
 | DRM 우회 시도 | 난독화가 아닌 알고리즘의 `encryption.xml` 은 거절. DRM 을 파헤치거나(우회 시도) 떼지 않음(ADR-0016). |
 | 다중 테넌트 격리 | 모든 공개 함수가 소유자 래퍼와 `getOwned` 를 거침(§5.2, ADR-0019). 데이터베이스가 대신 막아 주지 않으므로 감사 테스트와 함수별 거부 테스트가 필수(§12.1). |
