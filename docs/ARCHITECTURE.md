@@ -986,7 +986,7 @@ ADR-0011 의 요약.
 
 **합성 생성기 재현성.** `fixtures/synthetic/` 의 모든 픽스처는 `fixtures/scripts/build-fixtures.ts` 가 고정 시드(`FIXTURE_SEED = 0xe90b`. 원 스펙의 `0xEPUB` 은 16진수가 아니다)와 생성기 버전 상수(`FIXTURE_GENERATOR_VERSION = 1`)로 만든다. 같은 시드와 버전이면 바이트까지 같다(CI 가 `SHA256SUMS` 와 커밋된 파일로 단언). 버전은 책마다 패키지 문서에 적힌다. 버전을 올리려면 달라진 이유를 커밋에 적고 픽스처 기반 스냅샷을 모두 다시 본다.
 
-**시각 회귀 예산.** 미리보기는 `{정상 경로 픽스처 셋} × {밝은, 어두운} × {첫, 가운데, 마지막 챕터}` 로 18장, 화면은 10장 안쪽으로 묶는다. Playwright 의 스크린샷 비교를 쓰고 기준 그림을 레포에 커밋한다. Chromatic 과 Percy 는 무료 한도를 넘으면 돈이 들어 쓰지 않는다. 미리보기의 18장은 `apps/preview/e2e/pictures/` 에 있고, 틀 안쪽의 폭(272px)으로 챕터 전체를 찍는다. `with-ruby` 는 챕터가 하나, `heavy-footnotes` 는 둘이라 같은 그림이 겹쳐 서로 다른 그림은 12장이다. 글자의 모양은 운영체제와 글꼴에 따라 달라지므로 버전을 고정한 Playwright 컨테이너의 chromium 에서만 찍고 견준다. 그림이 바뀌면 PR 의 diff 에 보인다. 다시 찍는 절차는 `docs/runbooks/visual-regression.md` 에 적는다.
+**시각 회귀 예산.** 미리보기는 `{정상 경로 픽스처 셋} × {밝은, 어두운} × {첫, 가운데, 마지막 챕터}` 로 18장, 화면은 10장 안쪽으로 묶는다. Playwright 의 스크린샷 비교를 쓰고 기준 그림을 레포에 커밋한다. Chromatic 과 Percy 는 무료 한도를 넘으면 돈이 들어 쓰지 않는다. 미리보기의 18장은 `apps/preview/e2e/pictures/` 에 있고, 틀 안쪽의 폭(272px)으로 챕터 전체를 찍는다. `with-ruby` 는 챕터가 하나, `heavy-footnotes` 는 둘이라 같은 그림이 겹쳐 서로 다른 그림은 12장이다. 글자의 모양은 운영체제와 글꼴에 따라 달라지므로 버전을 고정한 Playwright 컨테이너의 chromium 에서만 찍고 견준다. 그림이 바뀌면 PR 의 diff 에 보인다. 미리보기를 다시 찍는 명령은 `README.md` 의 「Preview deploy」에 있다.
 
 **보안 회귀(합성)**
 

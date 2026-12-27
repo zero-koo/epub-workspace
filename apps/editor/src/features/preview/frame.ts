@@ -15,7 +15,8 @@ export interface RenderMessage {
   theme: "light" | "dark";
 }
 
-export interface Page {
+/** 그릴 챕터와 그리는 데 필요한 것. */
+export interface ChapterView {
   doc: ChapterDoc;
   title: string | null;
   language: string;
@@ -23,7 +24,7 @@ export interface Page {
 }
 
 /** 내보내기와 같은 XHTML. 주소를 아직 받지 못한 이미지는 대체 텍스트로 보인다. */
-export const toXhtml = ({ doc, title, language, imageUrls }: Page): string =>
+export const toXhtml = ({ doc, title, language, imageUrls }: ChapterView): string =>
   writeChapter(doc, {
     xml: browserXmlAdapter,
     title: title ?? "",

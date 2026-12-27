@@ -90,11 +90,16 @@ Set these in the project settings. Everything else is in `apps/preview/vercel.ts
 | Root Directory | `apps/preview`, with files outside it included in the build |
 | Node.js Version | 24.x |
 
-The editor sends the manuscript to whatever site is at the preview address. If you change the address, first check that Vercel has assigned it to this project, and then change all of these in one commit:
+The two sites name each other, so an address that changes must change here too:
 
-- `PREVIEW_ORIGINS` in `apps/editor/csp.ts`: the preview address. It feeds both the frame and the editor's `frame-src`
-- `frame-ancestors` in `apps/preview/vercel.ts`: the editor address
-- `img-src` in `apps/preview/vercel.ts`: the origin of the production Blob store
+| What changes | Where it is written |
+|---|---|
+| Preview address | `PREVIEW_ORIGINS` in `apps/editor/csp.ts`, for both the frame and the editor's `frame-src` |
+| Editor address | `frame-ancestors` in `apps/preview/vercel.ts` |
+| Production Blob store | `BLOB_ORIGINS` in `apps/editor/csp.ts` and `img-src` in `apps/preview/vercel.ts` |
+| Development Blob store | `BLOB_ORIGINS` in `apps/editor/csp.ts` and `apps/preview/vite.config.ts` |
+
+The editor sends the manuscript to whatever site is at the preview address. Before you write a new one, check that Vercel has assigned it to this project.
 
 Check the headers after a deploy with `curl -I https://epub-workspace-preview.vercel.app`.
 

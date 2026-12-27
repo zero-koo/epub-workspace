@@ -18,6 +18,11 @@ body {
   padding: 24px 20px;
 }
 
+:focus-visible {
+  outline: 2px solid;
+  outline-offset: 2px;
+}
+
 body:focus {
   outline: none;
 }

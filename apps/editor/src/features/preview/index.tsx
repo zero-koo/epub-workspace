@@ -1,6 +1,13 @@
 import type { ChapterDoc } from "@epub/chapter";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { type FrameMessage, isBlank, previewOrigin, type RenderMessage, toXhtml } from "./frame.js";
+import {
+  type ChapterView,
+  type FrameMessage,
+  isBlank,
+  previewOrigin,
+  type RenderMessage,
+  toXhtml,
+} from "./frame.js";
 import { useScreenTheme } from "./useScreenTheme.js";
 
 const REDRAW_DELAY_MS = 150;
@@ -36,25 +43,25 @@ export function Preview(props: PreviewProps) {
   );
 }
 
-function Phone({ onRetry, onImageError, ...page }: PreviewProps & { onRetry: () => void }) {
-  const { doc, title, language, imageUrls } = page;
+function draw(frame: HTMLIFrameElement | null, chapter: ChapterView, theme: "light" | "dark") {
+  const message: RenderMessage = { type: "render", xhtml: toXhtml(chapter), theme };
+  // 프레임의 출처가 `null` 이라 받는 곳을 적을 수 없다. CSP 의 `frame-src` 가 프레임을 우리 사이트에 묶어 둔다(ADR-0013).
+  frame?.contentWindow?.postMessage(message, "*");
+}
+
+function Phone({ onRetry, onImageError, ...chapter }: PreviewProps & { onRetry: () => void }) {
+  const { doc, title, language, imageUrls } = chapter;
   const frame = useRef<HTMLIFrameElement>(null);
   const reported = useRef(new Set<string>());
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
   const theme = useScreenTheme();
-
-  const draw = useEffectEvent(() => {
-    const message: RenderMessage = { type: "render", xhtml: toXhtml(page), theme };
-    // 프레임의 출처가 `null` 이라 받는 곳을 적을 수 없다. CSP 의 `frame-src` 가 프레임을 우리 사이트에 묶어 둔다(ADR-0013).
-    frame.current?.contentWindow?.postMessage(message, "*");
-  });
 
   const receive = useEffectEvent(({ source, data }: MessageEvent<FrameMessage>) => {
     if (source === null || source !== frame.current?.contentWindow) {
       return;
     }
     if (data.type === "ready") {
-      draw();
+      draw(frame.current, chapter, theme);
       setState("ready");
       return;
     }
@@ -79,12 +86,14 @@ function Phone({ onRetry, onImageError, ...page }: PreviewProps & { onRetry: () 
     return () => clearTimeout(timer);
   }, [state]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 본문에 쓰지 않아도 이 값이 바뀌면 다시 그린다
   useEffect(() => {
     if (state !== "ready") {
       return;
     }
-    const timer = setTimeout(draw, REDRAW_DELAY_MS);
+    const timer = setTimeout(
+      () => draw(frame.current, { doc, title, language, imageUrls }, theme),
+      REDRAW_DELAY_MS,
+    );
     return () => clearTimeout(timer);
   }, [state, doc, title, language, imageUrls, theme]);
 

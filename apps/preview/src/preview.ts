@@ -46,8 +46,9 @@ function render({ xhtml, theme }: RenderMessage): void {
 function goTo(id: string): void {
   const target = document.querySelector<HTMLElement>(`#${CSS.escape(id)}`);
   if (target) {
-    // 키보드로 왔으면 다음 `Tab` 이 각주에서 이어진다.
-    target.tabIndex = -1;
+    // 키보드로 왔으면 다음 `Tab` 이 각주에서 이어진다. -1 이면 Safari 가 글의 처음으로 돌아가므로 초점이 있는 동안만 0 이다.
+    target.tabIndex = 0;
+    target.addEventListener("blur", () => target.removeAttribute("tabindex"), { once: true });
     target.focus({ preventScroll: true });
     target.scrollIntoView();
   }
