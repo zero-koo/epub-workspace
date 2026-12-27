@@ -894,7 +894,7 @@ ADR-0011 의 요약.
 | epubcheck JVM 격리 | 러너는 데이터 자격 증명도 파일 주소도 없고 외부 네트워크를 끔. 작업자가 파일을 넣어 주고 이슈만 받음(ADR-0012). 검증마다 새 Vercel Sandbox 를 `deny-all` 로 만들고 버림. 작업자는 돌아온 이슈의 크기와 모양을 검사함(ADR-0025). |
 | 계정 단위 남용 | 활성 프로젝트, 동시 가져오기, 하루 내보내기, 총 파일 바이트, 하루 epubcheck 실행에 작가 단위 상한(`docs/REQUIREMENTS.md` §7). epubcheck 는 프로젝트별·작가별 상한을 함께 걸어 프로젝트를 많이 만들어 우회할 수 없음. |
 | ProseMirror JSON DoS | §9.3 의 상한과 프로토타입 키 제거. |
-| 로그 주입·원고 개인정보 | 프로젝트 `title`, 챕터 `title`, `metadata.author`, 원래 파일 이름은 구조화 로그 전에 CR/LF 제거. 챕터 `doc` 내용은 민감 개인정보로 분류해 로그, Sentry breadcrumb, 오류 추적 페이로드에 절대 넣지 않음. |
+| 로그 주입·원고 개인정보 | 제목, 작가 이름, 파일 이름, 챕터 `doc` 을 로그와 오류 추적에 넣지 않는다. 로그는 정해진 이름, 숫자, id, 코드만 받고 작업 id 는 받을 때 글자를 제한한다(§13). |
 | 공급망 | `epubcheck.jar`, `@rgrove/parse-xml`, `yauzl`, `yazl`, `DOMPurify`, `jsdom`, `css-tree`, `@vercel/blob`, `convex`, `@convex-dev/auth`, ProseMirror 패키지는 lockfile 로 고정. Renovate 는 보안 업데이트만 자동 머지, 메이저 업그레이드는 PR 리뷰. `epubcheck` 와 JRE 의 sha256 을 레포에 커밋하고, 받을 때와 돌리기 전, Sandbox 스냅샷을 만들 때 검증(ADR-0025). |
 
 ### 11.1 SVG 정화
@@ -1004,16 +1004,16 @@ ADR-0011 의 요약.
 | 실패한 이유. 마감 초과, 작업자를 부르지 못함도 여기 있다 | `job.ended` 의 `error`. 마감 초과는 `deadline-exceeded` | Convex |
 | 밀려난 비율 | `job.ended` 가운데 `superseded` 의 비율 | Convex |
 | 책이 검증을 통과했나 | 끝난 내보내기의 `job.ended` 에 있는 `validation` | Convex |
-| 코드별 가져오기 경고 | `import.warnings_by_code`. 드러낸 책마다 한 줄. `omitted` 는 작업자가 줄이느라 코드를 잃은 수 | Convex |
+| 코드별 가져오기 경고 | `import.warnings_by_code`. 드러낸 책마다 한 줄이고 일어난 횟수를 더한다. `omitted` 는 500건 상한을 넘어 코드를 잃은 경고의 건수라 횟수와 더할 수 없다. 0 이 아니면 코드별 수가 실제보다 적고, 뒤쪽 챕터에만 있는 코드는 빠질 수 있다 | Convex |
 | 코드별 epubcheck 오류 | `epubcheck.errors_by_code`. epubcheck 를 돌린 때만 남고 캐시를 쓰면 남지 않는다. 경고는 세지 않는다. `omitted` 는 잘려서 등급도 코드도 모르는 수 | Convex |
 | 검증 캐시의 적중률 | `epubcheck.requested` 의 `answer`. `cached` 와 `run` 의 비율. 건너뛴 것은 `skipped-by-user`, `skipped-rate-limited` | Convex |
-| 정리에서 지운 수 | `cleanup.deletions`. `task` 는 `convex/cleanup/` 의 파일 이름. 한 묶음마다 한 줄이고 지운 것이 없으면 남지 않는다. `abandoned`, `orphans` 는 지우기로 한 수, `files` 는 Blob 에서 지운 수, `trash` 는 영구 삭제를 시작한 프로젝트 수, `purge` 는 지운 행의 수다 | Convex |
+| 정리에서 지운 수 | `cleanup.deletions`. `task` 는 `convex/cleanup/` 의 파일 이름. 한 묶음마다 한 줄이고 지운 것이 없으면 남지 않는다. `abandoned`, `orphans` 는 지우기로 한 수, `files` 는 Blob 에서 지운 수, `chapters` 와 `autosaves` 는 챕터가 아니라 버전의 수, `trash` 는 영구 삭제를 시작한 프로젝트 수, `purge` 는 지운 행의 수다 | Convex |
 | 지우지 못한 파일 | `files.delete_retries`, `files.delete_stuck`(10번 넘게 실패) | Convex |
 | 어긋난 파일, 저장량 | 일주일에 한 번 `files.drift`, 종류마다 `files.stored`(파일 수와 바이트), `files.largest_project` | Convex |
 | 작업자 호출의 실패 | `jobs.worker_call_failed`(시도 번호와 HTTP 상태. 답이 없으면 0), `jobs.worker_call_lost`(몇 번째 호출이 사라졌는지) | Convex |
 | 편집기에서 올린 SVG | `svg.worker_call_failed`(HTTP 상태), `svg.worker_not_configured` | Convex |
 | 작업자가 한 번 돈 시간과 메모리 | `job.finished`, `job.stopped`(이미 끝났거나 밀려났다는 답을 듣고 멈춤), `job.failed`(오류의 이름과 코드) | 작업자 |
-| 단계마다 걸린 시간, 책의 크기 | `import.measured`, `export.measured`. epubcheck 의 시간은 내보내기의 `validate` 단계다 | 작업자 |
+| 단계마다 걸린 시간, 책의 크기 | `import.measured`, `export.measured`. epubcheck 의 시간은 내보내기의 `validate` 단계다. 캐시를 썼거나 건너뛴 내보내기에도 짧은 값이 있고 두 번 돌리면 합친 값이므로, `jobId` 로 `epubcheck.requested` 의 `run` 과 묶어 본다 | 작업자 |
 | epubcheck 가 답하지 않은 이유 | `validation.failed`. Vercel 의 HTTP 상태도 있다. 답을 적지 못했으면 `not-saved` | 작업자 |
 | SVG 정화 | `svg.rejected`(거절한 이유), `svg.transfer_failed`(Blob 과 주고받지 못함), `svg.sanitizer_down`(스레드가 뜨지 않음. 배포가 잘못된 것이다) | 작업자 |
 

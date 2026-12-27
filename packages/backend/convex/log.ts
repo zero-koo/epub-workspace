@@ -21,17 +21,13 @@ export type JobEnded = {
       result: "done";
       validation: "fail" | "failed-to-run" | "pass" | "skipped-by-user" | "skipped-rate-limited";
     }
-  | {
-      kind: "export" | "import";
-      jobId: Id<"exports"> | Id<"imports">;
-      result: "failed";
-      error: JobError;
-    }
+  | { kind: "import"; jobId: Id<"imports">; result: "failed"; error: JobError }
+  | { kind: "export"; jobId: Id<"exports">; result: "failed"; error: JobError }
 );
 
 export type LogEntry =
   | JobEnded
-  /** 드러낸 책 하나의 경고. */
+  /** 드러낸 책 하나의 경고. `count` 는 일어난 횟수, `omitted` 는 상한을 넘어 코드를 잃은 경고의 건수다. */
   | {
       event: "import.warnings_by_code";
       jobId: Id<"imports">;
