@@ -48,6 +48,18 @@ export const importWarningValidator = v.object({
   location: v.optional(v.string()),
 });
 
+/** 목차 항목 하나. `depth` 는 맨 위가 0 이고, 바로 앞 항목보다 한 단계까지만 깊어진다. */
+export const tocEntryValidator = v.union(
+  v.object({
+    depth: v.number(),
+    chapterId: v.id("chapters"),
+    // 없으면 챕터 제목이다. 챕터 이름을 바꾸면 따라간다.
+    title: v.optional(v.string()),
+  }),
+  // 하위 항목을 묶기만 하는 제목.
+  v.object({ depth: v.number(), title: v.string() }),
+);
+
 export default defineSchema({
   // Convex Auth 의 createUser 가 만든다. 이메일 같은 인증 정보는 복사하지 않는다(ADR-0022).
   users: defineTable({}),
@@ -82,6 +94,12 @@ export default defineSchema({
     title: v.string(),
     isDraft: v.boolean(),
   }).index("by_project_and_position", ["projectId", "position"]),
+
+  // 가져온 책의 목차. 없으면 챕터 제목으로 만든다. 다루는 곳은 lib/toc.ts 하나다.
+  tocs: defineTable({
+    projectId: v.id("projects"),
+    entries: v.array(tocEntryValidator),
+  }).index("by_project", ["projectId"]),
 
   chapterVersions: defineTable({
     projectId: v.id("projects"),

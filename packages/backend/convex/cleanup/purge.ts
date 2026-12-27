@@ -76,6 +76,15 @@ const emptyTable: Record<
         .withIndex("by_project_and_position", (q) => q.eq("projectId", projectId))
         .take(LARGE_BATCH),
     ),
+  tocs: async (ctx, projectId) =>
+    await deleteRows(
+      ctx,
+      "tocs",
+      await ctx.db
+        .query("tocs")
+        .withIndex("by_project", (q) => q.eq("projectId", projectId))
+        .take(LARGE_BATCH),
+    ),
   assets: async (ctx, projectId) => {
     const assets = await ctx.db
       .query("assets")

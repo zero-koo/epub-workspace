@@ -81,6 +81,23 @@ const matrix: readonly Row[] = [
   row(api.chapters.setDraft, ({ chapters }) => ({ chapterId: chapters, isDraft: true })),
   row(api.chapters.remove, ({ chapters }) => ({ chapterId: chapters })),
 
+  row(api.chapterOps.move, ({ chapters }) => ({ chapterId: chapters, after: chapters })),
+  row(api.chapterOps.listVersions, ({ chapters }) => ({
+    chapterId: chapters,
+    paginationOpts: { numItems: 10, cursor: null },
+  })),
+  row(api.chapterOps.getVersionBody, ({ chapterVersions }) => ({ versionId: chapterVersions })),
+  row(api.chapterOps.restore, ({ chapterVersions }) => ({
+    versionId: chapterVersions,
+    baseVersion: 1,
+  })),
+  row(
+    api.chapterOps.restore,
+    ({ chapterVersions }) => ({ versionId: chapterVersions, baseVersion: 0 }),
+    { note: "오래된 저장" },
+  ),
+  row(api.chapterOps.restoreAsNew, ({ chapterVersions }) => ({ versionId: chapterVersions })),
+
   row(api.assets.requestUploads, ({ projects }) => ({
     projectId: projects,
     uploads: [{ kind: "image" as const, contentType: "image/png", byteSize: 1 }],
