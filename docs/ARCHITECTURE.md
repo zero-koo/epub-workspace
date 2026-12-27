@@ -827,7 +827,7 @@ ADR-0011 의 요약.
 
 ## 13. 관측
 
-- **구조화 로그.** 작업자 함수와 Convex 함수가 작업 id, project id, user id, 소요 시간, 결과를 남긴다. Vercel 은 로그 드레인, Convex 는 로그 스트림(Pro 요금제)으로 앞으로 고를 관측 스택에 보낸다. 작업자는 `apps/worker/src/log.ts` 에서만 로그를 남기고, 오류는 이름만 적는다. 메시지에는 원고나 서명 주소가 들어 있을 수 있다. 사용자 입력 필드(`title`, 챕터 `title`, 파일 이름)는 로그 전에 CR/LF 를 지운다. 챕터 `doc` 내용은 로그·breadcrumb 에 들어가지 않는다. 어긋난 인자도 로그에 남지 않게 래퍼가 검사한다(§5.2). 그러지 않는 공개 함수가 있으면 감사 테스트가 실패한다.
+- **구조화 로그.** 작업자 함수와 Convex 함수가 작업 id, project id, user id, 소요 시간, 결과를 남긴다. Vercel 은 로그 드레인, Convex 는 로그 스트림(Pro 요금제)으로 앞으로 고를 관측 스택에 보낸다. 작업자는 `apps/worker/src/log.ts` 에서만 로그를 남기고, 오류는 이름만 적는다. 메시지에는 원고나 서명 주소가 들어 있을 수 있다. 사용자 입력 필드(`title`, 챕터 `title`, 파일 이름)는 로그 전에 CR/LF 를 지운다. 챕터 `doc` 내용은 로그·breadcrumb 에 들어가지 않는다. 어긋난 인자도 로그에 남지 않게 래퍼가 검사한다(§5.2). 그러지 않는 공개 함수가 있으면 감사 테스트가 실패한다. Convex Auth 가 만든 함수는 예외로 이름을 적어 둔다.
 - **카운터와 타이머.**
   - 파이프라인: `import.duration`, `export.duration`, `epubcheck.duration`, `epubcheck.cache_hit_ratio`, `cleanup.deletions`(작업별), `files.delete_retries`, `files.delete_stuck`(10번 넘게 실패), `files.drift`(어긋남 점검)
   - 편집기: `chapter.save.stale_rate`(작가별), `autosave.queue_depth`, `idb_recovery_prompt.shown`

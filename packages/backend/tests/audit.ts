@@ -17,6 +17,7 @@ export interface BackendFile {
 export interface AuditExceptions {
   wrapperFiles: readonly string[];
   unwrappedFunctions: readonly string[];
+  checkedByConvex: readonly string[];
 }
 
 interface Import {
@@ -83,10 +84,6 @@ export function isJobFunction(definition: unknown): boolean {
   return args?.kind === "object" && "jobId" in args.fields && "token" in args.fields;
 }
 
-/** Convex 는 어긋난 인자를 통째로 로그에 적는다. `v.any()` 로 선언한 인자는 보지 않는다. */
-const isCheckedByConvex = (definition: unknown): boolean =>
-  JSON.parse((definition as { exportArgs: () => string }).exportArgs()).type !== "any";
-
 const functionName = (path: string, name: string) => `${path.replace(EXTENSION, "")}:${name}`;
 
 /** 어긴 곳을 `파일: 이유` 로 적어 돌려준다. */
@@ -94,7 +91,7 @@ export function audit(files: readonly BackendFile[], exceptions: AuditExceptions
   const existing = files.flatMap(publicFunctions);
   return [
     ...files.flatMap((file) => auditFile(file, exceptions)),
-    ...exceptions.unwrappedFunctions
+    ...[...new Set([...exceptions.unwrappedFunctions, ...exceptions.checkedByConvex])]
       .filter((name) => !existing.includes(name))
       .map((name) => `${name}: 예외에 적혀 있지만 없는 공개 함수`),
   ];
@@ -131,11 +128,11 @@ function auditFile(file: BackendFile, exceptions: AuditExceptions): string[] {
   return violations;
 }
 
-/** 예외가 아닌 공개 함수는 래퍼로 선언하고, 래퍼는 인자를 직접 검사한다. */
+/** 공개 함수는 래퍼로 선언하고 인자를 `unloggedArgs` 로 검사한다. 두 규칙의 예외는 따로 적는다. */
 function auditFunctions(
   file: BackendFile,
   facts: ReturnType<typeof readSource>,
-  { wrapperFiles, unwrappedFunctions }: AuditExceptions,
+  { wrapperFiles, unwrappedFunctions, checkedByConvex }: AuditExceptions,
 ): string[] {
   const { path, module } = file;
   const wrappers = facts.imports
@@ -145,16 +142,15 @@ function auditFunctions(
     .filter(({ callee }) => wrappers.includes(callee))
     .map(({ name }) => functionName(path, name));
 
-  return publicFunctions(file)
-    .filter((name) => !unwrappedFunctions.includes(name))
-    .flatMap((name) => {
-      if (!wrapped.includes(name)) {
-        return [`${name}: 래퍼 없이 선언한 공개 함수`];
-      }
-      return isCheckedByConvex(module[name.split(":")[1] ?? ""])
-        ? [`${name}: 어긋난 인자가 로그에 남는 공개 함수`]
-        : [];
-    });
+  return publicFunctions(file).flatMap((name) => {
+    if (!(wrapped.includes(name) || unwrappedFunctions.includes(name))) {
+      return [`${name}: 래퍼 없이 선언한 공개 함수`];
+    }
+    const isChecked = declaredArgs(module[name.split(":")[1] ?? ""]) !== undefined;
+    return isChecked || checkedByConvex.includes(name)
+      ? []
+      : [`${name}: 어긋난 인자가 로그에 남는 공개 함수`];
+  });
 }
 
 /** 상대 경로를 `convex/` 에서 센 경로로 바꾼다. 패키지 이름은 그대로 둔다. */

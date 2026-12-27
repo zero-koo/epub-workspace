@@ -41,3 +41,19 @@ it("검사기를 선언하지 않은 함수는 만들 수 없다", () => {
     "인자의 검사기를 선언하지 않은 함수",
   );
 });
+
+it("요청의 `__proto__` 필드와 둘째 인자도 Convex 처럼 거절한다", () => {
+  const { invokeQuery } = unloggedArgs(query)({
+    args: { memo: v.optional(v.string()) },
+    handler: () => null,
+  }) as unknown as { invokeQuery: (args: string) => Promise<string> };
+
+  return Promise.all([
+    expect(invokeQuery('[{"memo":"메모"}]')).resolves.toBe("null"),
+    ...['[{"__proto__":{"memo":1}}]', "[{},{}]"].map((args) =>
+      expect(invokeQuery(args)).rejects.toMatchObject({
+        data: '{"code":"invalid-arguments"}',
+      }),
+    ),
+  ]);
+});

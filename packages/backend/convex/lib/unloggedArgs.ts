@@ -25,16 +25,17 @@ interface Definition {
  */
 export function unloggedArgs<Builder>(builder: Builder, code = "invalid-arguments"): Builder {
   const build = builder as (definition: object) => object;
-  const buildChecked = ({ args, handler, ...rest }: Definition) => {
+  const buildChecked = ({ args, handler, ...others }: Definition) => {
     if (args === undefined) {
       throw new Error("인자의 검사기를 선언하지 않은 함수");
     }
     const declaredArgs = asObjectValidator(args);
     const registered = build({
-      ...rest,
+      ...others,
       args: v.any(),
-      handler: (ctx: { db?: DatabaseReader }, given: unknown) => {
-        if (!validate(declaredArgs, given, ctx.db && { db: ctx.db })) {
+      handler: (ctx: { db?: DatabaseReader }, given: unknown, ...rest: unknown[]) => {
+        const options = ctx.db && { db: canonicalIdsOnly(ctx.db) };
+        if (rest.length > 0 || !isPlain(given) || !validate(declaredArgs, given, options)) {
           throw new ConvexError({ code });
         }
         return handler(ctx, given);
@@ -43,4 +44,23 @@ export function unloggedArgs<Builder>(builder: Builder, code = "invalid-argument
     return Object.assign(registered, { declaredArgs });
   };
   return buildChecked as Builder;
+}
+
+/** `normalizeId` 는 옛 형식의 id 도 받는다. Convex 의 검사는 받지 않는다. */
+const canonicalIdsOnly = (db: DatabaseReader): DatabaseReader => ({
+  ...db,
+  normalizeId: (table, id) => {
+    const normalized = db.normalizeId(table, id);
+    return normalized === id ? normalized : null;
+  },
+});
+
+/** 요청의 `__proto__` 필드는 프로토타입이 되어 `validate` 에 보이지 않는다. */
+function isPlain(value: unknown): boolean {
+  if (typeof value !== "object" || value === null || value instanceof ArrayBuffer) {
+    return true;
+  }
+  return Array.isArray(value)
+    ? value.every(isPlain)
+    : Object.getPrototypeOf(value) === Object.prototype && Object.values(value).every(isPlain);
 }

@@ -3,9 +3,10 @@
 import { mutationGeneric, queryGeneric } from "convex/server";
 import { describe, expect, it } from "vitest";
 import { jobMutation } from "../convex/jobAccess.js";
+import { unloggedArgs } from "../convex/lib/unloggedArgs.js";
 import { ownerQuery } from "../convex/owner.js";
 import { audit, type BackendFile, backendFiles } from "./audit.js";
-import { unwrappedFunctions, wrapperFiles } from "./audit-exceptions.js";
+import { checkedByConvex, unwrappedFunctions, wrapperFiles } from "./audit-exceptions.js";
 
 const define = { args: {}, handler: () => null };
 
@@ -14,6 +15,7 @@ const auditWith = (file: Partial<BackendFile> & { source: string }, allowed: str
   audit([{ path: "notes.ts", module: {}, ...file }], {
     wrapperFiles: ["jobAccess.ts", "owner.ts"],
     unwrappedFunctions: allowed,
+    checkedByConvex: [],
   });
 
 describe("백엔드 감사", () => {
@@ -23,7 +25,7 @@ describe("백엔드 감사", () => {
     expect(files.map(({ path }) => path)).toEqual(
       expect.arrayContaining(["owner.ts", "cleanup/trash.ts", "convex.config.ts"]),
     );
-    expect(audit(files, { wrapperFiles, unwrappedFunctions })).toEqual([]);
+    expect(audit(files, { wrapperFiles, unwrappedFunctions, checkedByConvex })).toEqual([]);
   });
 
   it("래퍼로 선언한 공개 함수는 지나간다", () => {
@@ -96,7 +98,7 @@ describe("래퍼 없이 선언한 공개 함수", () => {
     const source = `import { query } from "./_generated/server.js";
       export const me = query({ args: {}, handler: () => null });
       export const leak = query({ args: {}, handler: () => null });`;
-    const module = { me: queryGeneric(define), leak: queryGeneric(define) };
+    const module = { me: unloggedArgs(queryGeneric)(define), leak: queryGeneric(define) };
 
     expect(auditWith({ source, module }, ["notes:me"])).toEqual([
       "notes:leak: 래퍼 없이 선언한 공개 함수",
@@ -138,6 +140,14 @@ it("래퍼로 선언했어도 Convex 에 인자 검사를 맡기면 실패한다
 
   expect(auditWith({ source, module: { list: queryGeneric(define) } })).toEqual([
     "notes:list: 어긋난 인자가 로그에 남는 공개 함수",
+  ]);
+});
+
+it("래퍼를 거치지 않아도 되는 함수도 Convex 에 인자 검사를 맡기면 실패한다", () => {
+  const source = "export const me = build();";
+
+  expect(auditWith({ source, module: { me: queryGeneric(define) } }, ["notes:me"])).toEqual([
+    "notes:me: 어긋난 인자가 로그에 남는 공개 함수",
   ]);
 });
 
