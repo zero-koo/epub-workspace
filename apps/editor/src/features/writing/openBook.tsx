@@ -5,6 +5,7 @@ import { useState } from "react";
 import { errorCode } from "../../lib/messages.js";
 import { lastChapterOf } from "../../lib/settings.js";
 import { Failure, Loading, NotFound, Skeleton } from "../../ui/states.js";
+import { LeftDrafts } from "../recovery/index.js";
 import { Writing } from "./index.js";
 import { useKeptQuery } from "./keptQuery.js";
 
@@ -49,7 +50,9 @@ export function BookError({ error, reset }: ErrorComponentProps) {
   const code = errorCode(error);
   // 모양이 틀린 주소는 `invalid-arguments` 로 온다.
   return code === "not-found" || code === "invalid-arguments" ? (
-    <NotFound />
+    <NotFound>
+      <LeftDrafts />
+    </NotFound>
   ) : (
     <main>
       <Failure message="책을 열지 못했습니다. 글은 서버에 그대로 있습니다." onRetry={reset} />
