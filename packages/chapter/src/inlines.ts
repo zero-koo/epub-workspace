@@ -28,7 +28,7 @@ export const isInvisible = (pieces: readonly Piece[]) =>
     (piece) =>
       piece !== "break" &&
       isBlank(piece.text) &&
-      ((piece.ruby?.reading ?? "") === "" || !isRubyBase(piece)),
+      (isBlank(piece.ruby?.reading ?? "") || !isRubyBase(piece)),
   );
 
 /** 조각을 브라우저가 그리는 대로 한 줄로 만든다. */

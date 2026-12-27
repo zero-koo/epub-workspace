@@ -237,6 +237,15 @@ describe("루비", () => {
     expect(contentOf(`<p>${body}</p>`)).toStrictEqual([paragraph(...content)]);
   });
 
+  it("읽기 안의 루비는 글자 뒤에 읽기를 한 번 적는다", () => {
+    const inner = "<ruby><b>가</b>나<rt>다</rt></ruby>";
+    expect(
+      contentOf(
+        `<p><ruby>漢<rt>${inner}라</rt></ruby><ruby>字<rtc><p>${inner}</p></rtc></ruby></p>`,
+      ),
+    ).toStrictEqual([paragraph(text("漢", ruby("가나다라")), text("字", ruby("가나다")))]);
+  });
+
   it("읽기가 같은 루비가 맞붙으면 글자와 읽기를 함께 잇는다", () => {
     const each = "<ruby>各<rt>각</rt></ruby>";
     expect(contentOf(`<p>${each}${each}</p>`)).toStrictEqual([
@@ -503,6 +512,10 @@ describe("실패", () => {
     [
       "body-too-large",
       `<p><ruby>${"가<b>나</b>".repeat(3000)}<rt>${"a".repeat(100_000)}</rt></ruby></p>`,
+    ],
+    [
+      "body-too-large",
+      `${"<ruby><p>가</p><p>나</p><rt>".repeat(60)}다${"</rt></ruby>".repeat(60)}`,
     ],
     ["body-too-large", `<figure>${"<p/>".repeat(130_000)}</figure>`],
     ["body-too-large", `<ul><li/><div>${"<p/>".repeat(130_000)}</div></ul>`],
