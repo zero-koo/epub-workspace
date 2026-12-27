@@ -3,9 +3,9 @@
 /**
  * 개발용 배포와 개발용 저장소가 설계대로 움직이는지 확인한다(ADR-0020, docs/ARCHITECTURE.md §12.1).
  *
- *   node scripts/verify-live.ts                 모두
- *   node scripts/verify-live.ts links saving    고른 것만. 이름은 `groups` 에 있다
- *   node scripts/verify-live.ts --clean <id>    도중에 죽은 실행이 남긴 것 지우기. id 는 처음에 출력한 작가의 것이다
+ *   pnpm --filter @epub/backend verify-live                 모두
+ *   pnpm --filter @epub/backend verify-live links saving    고른 것만. 이름은 `groups` 에 있다
+ *   pnpm --filter @epub/backend verify-live --clean <id>    도중에 죽은 실행이 남긴 것 지우기. id 는 처음에 출력한 작가의 것이다
  *
  * 개발용 배포 키를 환경 변수 `CONVEX_DEPLOY_KEY` 로 준다. 모두 돌리면 고급 작업을 80번쯤 쓴다. Hobby 의 한도는 계정
  * 전체에서 한 달 2 000번이다. 만든 것은 끝날 때 지운다. 서로의 파일을 지우므로 둘을 동시에 돌리지 않는다.

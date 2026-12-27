@@ -8,7 +8,8 @@
     "build": "tsc -b",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc -p convex && tsc --noEmit -p ."
+    "typecheck": "tsc -p convex && tsc --noEmit -p .",
+    "verify-live": "node --import ../epub-validate/scripts/resolve-ts.ts scripts/verify-live.ts"
   },
   "dependencies": {
     "@convex-dev/auth": "2.1.0",

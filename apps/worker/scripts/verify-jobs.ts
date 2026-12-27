@@ -93,11 +93,19 @@ async function takeOver(table: JobTable, jobId: JobId) {
   const token = randomBytes(32).toString("hex");
   const tokenHash = createHash("sha256").update(token).digest("hex");
   const { deadlineAt } = progress;
+  await setPending(table, jobId, { deadlineAt, tokenHash });
+  return { jobId, token, deadlineAt, convexUrl: CONVEX_URL };
+}
+
+async function setPending(
+  table: JobTable,
+  jobId: JobId,
+  { deadlineAt, tokenHash }: { deadlineAt: number; tokenHash: string },
+): Promise<void> {
   await admin.mutation(system.patchDocuments, {
     ...{ table, componentId: null, ids: [jobId] },
     fields: { progress: { status: "pending", deadlineAt, tokenHash } },
   });
-  return { jobId, token, deadlineAt, convexUrl: CONVEX_URL };
 }
 
 /** 로컬 작업자를 쓰지 않으면 아무것도 하지 않는다. Convex 가 배포된 작업자를 이미 불렀다. */
@@ -437,6 +445,31 @@ async function checkSuperseded(author: Author): Promise<void> {
   await exportOf(author, same);
 }
 
+/** 작업자가 잡자마자 멈추게 하고 행을 아직 잡히지 않은 것으로 되돌린다. Convex 는 75초 뒤에 부른 것을 잃었다고 보고 다시 부른다. */
+async function checkRecalled(author: Author): Promise<void> {
+  const importId = await uploadSource(author, await largeBook({ chapters: 200, images: 0 }));
+  await untilWritable(async () => await author.client.action(api.imports.begin, { importId }));
+  let { progress } = await rowOf("imports", importId);
+  while (progress.status === "pending") {
+    // biome-ignore lint/performance/noAwaitInLoops: 작업자가 잡을 때까지 본다
+    ({ progress } = await rowOf("imports", importId));
+  }
+  if (!("tokenHash" in progress)) {
+    throw new Error(`되돌리기 전에 ${progress.status} 로 끝났다`);
+  }
+  const { deadlineAt, tokenHash } = progress;
+  await takeOver("imports", importId);
+  await sleep(5 * SECOND);
+  await setPending("imports", importId, { deadlineAt, tokenHash });
+  const startedAt = performance.now();
+  const recalled = await importOf(author, importId);
+  check(
+    "부른 것을 잃으면 다시 부른다",
+    recalled.progress.status === "done",
+    `${describe(recalled.progress)}, 잃은 뒤 ${secondsSince(startedAt)}초`,
+  );
+}
+
 /** 작업자가 가져오기를 하다가, 다른 작업자는 내보내기를 잡자마자 죽은 것처럼 답을 끊는다. */
 async function checkAbandoned(author: Author): Promise<void> {
   // 배포된 작업자가 끝내기 전에 넘겨받을 만큼 크다.
@@ -637,7 +670,7 @@ const groups: Record<string, Check[]> = {
     (_, lane) => async (author) => await checkLane(author, lane),
   ),
   safety: [checkRefused, checkMaliciousSvg],
-  repeats: [checkDuplicate, checkSuperseded],
+  repeats: [checkDuplicate, checkSuperseded, checkRecalled],
   abandoned: [checkAbandoned],
   large: [checkLarge],
   heavy: [checkHeavy],
