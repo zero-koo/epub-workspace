@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { SvgOutcome } from "../src/svgSanitizer.js";
+import type { SanitizeSvg, SvgOutcome } from "../src/svgSanitizer.js";
 import { createSvgUploadHandler } from "../src/svgUpload.js";
 
 const LINKS = {
@@ -89,4 +89,19 @@ it("정화하는 스레드가 뜨지 않으면 거절이 아니라 failed 다", 
   sanitize.mockRejectedValue(new Error("SVG 를 정화하는 스레드가 뜨지 않았다"));
   expect(await handle(LINKS)).toBe("failed");
   expect(logged[0]).toContain("svg.sanitizer_down");
+});
+
+it("앞의 SVG 가 끝나지 않으면 정화할 22초를 남기고 비켜난다", async () => {
+  setUp();
+  const startedAt = performance.now();
+  /** 차례가 오지 않는 정화기. */
+  const occupied: SanitizeSvg = async (_bytes, { maxWaitMs = Number.POSITIVE_INFINITY } = {}) => {
+    await new Promise((resolve) => {
+      setTimeout(resolve, Math.min(maxWaitMs, 15_000));
+    });
+    return { status: "busy" };
+  };
+  expect(await createSvgUploadHandler(occupied)(LINKS)).toBe("busy");
+  // Convex 의 30초에서 정화의 22초를 빼고, 읽고 올릴 시간도 남긴다.
+  expect(performance.now() - startedAt).toBeLessThan(5000);
 });
