@@ -22,10 +22,19 @@ export interface ManuscriptProps {
   language: string | undefined;
   at?: string | undefined;
   onRetry: () => void;
+  onOpenImages?: (() => void) | undefined;
 }
 
 /** 원고(docs/SCREENS.md §9.2, §9.7). */
-export function Manuscript({ chapterId, view, title, language, at, onRetry }: ManuscriptProps) {
+export function Manuscript({
+  chapterId,
+  view,
+  title,
+  language,
+  at,
+  onRetry,
+  onOpenImages,
+}: ManuscriptProps) {
   const [font] = useSetting(MANUSCRIPT_FONT);
   switch (view.kind) {
     case "failed":
@@ -56,14 +65,22 @@ export function Manuscript({ chapterId, view, title, language, at, onRetry }: Ma
           lang={language}
         >
           {title !== null && <ChapterTitle chapter={chapter} chapterId={chapterId} title={title} />}
-          {chapter === null ? <LoadingText /> : <Text at={at} chapter={chapter} />}
+          {chapter === null ? (
+            <LoadingText />
+          ) : (
+            <Text at={at} chapter={chapter} onOpenImages={onOpenImages} />
+          )}
         </div>
       );
     }
   }
 }
 
-function Text({ chapter, at }: { chapter: OpenChapter; at: string | undefined }) {
+interface TextProps extends Pick<ManuscriptProps, "at" | "onOpenImages"> {
+  chapter: OpenChapter;
+}
+
+function Text({ chapter, at, onOpenImages }: TextProps) {
   const { editor } = chapter.session();
   const rejection = chapter.bodyRejection();
   useEffect(() => {
@@ -74,7 +91,7 @@ function Text({ chapter, at }: { chapter: OpenChapter; at: string | undefined })
   return (
     <>
       {rejection !== null && <RejectedBanner editor={editor} rejection={rejection} />}
-      <Formatting editor={editor} />
+      <Formatting editor={editor} onOpenImages={onOpenImages} />
       <EditorContent editor={editor} />
     </>
   );
