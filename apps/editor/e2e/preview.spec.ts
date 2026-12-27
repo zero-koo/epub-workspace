@@ -177,7 +177,9 @@ test("열리지 않는 이미지는 한 번만 알리고, 나중에 또 죽으�
 });
 
 test("5초 안에 준비되지 않으면 알리고, 다시 시도하면 그린다", async ({ page }) => {
-  await page.clock.install();
+  // 여는 데 걸린 시간이 5초에 섞이지 않게 시계를 멈추고 연다.
+  await page.clock.install({ time: 0 });
+  await page.clock.pauseAt(1000);
   await page.route(`${PREVIEW}/**`, async (route) => await route.abort());
   await openEditor(page);
   await show(page, doc(paragraph("쓰던 글")));
@@ -189,6 +191,7 @@ test("5초 안에 준비되지 않으면 알리고, 다시 시도하면 그린�
 
   await page.unroute(`${PREVIEW}/**`);
   await connectSite(page);
+  await page.clock.resume();
   await page.getByRole("button", { name: "다시 시도" }).click();
   await expect(inFrame(page).getByText("쓰던 글")).toBeVisible();
 });
