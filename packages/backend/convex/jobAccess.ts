@@ -5,12 +5,18 @@
  */
 
 import type { RegisteredAction, RegisteredMutation, RegisteredQuery } from "convex/server";
-import { ConvexError, type ObjectType, type PropertyValidators, v } from "convex/values";
-import { validate } from "convex-helpers/validators";
+import {
+  ConvexError,
+  type GenericValidator,
+  type ObjectType,
+  type PropertyValidators,
+  v,
+} from "convex/values";
 import { internal } from "./_generated/api.js";
 import type { Doc, Id } from "./_generated/dataModel.js";
-import type { ActionCtx, DatabaseReader, MutationCtx, QueryCtx } from "./_generated/server.js";
+import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server.js";
 import { action, internalMutation, mutation, query } from "./_generated/server.js";
+import { unloggedArgs } from "./lib/unloggedArgs.js";
 
 export const jobIdValidator = v.union(v.id("imports"), v.id("exports"));
 export type JobId = Id<"exports"> | Id<"imports">;
@@ -122,23 +128,11 @@ interface Definition<Ctx, Args extends PropertyValidators, Value> {
 
 type JobArgs<Args extends PropertyValidators> = Credentials & ObjectType<Args>;
 
-/**
- * 인자를 Convex 대신 검사한다. Convex 의 검사는 어긋난 인자를 통째로 로그에 적어 토큰 원문이 남는다. 작업자와 Convex 의
- * 배포가 잠시 어긋나면 실제로 일어난다.
- *
- * action 에는 `db` 가 없어 id 가 글자인지만 본다. 다른 테이블의 id 는 단계가 문서를 가져올 때 걸린다.
- */
-function parseArgs<Args extends PropertyValidators>(
-  args: Args,
-  given: unknown,
-  db?: DatabaseReader,
-): JobArgs<Args> {
-  const expected = v.object({ ...args, ...credentialFields });
-  if (!validate(expected, given, db && { db })) {
-    throw new ConvexError({ code: "invalid-job-arguments" });
-  }
-  return given as JobArgs<Args>;
-}
+const jobArgs = (args: PropertyValidators): GenericValidator =>
+  v.object({ ...args, ...credentialFields });
+
+const checked = <Builder>(builder: Builder): Builder =>
+  unloggedArgs(builder, "invalid-job-arguments");
 
 /** 마감을 보지 않는다. query 가 시각을 읽으면 답을 다시 쓸 수 없다. */
 export const jobQuery = <Args extends PropertyValidators, Value>({
@@ -149,37 +143,33 @@ export const jobQuery = <Args extends PropertyValidators, Value>({
   JobArgs<Args>,
   Promise<JobAnswer<Value>>
 > =>
-  query({
-    args: v.any(),
-    handler: async (ctx, given: unknown) => {
-      const parsed = parseArgs(args, given, ctx.db);
-      return await answer(await authorize(ctx, parsed), (job) => handler({ ...ctx, job }, parsed));
-    },
+  checked(query)({
+    args: jobArgs(args),
+    handler: async (ctx: QueryCtx, given: JobArgs<Args>) =>
+      await answer(await authorize(ctx, given), (job) => handler({ ...ctx, job }, given)),
   });
 
 const mutationDefinition = <Args extends PropertyValidators, Value>({
   args,
   handler,
 }: Definition<JobMutationCtx, Args, Value>) => ({
-  args: v.any(),
-  handler: async (ctx: MutationCtx, given: unknown): Promise<JobAnswer<Value>> => {
-    const parsed = parseArgs(args, given, ctx.db);
-    return await answer(await authorizeBeforeDeadline(ctx, parsed), (job) =>
-      handler({ ...ctx, job }, parsed),
-    );
-  },
+  args: jobArgs(args),
+  handler: async (ctx: MutationCtx, given: JobArgs<Args>): Promise<JobAnswer<Value>> =>
+    await answer(await authorizeBeforeDeadline(ctx, given), (job) =>
+      handler({ ...ctx, job }, given),
+    ),
 });
 
 export const jobMutation = <Args extends PropertyValidators, Value>(
   definition: Definition<JobMutationCtx, Args, Value>,
 ): RegisteredMutation<"public", JobArgs<Args>, Promise<JobAnswer<Value>>> =>
-  mutation(mutationDefinition(definition));
+  checked(mutation)(mutationDefinition(definition));
 
 /** `jobAction` 이 부르는 단계. 부를 때마다 토큰과 상태를 다시 본다. */
 export const internalJobMutation = <Args extends PropertyValidators, Value>(
   definition: Definition<JobMutationCtx, Args, Value>,
 ): RegisteredMutation<"internal", JobArgs<Args>, Promise<JobAnswer<Value>>> =>
-  internalMutation(mutationDefinition(definition));
+  checked(internalMutation)(mutationDefinition(definition));
 
 /** action 에는 `db` 가 없어 `jobAction` 이 이것을 불러 작업을 얻는다. */
 export const resolve = internalJobMutation({ args: {}, handler: ({ job }): Job => job });
@@ -192,14 +182,13 @@ export const jobAction = <Args extends PropertyValidators, Value>({
   JobArgs<Args>,
   Promise<JobAnswer<Value>>
 > =>
-  action({
-    args: v.any(),
-    handler: async (ctx, given: unknown): Promise<JobAnswer<Value>> => {
-      const parsed = parseArgs(args, given);
-      const credentials = { jobId: parsed.jobId, token: parsed.token };
+  checked(action)({
+    args: jobArgs(args),
+    handler: async (ctx: ActionCtx, given: JobArgs<Args>): Promise<JobAnswer<Value>> => {
+      const credentials = { jobId: given.jobId, token: given.token };
       const found: JobAnswer<Job> = await ctx.runMutation(internal.jobAccess.resolve, credentials);
       return await answer(found.ended ? null : found.value, (job) =>
-        handler({ ...ctx, job, credentials }, parsed),
+        handler({ ...ctx, job, credentials }, given),
       );
     },
   });

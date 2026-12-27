@@ -132,6 +132,15 @@ describe("래퍼 없이 선언한 공개 함수", () => {
   });
 });
 
+it("래퍼로 선언했어도 Convex 에 인자 검사를 맡기면 실패한다", () => {
+  const source = `import { ownerQuery } from "./owner.js";
+    export const list = ownerQuery({ args: {}, handler: () => null });`;
+
+  expect(auditWith({ source, module: { list: queryGeneric(define) } })).toEqual([
+    "notes:list: 어긋난 인자가 로그에 남는 공개 함수",
+  ]);
+});
+
 describe("신원을 읽는 두 번째 파일", () => {
   it.each([
     "export const whoami = (ctx) => ctx.auth.getUserIdentity();",

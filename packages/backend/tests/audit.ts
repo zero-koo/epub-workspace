@@ -4,6 +4,7 @@
  * 공개 함수는 모듈을 실제로 불러 찾으므로 라이브러리가 만든 함수도 보인다. 나머지는 구문 트리로 본다.
  */
 
+import type { GenericValidator } from "convex/values";
 import { type ESTree, parseSync, Visitor } from "vite";
 
 export interface BackendFile {
@@ -72,12 +73,19 @@ export function publicFunctions({ path, module }: Pick<BackendFile, "path" | "mo
     .map(([name]) => functionName(path, name));
 }
 
-/**
- * 작업자가 부르는 함수. 작업 래퍼만 인자를 `v.any()` 로 받고 직접 검사한다. 다른 래퍼로 선언하고 `v.any()` 를 쓰면 작업
- * 함수의 매트릭스에서 걸린다.
- */
-export const isJobFunction = (definition: unknown): boolean =>
-  JSON.parse((definition as { exportArgs: () => string }).exportArgs()).type === "any";
+/** `unloggedArgs` 가 남긴 인자의 검사기. Convex 에 검사를 맡긴 함수에는 없다. */
+export const declaredArgs = (definition: unknown): GenericValidator | undefined =>
+  (definition as { declaredArgs?: GenericValidator }).declaredArgs;
+
+/** 작업자가 부르는 함수. 작업 토큰을 받는다. */
+export function isJobFunction(definition: unknown): boolean {
+  const args = declaredArgs(definition);
+  return args?.kind === "object" && "jobId" in args.fields && "token" in args.fields;
+}
+
+/** Convex 는 어긋난 인자를 통째로 로그에 적는다. `v.any()` 로 선언한 인자는 보지 않는다. */
+const isCheckedByConvex = (definition: unknown): boolean =>
+  JSON.parse((definition as { exportArgs: () => string }).exportArgs()).type !== "any";
 
 const functionName = (path: string, name: string) => `${path.replace(EXTENSION, "")}:${name}`;
 
@@ -95,23 +103,12 @@ export function audit(files: readonly BackendFile[], exceptions: AuditExceptions
 function auditFile(file: BackendFile, exceptions: AuditExceptions): string[] {
   const { path } = file;
   const facts = readSource(file);
-  const violations: string[] = [];
+  const violations = auditFunctions(file, facts, exceptions);
 
   const isWrapper = exceptions.wrapperFiles.includes(path);
-  const functions = publicFunctions(file);
-  const excepted = functions.filter((name) => exceptions.unwrappedFunctions.includes(name));
-  const wrappers = facts.imports
-    .filter(({ from }) => exceptions.wrapperFiles.includes(resolveImport(path, from)))
-    .map(({ local }) => local);
-  const wrapped = facts.exportedCalls
-    .filter(({ callee }) => wrappers.includes(callee))
-    .map(({ name }) => functionName(path, name));
-
-  for (const name of functions) {
-    if (!(wrapped.includes(name) || excepted.includes(name))) {
-      violations.push(`${name}: 래퍼 없이 선언한 공개 함수`);
-    }
-  }
+  const excepted = publicFunctions(file).filter((name) =>
+    exceptions.unwrappedFunctions.includes(name),
+  );
   if (
     !isWrapper &&
     excepted.length === 0 &&
@@ -132,6 +129,32 @@ function auditFile(file: BackendFile, exceptions: AuditExceptions): string[] {
     violations.push(`${path}: 추가만 하는 auditLog 를 고치거나 지움`);
   }
   return violations;
+}
+
+/** 예외가 아닌 공개 함수는 래퍼로 선언하고, 래퍼는 인자를 직접 검사한다. */
+function auditFunctions(
+  file: BackendFile,
+  facts: ReturnType<typeof readSource>,
+  { wrapperFiles, unwrappedFunctions }: AuditExceptions,
+): string[] {
+  const { path, module } = file;
+  const wrappers = facts.imports
+    .filter(({ from }) => wrapperFiles.includes(resolveImport(path, from)))
+    .map(({ local }) => local);
+  const wrapped = facts.exportedCalls
+    .filter(({ callee }) => wrappers.includes(callee))
+    .map(({ name }) => functionName(path, name));
+
+  return publicFunctions(file)
+    .filter((name) => !unwrappedFunctions.includes(name))
+    .flatMap((name) => {
+      if (!wrapped.includes(name)) {
+        return [`${name}: 래퍼 없이 선언한 공개 함수`];
+      }
+      return isCheckedByConvex(module[name.split(":")[1] ?? ""])
+        ? [`${name}: 어긋난 인자가 로그에 남는 공개 함수`]
+        : [];
+    });
 }
 
 /** 상대 경로를 `convex/` 에서 센 경로로 바꾼다. 패키지 이름은 그대로 둔다. */

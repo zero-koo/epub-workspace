@@ -280,7 +280,7 @@ auditLog                                       -- 추가만 하는 운영 감사
 
 - **작업 함수의 답**은 `{ ended: false, value }` 이거나 `{ ended: true }` 다. 뒤의 것이 「끝남」이다. 작업이 없거나, 끝났거나, 밀려났거나, 프로젝트가 `active` 나 `importing` 이 아니면 아무것도 쓰지 않고 「끝남」으로 답한다. 끝난 행에는 해시가 없으므로 토큰을 보지 않는다. 도는 작업에 틀린 토큰은 `invalid-job-token`, 지난 마감은 `job-deadline-exceeded` 예외다. 다른 프로젝트의 문서는 없는 문서와 같은 `not-found` 다.
 - **작업 함수의 거부 테스트.** 작업 함수를 새로 만들면 `tests/job-access.test.ts` 의 매트릭스에 줄을 더한다. 같은 작가의 다른 책 id 를 넣어 `not-found` 를 확인하므로 `getInJob` 을 빠뜨린 함수가 걸린다.
-- **작업 함수의 인자는 래퍼가 검사한다.** Convex 의 검사는 어긋난 인자를 통째로 로그에 적어 토큰 원문이 남는다(2026-12-27 로컬 백엔드에서 확인). 그래서 Convex 에는 `v.any()` 로 선언하고, 래퍼가 `args` 로 직접 검사해 `invalid-job-arguments` 로 거절한다.
+- **인자는 래퍼가 검사한다.** Convex 의 검사는 어긋난 인자를 통째로 로그와 오류에 적어 원고, 책 제목, 토큰 원문이 남는다(2026-12-27 로컬 백엔드에서 확인). 그래서 소유자 래퍼와 작업 래퍼는 `lib/unloggedArgs.ts` 로 Convex 에 `v.any()` 를 선언하고 `args` 로 직접 검사한다. 어긋나면 작가용 함수는 `invalid-arguments`, 작업 함수는 `invalid-job-arguments` 로 거절한다. 받는 값은 Convex 의 검사와 같다. 다만 action 에는 `db` 가 없어 id 가 글자인지만 보고, 다른 테이블의 id 는 action 이 부르는 단계에서 걸린다. 원고가 실리는 내부 함수도 같은 도우미로 선언한다.
 - `getOwned` 는 소유자가 다르거나, 없거나, 프로젝트가 `active` 가 아니면 같은 오류를 낸다. 휴지통 함수만 `trashed` 프로젝트를 가져오는 별도 도우미를 쓴다.
 - `imports` 는 예외다. 프로젝트가 아직 없거나 `importing` 인 동안에도 진행과 실패 이유를 보여야 하므로 `imports.ownerId` 로만 확인한다. 그 행으로 `importing` 프로젝트의 내용을 읽을 수는 없다.
 - 파일 주소를 만드는 함수도 `getOwned` 를 거친다. 경로나 파일 id 를 안다고 읽을 수 없다. 이미 내준 주소는 만료될 때까지 누구에게나 듣는다. 확인은 Blob 이 서명으로 한다.
@@ -827,7 +827,7 @@ ADR-0011 의 요약.
 
 ## 13. 관측
 
-- **구조화 로그.** 작업자 함수와 Convex 함수가 작업 id, project id, user id, 소요 시간, 결과를 남긴다. Vercel 은 로그 드레인, Convex 는 로그 스트림(Pro 요금제)으로 앞으로 고를 관측 스택에 보낸다. 작업자는 `apps/worker/src/log.ts` 에서만 로그를 남기고, 오류는 이름만 적는다. 메시지에는 원고나 서명 주소가 들어 있을 수 있다. 사용자 입력 필드(`title`, 챕터 `title`, 파일 이름)는 로그 전에 CR/LF 를 지운다. 챕터 `doc` 내용은 로그·breadcrumb 에 들어가지 않는다.
+- **구조화 로그.** 작업자 함수와 Convex 함수가 작업 id, project id, user id, 소요 시간, 결과를 남긴다. Vercel 은 로그 드레인, Convex 는 로그 스트림(Pro 요금제)으로 앞으로 고를 관측 스택에 보낸다. 작업자는 `apps/worker/src/log.ts` 에서만 로그를 남기고, 오류는 이름만 적는다. 메시지에는 원고나 서명 주소가 들어 있을 수 있다. 사용자 입력 필드(`title`, 챕터 `title`, 파일 이름)는 로그 전에 CR/LF 를 지운다. 챕터 `doc` 내용은 로그·breadcrumb 에 들어가지 않는다. 어긋난 인자도 로그에 남지 않게 래퍼가 검사한다(§5.2). 그러지 않는 공개 함수가 있으면 감사 테스트가 실패한다.
 - **카운터와 타이머.**
   - 파이프라인: `import.duration`, `export.duration`, `epubcheck.duration`, `epubcheck.cache_hit_ratio`, `cleanup.deletions`(작업별), `files.delete_retries`, `files.delete_stuck`(10번 넘게 실패), `files.drift`(어긋남 점검)
   - 편집기: `chapter.save.stale_rate`(작가별), `autosave.queue_depth`, `idb_recovery_prompt.shown`
