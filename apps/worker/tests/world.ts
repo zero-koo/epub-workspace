@@ -77,6 +77,7 @@ export async function setUp({ validate = passing, ...others }: Partial<ExporterO
   const worker = createWorker({
     convexUrl: CONVEX_URL,
     secret: SECRET,
+    sanitizeUpload: () => Promise.reject(new Error("내보내기는 부르지 않는다")),
     handlers: {
       import: () => Promise.resolve(),
       export: createExporter({ validate: validator, ...others }),
