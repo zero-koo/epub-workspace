@@ -24,6 +24,28 @@ importers:
         specifier: 4.1.12
         version: 4.1.12(@edge-runtime/vm@5.0.0)(@types/node@24.0.0)(jsdom@31.3.0)(vite@8.4.6(@types/node@24.0.0)(esbuild@0.27.0)(tsx@4.19.2))
 
+  apps/worker:
+    dependencies:
+      '@vercel/functions':
+        specifier: 4.0.8
+        version: 4.0.8(ws@8.23.1)
+    devDependencies:
+      '@types/node':
+        specifier: 24.0.0
+        version: 24.0.0
+      '@vercel/config':
+        specifier: ^0.5.1
+        version: 0.5.1
+      typescript:
+        specifier: 7.1.2
+        version: 7.1.2
+      vite:
+        specifier: 8.4.6
+        version: 8.4.6(@types/node@24.0.0)(esbuild@0.27.0)(tsx@4.19.2)
+      vitest:
+        specifier: 4.1.12
+        version: 4.1.12(@edge-runtime/vm@5.0.0)(@types/node@24.0.0)(jsdom@31.3.0)(vite@8.4.6(@types/node@24.0.0)(esbuild@0.27.0)(tsx@4.19.2))
+
   fixtures:
     devDependencies:
       '@epub/chapter':
@@ -994,6 +1016,18 @@ packages:
   '@vercel/drives@1.3.3':
     resolution: {integrity: sha512-5N0is2/xNfOOzFtKP2xNKj+wgjf8XLkl82d1ZBKRMeI305VqWJE/BoP7wPdGAFnkhPT3JAqySHW8aJCmswfhpg==}
     engines: {node: '>=22.19.0'}
+
+  '@vercel/functions@4.0.8':
+    resolution: {integrity: sha512-RsywMiyBhqSvBKWfxjUL6V+jiwWknMReBg6+rQQQU3zEsG8jEzDbHWGc5ZV5zQsCUDpqjhQa+FdoUI3A6k9Azw==}
+    engines: {node: '>= 22'}
+    peerDependencies:
+      '@aws-sdk/credential-provider-web-identity': '*'
+      ws: '>=8'
+    peerDependenciesMeta:
+      '@aws-sdk/credential-provider-web-identity':
+        optional: true
+      ws:
+        optional: true
 
   '@vercel/oidc@6.0.3':
     resolution: {integrity: sha512-fZ1vuZwhE7QKQgMJyyS4gb/cE8nWrQx1GdANKe6IoflYa0LwzC6PvUW2F3tWQkWMgKoEQ31ouZP6ZugBhKVsaA==}
@@ -2349,6 +2383,12 @@ snapshots:
       picocolors: 1.1.1
       undici: 8.14.1
       zod: 4.6.7
+
+  '@vercel/functions@4.0.8(ws@8.23.1)':
+    dependencies:
+      '@vercel/oidc': 6.0.8
+    optionalDependencies:
+      ws: 8.23.1
 
   '@vercel/oidc@6.0.3':
     dependencies:
