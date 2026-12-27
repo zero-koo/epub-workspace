@@ -69,7 +69,8 @@ export function codeOf(error: unknown): unknown {
   return error instanceof ConvexError ? (error.data as { code?: unknown } | null)?.code : undefined;
 }
 
-const hasEnded = (error: unknown) =>
+/** 끝났거나, 밀려났거나, 마감이 지난 작업이다. 아무것도 더 적지 않고 멈춘다. */
+export const hasEnded = (error: unknown) =>
   error instanceof JobEnded || codeOf(error) === "job-deadline-exceeded";
 
 /** 인자와 답의 타입은 `JobCalls` 가 지킨다. 답의 값이 `never` 라 어떤 함수의 답으로도 돌려줄 수 있다. */
@@ -93,6 +94,25 @@ function callsFor({ jobId, token, convexUrl }: JobRequest, signal: AbortSignal):
     return answer.value;
   };
   return { query: call("query"), mutation: call("mutation"), action: call("action") };
+}
+
+/** 함께 돌린다. 하나가 던지면 나머지를 신호로 멈추고, 모두 끝난 뒤에 처음의 오류를 던진다. */
+export async function runTogether(
+  signal: AbortSignal,
+  tasks: ((signal: AbortSignal) => Promise<void>)[],
+): Promise<void> {
+  const failure = new AbortController();
+  const either = AbortSignal.any([signal, failure.signal]);
+  await Promise.all(
+    tasks.map(async (task) => {
+      try {
+        await task(either);
+      } catch (error) {
+        failure.abort(error);
+      }
+    }),
+  );
+  failure.signal.throwIfAborted();
 }
 
 /**

@@ -25,7 +25,7 @@ const fetch = createWorker({
     // 가져오기 티켓(epub-workspace#38)이 채운다.
     import: () => Promise.resolve(),
     export: createExporter({
-      validate: (epub) => validateInSandbox(epub, { snapshotId, waitUntil }),
+      validate: (epub, signal) => validateInSandbox(epub, { snapshotId, waitUntil, signal }),
     }),
   },
 });

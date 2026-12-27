@@ -1,3 +1,6 @@
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { png } from "@epub/backend/tests/sampleFiles.js";
 import { parseEpub } from "@epub/epub";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,9 +12,12 @@ const show = (src: string) => ({
 });
 const failedToRun = { status: "failed-to-run", issues: [], omittedIssues: 0 };
 
+let folder: string;
 let logged: string[];
 
-beforeEach(() => {
+beforeEach(async () => {
+  folder = await mkdtemp(join(tmpdir(), "export-test-"));
+  vi.stubEnv("TMPDIR", folder);
   logged = [];
   const keep = (line: string) => {
     logged.push(line);
@@ -19,10 +25,15 @@ beforeEach(() => {
   vi.spyOn(console, "info").mockImplementation(keep);
   vi.spyOn(console, "error").mockImplementation(keep);
 });
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+  const left = await readdir(folder);
+  await rm(folder, { recursive: true });
+  if (left.length > 0) {
+    throw new Error("작업자가 임시 파일을 남겼다");
+  }
 });
 
 const entries = (event: string) =>
@@ -89,6 +100,19 @@ describe("검증", () => {
     expect(world.validator).toHaveBeenCalledTimes(2);
   });
 
+  it("epubcheck 의 답을 적지 못해도 책을 낸다", async () => {
+    const world = await setUp();
+    world.hooks.onCall = (path) =>
+      path === "exportJob:saveValidation"
+        ? Promise.reject(new TypeError("fetch failed"))
+        : Promise.resolve();
+    await world.addChapter("1화", say("본문"));
+    expect((await world.runExport()).progress).toMatchObject({
+      ...{ status: "done", hasFile: true, validation: failedToRun },
+    });
+    expect(entries("validation.failed")).toMatchObject([{ status: "not-saved" }]);
+  });
+
   it("검증할 시간이 남지 않았으면 돌리지 않고 책을 낸다", async () => {
     const world = await setUp();
     world.hooks.editRequest = (job) => ({ ...job, deadlineAt: Date.now() + 100_000 });
@@ -151,6 +175,42 @@ describe("실패", () => {
     },
   );
 
+  it("작업의 시간이 다 된 것은 에셋 탓으로 적지 않는다", async () => {
+    const world = await setUp();
+    world.hooks.editRequest = (job) => ({ ...job, deadlineAt: Date.now() + 500 });
+    world.hooks.onDownload = hang;
+    await world.addChapter("1화", show(await world.addAsset("image", "image/png", png)));
+    expect((await world.runExport()).progress).toMatchObject({ error: "worker-failed" });
+  });
+
+  it("올리기가 멈추면 시간 제한에 걸려 실패로 끝난다", async () => {
+    const world = await setUp();
+    world.hooks.editRequest = (job) => ({ ...job, deadlineAt: Date.now() + 500 });
+    world.hooks.onUpload = hang;
+    await world.addChapter("1화", say("본문"));
+    expect((await world.runExport()).progress).toMatchObject({ error: "worker-failed" });
+    expect(entries("job.failed")).toMatchObject([{ error: "TimeoutError" }]);
+  });
+
+  it("올리기가 거절되면 돌던 검증을 멈추고 더 돌리지 않는다", async () => {
+    const started = Promise.withResolvers<void>();
+    const world = await setUp({
+      validate: (_, signal) =>
+        new Promise((resolve) => {
+          signal.addEventListener("abort", () => resolve({ status: "timed-out" }));
+          started.resolve();
+        }),
+    });
+    world.hooks.onUpload = async () => {
+      await started.promise;
+      return new Response("거절", { status: 403 });
+    };
+    await world.addChapter("1화", say("본문"));
+    expect((await world.runExport()).progress).toMatchObject({ error: "worker-failed" });
+    expect(world.validator).toHaveBeenCalledTimes(1);
+    expect(entries("job.failed")).toMatchObject([{ error: "UploadRefused", code: "http-403" }]);
+  });
+
   it("에셋의 파일이 없으면 asset-unavailable 로 끝난다", async () => {
     const world = await setUp();
     const image = await world.addAsset("image", "image/png", png);
@@ -194,6 +254,8 @@ describe("실패", () => {
       await db.insert("ownerUsage", { ownerId: world.authorId, fileBytes: 5_000_000_000 });
     });
     expect((await world.runExport()).progress).toMatchObject({ error: "file-quota-exceeded" });
+    expect(world.called).not.toContain("exportJob:startValidation");
+    expect(entries("job.failed")).toMatchObject([{ code: "file-quota-exceeded" }]);
   });
 
   it("그 밖의 오류는 worker-failed 이고, 로그에 원고와 주소와 토큰이 남지 않는다", async () => {
@@ -257,6 +319,39 @@ it.each(["exportJob:readChapters", "exportJob:requestUpload", "exportJob:finish"
     expect(world.called).not.toContain("exportJob:fail");
   },
 );
+
+it("올리는 동안 밀려난 것을 알면 올리기를 멈춘다", async () => {
+  const world = await setUp();
+  await world.addChapter("1화", say("본문"));
+  const first = await world.begin();
+  const uploading = Promise.withResolvers<void>();
+  let stopped = 0;
+  world.hooks.onUpload = async (signal) => {
+    if (stopped > 0) {
+      return;
+    }
+    uploading.resolve();
+    await new Promise((_, reject) => {
+      signal?.addEventListener("abort", () => {
+        stopped += 1;
+        reject(signal.reason);
+      });
+    });
+  };
+  let second: typeof first | undefined;
+  world.hooks.onCall = async (path) => {
+    if (path === "exportJob:startValidation" && second === undefined) {
+      await uploading.promise;
+      second = await world.begin({ ...DEFAULTS, includeDrafts: true });
+    }
+  };
+  await world.settle();
+  await world.settle();
+  expect(stopped).toBe(1);
+  expect(await world.get(first)).toMatchObject({ status: "superseded" });
+  expect(await world.get(second!)).toMatchObject({ status: "done" });
+  expect(world.validator).toHaveBeenCalledTimes(1);
+});
 
 it("같은 요청이 두 번 와도 하나만 일한다", async () => {
   const world = await setUp();

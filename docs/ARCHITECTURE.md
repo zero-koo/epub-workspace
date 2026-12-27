@@ -101,7 +101,6 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 | `export-job` | Convex | 작업자가 부르는 내보내기 함수(§10.2). 파일은 `exportJob.ts` 다. 최근 5개만 남기는 일도 여기서 한다. |
 | `export-snapshot` | Convex | 시작한 시점의 책을 `exportParts` 에 적고 읽는 유일한 곳. 파일은 `lib/exportSnapshot.ts` 다. |
 | `chapter-ops` | Convex | 간격을 둔 위치로 순서 바꾸기, 초안 표시, 버전 기록 목록과 미리보기, 현재로 복원과 새 챕터로 복원, 분할 시 각주 무결성, `assets` 를 조회하는 `validateReferences(doc, projectId)`. 순서 바꾸기, 버전 기록, 복원은 `chapterOps.ts` 에, 만들기, 저장, 초안 표시, 지우기는 `chapters.ts` 에 있다. |
-| `job-access` | Convex | 작업 토큰 확인. `jobQuery`, `jobMutation`, `jobAction`, 작업의 프로젝트에 있는 문서만 주는 `getInJob`, 그리고 `jobAction` 이 부르는 단계를 선언하는 `internalJobMutation`(ADR-0021). 작업 토큰을 확인하는 유일한 곳. |
 | `toc` | Convex | 가져온 책의 목차(§5.1). 영구 삭제 말고 `tocs` 를 다루는 유일한 곳이고 파일은 `lib/toc.ts` 다. 가져오기는 `saveToc`, 내보내기는 `getToc` 와 `toFlatToc` 를 부른다. |
 | `worker` | Vercel | `apps/worker`. Convex 가 부르는 주소(§7.1). 비밀, 경로, 메서드, 본문을 차례로 확인하고 202 로 답한 뒤 `import` 나 `export` 처리기를 돌린다. 처리기가 던진 예외는 여기서 끝난다. |
 | `worker/job` | Vercel | `apps/worker/src/job.ts`. 가져오기와 내보내기의 공통 부분. `runJob` 이 작업을 잡고, 끝났다는 답을 들으면 멈추고, 280초에 신호로 멈춘 뒤 실패를 적는다(§7.1). 작업자에서 Convex 를 부르는 유일한 곳이다. 함수의 이름과 모양은 `packages/backend` 의 타입만 가져와 맞춘다. |
@@ -268,7 +267,7 @@ auditLog                                       -- 추가만 하는 운영 감사
 ```
 
 - **배열과 크기.** Convex 배열은 8 192개, 문서는 1 MiB 까지다. 내보내기를 시작한 시점의 책은 한 문서에 들어가지 않을 수 있어 `exportParts` 에 나눠 담는다. 챕터 제목이 모두 상한(300자)이면 1 000개만으로 1 MiB 를 넘는다. 조각을 모두 더해 4 MB 까지 받고 넘으면 `export-too-large` 로 거절한다(§10.3). `issues` 와 `warnings` 는 500개까지만 저장하고 넘친 수를 `omittedIssues` 와 `omittedWarnings` 에 적는다. `issues` 는 심각한 것부터 남긴다. 순서대로 자르면 경고 뒤의 오류가 빠져 캐시에서 통과로 읽힌다. 문구는 500자, 경로는 150자에서 잘라 500개가 모두 길어도 1 MiB 를 넘지 않는다.
-- **목록의 크기.** 제목과 메타데이터에는 글자 상한이 있다(`docs/REQUIREMENTS.md` §7.2). 모든 글자가 4바이트일 때 프로젝트는 70 489바이트, 챕터는 1 342바이트다. 프로젝트와 휴지통 목록의 200개는 약 14.1 MB, 챕터 목록의 8 192개는 약 11.0 MB 라 한 트랜잭션의 읽기 한도와 함수의 반환 한도(16 MiB, 약 16.8 MB) 안에 든다. 2026-12-26 로컬 Convex 백엔드에서 프로젝트를 이보다 큰 77 469바이트로, 챕터를 1 342바이트로 채워 세 목록이 돌아오는 것을 확인했다. 가져오기도 `lib/bookFields.ts` 로 같은 상한을 지켜야 이 셈이 맞다. 그때 상한을 넘는 책을 자를지 거절할지 정한다.
+- **목록의 크기.** 제목과 메타데이터에는 글자 상한이 있다(`docs/REQUIREMENTS.md` §7.2). 모든 글자가 4바이트일 때 프로젝트는 70 489바이트, 챕터는 1 342바이트다. 프로젝트와 휴지통 목록의 200개는 약 14.1 MB, 챕터 목록의 8 192개는 약 11.0 MB 라 한 트랜잭션의 읽기 한도와 함수의 반환 한도(16 MiB, 약 16.8 MB) 안에 든다. 2026-12-26 로컬 Convex 백엔드에서 프로젝트를 이보다 큰 77 469바이트로, 챕터를 1 342바이트로 채워 세 목록이 돌아오는 것을 확인했다. 가져오기도 `lib/bookFields.ts` 로 같은 상한을 지킨다. 넘는 필드는 거절하지 않고 줄이며 경고한다. 소개 하나가 길다고 책 전체를 막을 까닭이 없고, 원래 글은 보관한 원본 EPUB 에 있다. 언어 태그는 중간에서 자르면 다른 태그가 되므로 첫 부분만 남긴다.
 - **배열에 든 것의 모양.** `contributors` 는 `{ name, role }`, `issues` 는 `{ severity, code, message, path?, line?, column? }`, `warnings` 는 `{ code, message, chapterId?, location? }` 다. 에셋을 건너뛴 경고처럼 챕터가 없는 것도 있다.
 - **유일해야 하는 것**(챕터 위치, `fileId`, 하루 카운터, 진행 중인 가져오기의 해시)은 mutation 이 인덱스로 확인한다. mutation 은 직렬화 가능한 트랜잭션이라 두 요청이 경합하면 한쪽이 다시 돈다.
 - **챕터 순서.** 옮기면 앞뒤 챕터의 위치 가운데 값을 적어 그 챕터의 행만 고친다. 맨 앞과 맨 끝은 1024 를 빼거나 더한다. 같은 자리에 50번쯤 끼워 소수로도 자리가 없으면, 같은 mutation 이 그 자리 앞뒤로 500개씩을 고르게 다시 편다. 책 전체의 번호를 다시 매기지 않는 이유는 Convex 가 고치는 문서마다 조회를 하나로 세기 때문이다. 2026-12-27 로컬 Convex 백엔드에서 8 192개를 모두 고치는 mutation 은 조회 한도(4 096번)에 걸렸다. 제목이 모두 상한인 8 192개 책에서 간격이 다 찬 자리로 옮기는 것은 1 001개를 고치고 약 0.2초에 끝났다.
@@ -322,7 +321,7 @@ auditLog                                       -- 추가만 하는 운영 감사
 |---|---|---|
 | 올리기 주소 | 브라우저, 작업자 | `ownerAction` 또는 `jobAction`. mutation 이 한도를 확인하고 `reserved` 행을 만든 뒤 서명한다 |
 | 올리기, 읽기 | 브라우저, 작업자 | Blob 과 바로. 서명이 경로, 동작, 만료, 크기, 형식을 묶는다 |
-| 등록 | 브라우저, 작업자 | action 이 `head()` 로 크기와 ETag 를 확인한다. 브라우저가 올린 것은 앞 1 MB 를 읽어 형식도 본다. 작업자가 올린 것은 작업자가 만들 때 형식을 정한다 |
+| 등록 | 브라우저, 작업자 | action 이 `head()` 로 크기와 ETag 를 확인한다. 앞 1 MB 를 읽어 형식도 본다. 작업자가 올린 에셋도 같다. 신뢰할 수 없는 책을 여는 쪽이 말한 형식을 믿지 않는다 |
 | 읽기 주소 | 브라우저 | `assets.getUrls` 하나가 여러 에셋의 소유를 확인하고 15분 주소를 준다. 화면은 받은 지 10분이 지나면 새로 받는다 |
 | 지우기 | mutation, 예약 작업 | 행을 `deleting` 으로 바꾸고 Node action 이 지운다(§5.7) |
 
@@ -459,18 +458,27 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 ```text
 브라우저                     Convex                                   Vercel 작업자
 ────────                     ──────                                   ─────────────
-1. import.requestUpload  →   동시 가져오기·프로젝트 수·용량 한도 확인, 크기 ≤ 80 MB
+1. imports.requestUpload →   동시 가져오기·프로젝트 수·용량 한도 확인, 크기 ≤ 80 MB
    ({ byteSize, requestKey })  files(reserved), imports(awaiting-upload) 행 생성
                              { importId, 올리기 주소(10분) } 반환
 2. 주소로 .epub PUT ─────────────► Vercel Blob (경로·크기·형식·만료는 Blob 이 집행)
-3. import.begin(importId) →  head() 로 크기·ETag 확인, files → stored
+3. imports.begin(importId) → head() 로 크기·ETag 확인, files → stored
                              imports → pending, 마감 함수 예약
                              작업자 호출 action 예약          →       202 로 답하고 이어서 처리
 4. imports 행 구독       ←   status 갱신                      ←       단계마다 jobMutation
 5. done → 가져오기 보고서
 ```
 
-호출 action 이 작업 토큰을 만들어 해시를 적고, 원문을 작업자에게 보낸다. 요청은 `POST {WORKER_URL}/jobs/{import|export}`, `Authorization: Bearer {WORKER_SECRET}`, 본문은 `{ jobId, token, deadlineAt, convexUrl }` 이고 202 만 받은 것으로 본다. 30초 안에 답이 없거나 리다이렉트로 답해도 실패다. 원본 EPUB 의 읽기 주소는 본문에 없고, 작업자가 작업을 잡은 뒤 `jobAction` 으로 받는다. 두 환경 변수 가운데 하나라도 없으면 부르지 않고 `worker-not-configured` 로 끝낸다. `import.begin` 을 다시 부르면 `awaiting-upload` 가 아닌 가져오기는 지금 상태를 그대로 돌려준다. 호출이 실패하면 action 이 같은 토큰으로 한 번 더 부르고, 그래도 안 되면 `failed`(`worker-unreachable`)로 바꾼다. 답만 잃고 작업자가 이미 잡은 작업은 그대로 둔다. 작업자는 먼저 `jobMutation` 하나로 작업을 잡는다. `pending` 을 `parsing` 으로(내보내기는 `packaging` 으로) 바꾼 쪽만 일하고, 나머지는 "끝남"이라는 답을 받고 멈춘다. 그래서 두 번 불려도 하나만 일한다.
+호출 action 이 작업 토큰을 만들어 해시를 적고, 원문을 작업자에게 보낸다. 요청은 `POST {WORKER_URL}/jobs/{import|export}`, `Authorization: Bearer {WORKER_SECRET}`, 본문은 `{ jobId, token, deadlineAt, convexUrl }` 이고 202 만 받은 것으로 본다. 30초 안에 답이 없거나 리다이렉트로 답해도 실패다. 원본 EPUB 의 읽기 주소는 본문에 없고, 작업자가 작업을 잡은 뒤 `jobAction` 으로 받는다. 두 환경 변수 가운데 하나라도 없으면 부르지 않고 `worker-not-configured` 로 끝낸다. `imports.begin` 을 다시 부르면 `awaiting-upload` 가 아닌 가져오기는 지금 상태를 그대로 돌려준다. 호출이 실패하면 action 이 같은 토큰으로 한 번 더 부르고, 그래도 안 되면 `failed`(`worker-unreachable`)로 바꾼다. 답만 잃고 작업자가 이미 잡은 작업은 그대로 둔다. 작업자는 먼저 `jobMutation` 하나로 작업을 잡는다. `pending` 을 `parsing` 으로(내보내기는 `packaging` 으로) 바꾼 쪽만 일하고, 나머지는 "끝남"이라는 답을 받고 멈춘다. 그래서 두 번 불려도 하나만 일한다.
+
+**사라진 호출은 다시 부른다.** action 은 도중에 죽어도 Convex 가 다시 돌리지 않는다. 배포의 초당 쓰기 한도에 걸려 해시를 적는 mutation 이 예외로 끝날 때도 그렇다(§10.3). 그래서 mutation `jobs.recallIfLost` 를 두 곳에서 함께 예약한다.
+
+| 예약하는 때 | 확인하는 때 | 찾는 것 |
+|---|---|---|
+| 호출 action 을 예약할 때 | 20초 뒤 | 해시를 적기 전에 사라진 호출 |
+| 해시를 적을 때(같은 트랜잭션) | 75초 뒤 | 해시를 적은 뒤에 사라진 호출, 202 로 답하고 작업을 잡지 않은 작업자 |
+
+확인할 때 작업이 아직 `pending` 이고 해시가 예약할 때와 같으면 새 토큰으로 다시 부른다. 처음 부른 것까지 네 번이고, 네 번째도 사라지면 `failed`(`worker-never-claimed`)로 바꾼다. 해시는 작업이 `pending` 이고 예약할 때 본 해시가 그대로일 때만 바꾼다. 그래서 이미 잡은 작업자의 토큰은 그대로이고, 늦게 시작한 앞의 호출은 새 호출을 덮지 못한다. 토큰이 바뀐 뒤 늦게 온 작업자는 `invalid-job-token` 을 받고 일하지 않는다. 늦게 실패한 앞의 호출도 제 해시가 행에 없으면 작업을 실패로 바꾸지 않는다. 75초는 한 토큰으로 두 번 부르는 60초보다 길다. 마감은 늦추지 않으므로 다시 부른 작업자는 그만큼 짧게 쓴다. 예약 인자에는 해시만 있고 토큰은 없다. 예약한 mutation 은 쓰기 한도에 걸려도 Convex 가 다시 돌린다. 2026-12-27 로컬 백엔드에서 두 번째 호출까지 한도에 걸려 죽게 하자, 시작하고 41초 뒤에 세 번째 호출이 작업자에게 닿았다.
 
 작업자는 이렇게 답한다.
 
@@ -489,9 +497,12 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 - **시간 제한.** 함수가 300초에 죽으므로 280초나 작업의 마감 가운데 이른 때에 `signal` 을 중단한다. 처리기는 오래 걸리는 일에 모두 이 신호를 건다. Convex 를 한 번 부르는 데는 60초까지 기다린다. 신호가 중단된 뒤에도 실패는 따로 10초를 두고 적는다.
 - **잡았는지 모르는 채 난 오류**에는 실패를 적지 않는다. 같은 요청을 받은 다른 쪽이 일하고 있을 수 있다. 아무도 잡지 못했으면 마감에 끝난다.
 
-- **마감은 시작하고 15분 뒤다.** Vercel Pro 의 800초에 호출 두 번(60초)을 더한 것보다 길고, 진행 중인 내보내기가 읽는 버전을 지키는 1시간보다 짧다(ADR-0023). 넘기면 `deadline-exceeded` 로 끝난다.
-- **올리기가 실패하면** 화면이 `import.cancel` 을 부른다. `awaiting-upload` 인 가져오기를 `failed` 로, 파일을 `deleting` 으로 바꾼다. 부르지 못하고 탭이 닫히면 버려진 업로드 정리가 약 2시간 안에 같은 일을 한다.
-- **`import.begin` 의 확인이 실패하면** 같은 길로 끝낸다. 파일이 아직 없을 때만 `awaiting-upload` 로 두고 다시 올리라고 답한다.
+- **마감은 시작하고 15분 뒤다.** 한 번에 닿은 작업에는 Vercel Pro 의 800초에 호출 두 번(60초)을 더한 것보다 길고, 진행 중인 내보내기가 읽는 버전을 지키는 1시간보다 짧다(ADR-0023). 넘기면 `deadline-exceeded` 로 끝난다.
+- **올리기가 실패하면** 화면이 `imports.cancel` 을 부른다. `awaiting-upload` 인 가져오기를 `failed` 로, 파일을 `deleting` 으로 바꾼다. 부르지 못하고 탭이 닫히면 버려진 업로드 정리가 약 2시간 안에 같은 일을 한다.
+- **`imports.begin` 의 확인이 실패하면** 같은 길로 끝낸다. 파일이 아직 없을 때만 `awaiting-upload` 로 두고 다시 올리라고 답한다.
+- **화면이 받는 답.** `imports.requestUpload` 는 `{ importId, uploadUrl }` 이고, 이미 시작한 요청 키면 `uploadUrl` 이 `null` 이다. `imports.begin` 과 `imports.cancel` 은 지금 상태를 준다. 시작한 가져오기는 취소되지 않고 그 상태를 그대로 돌려준다. 아직 올리지 않았으면 `begin` 이 `file-not-uploaded` 예외다. 빈 파일과 80 MB 를 넘는 파일은 `failed`(`file-empty`, `file-too-large`)로 끝난다.
+- **진행 조회**는 `imports.get` 이다. `{ progress, warnings, omittedWarnings }` 를 준다. 토큰 해시와 마감은 빼고, `projectId` 는 `done` 일 때만 준다.
+- **시작할 때의 오류 코드**는 `import-limit-reached`(동시 3), `project-limit-reached`(20), `file-quota-exceeded`(5 GB), `file-too-large`(80 MB), `invalid-file-size`, `invalid-request-key`(빈 값이거나 100자 초과)다.
 - **프로젝트 수 한도**는 활성 프로젝트와 진행 중인 가져오기를 더해 센다. 새로 만들기, 되살리기, 가져오기 시작이 같은 도우미로 센다. 그래서 드러낼 때 한도를 넘지 않는다.
 
 ### 7.2 서버 단계
@@ -503,9 +514,40 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 | 1 | **아카이브 스트림 열기** | 원본을 서명 주소로 읽으며 sha256 을 계산하고, ETag 가 등록한 값과 같은지 보고, 해시를 `jobMutation` 으로 적는다(§7.4). 그 다음 스트림으로 압축을 풀며 세 상한 집행. 압축 해제 합계 ≤ 200 MB, 항목별 압축률 ≤ 100배(1 MB 이하로 풀리는 항목은 보지 않음), 항목 수 ≤ 10 000. 정규화한 경로가 아카이브 루트를 벗어나는 항목 거절. `mimetype` 항목과 `container.xml` 검사. | 하드 실패(ETag 불일치, ZIP 폭탄, 경로 탈출, 잘못된 container). |
 | 2 | **패키지 읽기** | OPF 를 `node-xml-adapter` 로 파싱. `META-INF/encryption.xml` 에 난독화가 아닌 알고리즘이 있으면 "DRM-protected, cannot import" 하드 실패(ADR-0016). `remote-resources` 속성을 가진 매니페스트 항목 거절. 세로쓰기 거절. EPUB 2 → 3 변환(§7.3). | 하드 실패. |
 | 3 | **챕터 변환** | 스파인의 XHTML 마다 `chapter-codec`(`node-xml-adapter`)으로 ProseMirror JSON 변환. 손실 노드는 `paragraph` 로 낮추고 경고. 미디어 오버레이, 고정 레이아웃 메타데이터, 스크립트 내용은 경고와 함께 제거. 변환 뒤 챕터마다 `validateShape(doc)`. | 챕터별 소프트 실패. |
-| 4 | **에셋 저장** | 프로젝트를 `importing` 으로 만든다. `encryption.xml` 이 선언하면 IDPF·Adobe 폰트 난독화 해제. SVG 는 DOMPurify `USE_PROFILES: { svg: true, svgFilters: true }` 로 정화. `jobAction` 에서 한 번에 100개까지 올리기 주소를 받아 Blob 에 올린다. 등록도 `jobAction` 이다. `head()` 로 확인한 뒤 mutation 이 파일을 `stored` 로 바꾸며 `assets` 행을 만든다. 지원하지 않는 MIME 은 건너뛰고 경고. | 에셋별 소프트 실패. |
+| 4 | **에셋 저장** | 프로젝트를 `importing` 으로 만든다. `encryption.xml` 이 선언하면 IDPF·Adobe 폰트 난독화 해제. SVG 는 DOMPurify `USE_PROFILES: { svg: true, svgFilters: true }` 로 정화. `jobAction` 에서 한 번에 50개까지 올리기 주소를 받아 Blob 에 올린다. 등록도 `jobAction` 이다. `head()` 로 확인한 뒤 mutation 이 파일을 `stored` 로 바꾸며 `assets` 행을 만든다. 지원하지 않는 MIME 은 건너뛰고 경고. | 에셋별 소프트 실패. |
 | 5 | **챕터 저장** | 챕터를 여러 `jobMutation` 으로 나눠 쓴다. 한 번에 약 2 MB 까지. 버전의 출처는 `import` 다. mutation 마다 `validateShape` 와 `validateReferences` 를 다시 돌고, 현재 본문과 `import` 버전 두 곳의 이미지 참조를 함께 적는다. | 하드 실패. |
 | 6 | **드러내기** | mutation 하나가 원본 EPUB 을 `source-epub` 에셋으로 붙이고, 표지가 있으면 `coverAssetId` 와 표지 참조를 적고, 프로젝트를 `active` 로, 가져오기를 `done` 으로 바꾼다. | 하드 실패. |
+
+**작업자가 부르는 함수.** `jobs.claim` 말고는 모두 `importJob` 에 있다(`packages/backend/convex/importJob.ts`). 모든 호출에 `{ jobId, token }` 을 함께 넣는다. 답은 `{ ended: false, value }` 이거나 `{ ended: true }` 이고, 뒤의 것이면 아무 단계에서나 멈춘다(§5.2). 적힌 순서대로 부른다.
+
+| # | 함수 | 인자 | `value` 와 규칙 |
+|---|---|---|---|
+| 1 | `jobs.claim` (mutation) | 없음 | `null`. 작업을 잡는다 |
+| 2 | `getSource` (action) | 없음 | `{ url, etag, byteSize }`. 주소는 마감까지 듣는다 |
+| 3 | `recordHash` (mutation) | `sha256`: 소문자 16진수 64자 | `null`. 같은 작가의 진행 중인 가져오기가 같은 파일이면 `duplicate` 로 바꾸고 「끝남」으로 답한다(§7.4) |
+| 4 | `createProject` (mutation) | `title`, `language`, `metadata`: `Book` 의 것 그대로 | `null`. 상태가 `persisting` 이 된다. 상한을 넘는 필드는 줄이고 경고한다 |
+| 5 | `requestAssetUploads` (action) | `uploads`: `{ kind, contentType, byteSize }` 를 **50개까지**. `kind` 는 `image`, `cover`, `font` | 순서대로 `{ fileId, uploadUrl }` 이나 `{ error }`. 주소는 마감까지 듣는다. `contentType` 과 같은 형식으로 PUT 한다. 오류는 `file-empty`, `file-too-large`, `file-type-not-allowed`. 작가의 저장 한도를 넘으면 묶음 전체가 `file-quota-exceeded` 예외다. 그 코드로 `fail` 을 부른다 |
+| 6 | `registerAssets` (action) | `fileIds`: 서로 다른 것 **50개까지** | 순서대로 `{ assetId }` 나 `{ error }`. 크기와 형식을 Blob 에서 확인한다(§8.1). 오류는 `file-not-uploaded`(다시 올리고 다시 부를 수 있다), `file-empty`, `file-too-large`, `file-type-mismatch`, `image-size-unknown`, `image-too-many-pixels`(거절하고 지운다), `file-not-reserved`(이미 지운 파일) |
+| 7 | `writeChapters` (mutation) | `first`: 첫 챕터의 번호(0부터), `chapters`: `{ title, doc }`. `doc` 은 본문의 JSON 글자 | `null`. 한 번에 **100챕터, `doc` 합계 UTF-8 2 000 000바이트, 챕터마다 센 이미지의 합 500장**까지. 책 전체는 8 192챕터까지 |
+| 8 | `writeToc` (mutation) | `entries`: `flattenToc(book.toc)` | `null`. 챕터를 모두 쓴 뒤 한 번. `Book.toc` 가 없으면 부르지 않는다 |
+| 9 | `finish` (mutation) | `chapterCount`, `coverAssetId?`, `warnings`: `{ code, chapter?, path?, count }`, `omittedWarnings` | `null`. 책을 드러낸다. `chapterCount` 가 저장된 수와 다르면 `wrong-import-step` 이다 |
+| - | `fail` (mutation) | `error`: 정해진 코드 | `null`. 책을 가져올 수 없을 때 어느 단계에서든 부른다 |
+
+- **다시 부르기.** 답을 잃으면 같은 인자로 다시 부른다. `writeChapters` 는 이미 쓴 번호를 지나가고, `registerAssets` 는 등록한 파일의 같은 id 를 준다. 거절된 파일의 이유는 두 번째부터 `file-not-reserved` 다. `requestAssetUploads` 는 부를 때마다 새 파일을 예약하고 용량을 잡는다. 쓰지 않은 예약은 정리가 지운다(§5.7). `finish` 와 `fail` 은 두 번째부터 「끝남」이다.
+- **`jobs.claim` 은 다시 부르지 않는다.** 두 번째부터 「끝남」이라 자기가 잡았는지 알 수 없다. 답을 잃으면 `getSource` 를 부르지 말고 멈춘다. 다른 호출이 잡았을 수 있다. 마감에 실패로 끝난다.
+- **올리기 주소는 한 번만 듣는다.** 덮어쓰기를 막아 두었다. PUT 의 답을 잃으면 다시 올리지 말고 `registerAssets` 로 확인한다. `file-not-uploaded` 면 같은 주소로 다시 올린다.
+- **마감이 지나면** `job-deadline-exceeded` 예외다. 멈추고 `fail` 도 부르지 않는다. Convex 가 스스로 실패로 끝낸다.
+- **쓰기 속도.** 배포 하나가 1초에 4 MiB 까지 쓴다. 넘으면 `ConvexError` 가 아닌 `TooManyWrites` 오류가 온다. 책 하나를 쉬지 않고 써도 걸린다. 작업자는 0.5초쯤 쉬고 같은 인자로 다시 부른다. 챕터는 한 번에 하나씩 순서대로 보낸다.
+- **이미지.** 챕터 문서의 `image.src` 는 `registerAssets` 가 준 id 로 바꿔 보낸다. 받지 못한 이미지는 작업자가 본문에서 빼고 대체 텍스트를 남기고 `asset-skipped` 로 알린다. 빼지 않으면 `image-not-found` 로 챕터를 쓰지 못한다.
+- **표지**는 `cover` 로 올린 에셋이다. 본문에도 나오면 같은 id 를 쓴다. 표지가 될 수 없는 형식(GIF, SVG)은 본문에 나올 때만 `image` 로 올리고, `coverAssetId` 를 비우고 `cover-skipped` 로 알린다.
+- **SVG** 는 `svg-sanitize` 의 출력을 그대로 올린다. 서버는 그 출력의 처음(`<?xml version="1.0" encoding="UTF-8"?>`, 줄바꿈, `<svg`)과 같은 것만 SVG 로 알아본다. 정화했다는 증명은 아니다. 정화는 작업자의 책임이다.
+- **챕터를 쓸 수 없으면** 그 호출은 아무것도 쓰지 않고 `{ code, chapter }` 를 던진다. `chapter` 는 0부터 센 번호다. 이미지의 `src` 는 파일 이름일 수 있어 담지 않는다.
+- **저장할 수 없는 목차는 버린다.** 저장하는 크기(§5.1)를 넘으면 `toc-too-large`, 모양이 틀리면 `toc-unusable` 경고를 남기고, 내보낼 때 챕터 제목으로 만든다. 목차 때문에 책을 거절하는 것보다 낫다. 8 192줄을 넘는 목차는 Convex 가 인자로 받지 않는다. 작업자가 `writeToc` 를 부르지 않고 `finish` 의 경고에 `toc-too-large` 를 넣는다.
+- **경고**의 `code` 는 `BookWarningCode` 와 위의 `cover-skipped`, `toc-too-large` 다. `chapter` 는 0부터 센 번호, `path` 는 챕터 문서 안의 자리다. 문구는 서버가 코드로 만든다(`lib/importWarnings.ts`). 원고 글자와 파일 이름이 들어올 자리가 없다. 500건을 넘는 것은 서버가 세므로 `Book` 의 경고와 `omittedWarnings` 를 그대로 넘긴다. 배열은 8 192개까지다.
+- **`fail` 의 코드**는 `lib/importErrors.ts` 에 있다. `EpubError` 의 코드는 그대로, `ZipError`, `OpfError`, `XmlError` 의 코드는 앞에 `zip-`, `opf-`, `xml-` 을 붙인다. 원본을 읽는 문제는 `source-changed`(ETag 가 다르다)와 `source-unreadable`, 상한은 `too-many-chapters` 와 `file-quota-exceeded`, 나머지는 모두 `internal-error` 다. 오류의 글은 보내지 않는다.
+- **작업자의 버그를 알리는 오류**는 `wrong-import-step`(단계를 건너뜀), `chapter-batch-too-large`, `too-many-files`, `file-repeated`, `invalid-file-size`, `invalid-cover`, `invalid-job-arguments`, `not-found` 다. 다시 불러도 같다.
+
+**잰 값**(2026-12-27, 로컬 Convex 백엔드, Apple silicon, 한 번씩, 벽시계). 챕터 1 000개(26 KB 씩)와 이미지 500장인 책은 잡기부터 드러내기까지 13.3초이고, `writeChapters` 14번은 중앙값 0.79초, 최대 1.7초다. 그 가운데 한 번은 쓰기 속도 한도에 걸려 다시 불렀다. 제목이 가장 긴 8 192챕터 책은 13.3초, `finish` 0.24초다. 이미지 500장을 한 번에 쓰는 챕터와 빈 문단으로만 채운 본문도 들어갔다. 트랜잭션 한도에 걸린 호출은 없었다. Blob 은 가짜였으므로 파일을 올리는 시간은 들어 있지 않다.
 
 하드 실패와 마감 초과는 같은 길을 간다. `imports.progress.status='failed'` 로 바꾸며 이유를 적고 `projectId` 를 비운다. `importing` 프로젝트가 있으면 `purging` 으로 바꾸고, 원본 파일을 `deleting` 으로 바꾼다. 작업자가 늦게 올린 파일도 `files` 행이 먼저 있으므로 같은 정리에 걸린다. 작가는 만들다 만 프로젝트를 보지 못한다.
 
@@ -552,16 +594,16 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 
 ### 7.4 중복 클릭과 재시도
 
-**두 번 누르기**는 요청 키가 막는다. 브라우저는 파일을 한 번 고를 때 `requestKey` 를 하나 만든다. 같은 키로 `import.requestUpload` 를 다시 부르면 새 행을 만들지 않고 앞의 `importId` 를 돌려준다. 아직 `awaiting-upload` 면 같은 파일의 올리기 주소도 새로 준다.
+**두 번 누르기**는 요청 키가 막는다. 브라우저는 파일을 한 번 고를 때 `requestKey` 를 하나 만든다. 같은 키로 `imports.requestUpload` 를 다시 부르면 새 행을 만들지 않고 앞의 `importId` 를 돌려준다. 아직 `awaiting-upload` 면 같은 파일의 올리기 주소도 새로 준다.
 
 **같은 파일을 따로 골라 올린 경우**는 가져오기 행이 둘 생기고 작업자의 첫 단계가 하나로 정리한다.
 
 - 해시는 작업자가 Blob 에서 읽은 바이트로 계산한다. 클라이언트가 보낸 값을 쓰지 않는다.
-- 작업자가 해시를 적는 mutation 이 같은 작가의 **진행 중인** 다른 가져오기에 같은 해시가 있는지 본다. 있으면 뒤에 온 가져오기를 `duplicate` 로 바꿔 `duplicateOf` 에 앞의 id 를 적고, 그 파일을 `deleting` 으로 바꾸고, 작업자에게 멈추라고 답한다. 아직 아무 내용도 쓰지 않은 때다.
+- 작업자가 해시를 적는 mutation 이 같은 작가의 **진행 중인** 다른 가져오기에 같은 해시가 있는지 본다. 진행 중인 것은 많아야 셋이라 상태로 찾는다. 있으면 뒤에 온 가져오기를 `duplicate` 로 바꿔 `duplicateOf` 에 앞의 id 를 적고, 그 파일을 `deleting` 으로 바꾸고, 작업자에게 멈추라고 답한다. 아직 아무 내용도 쓰지 않은 때다.
 - 화면은 `duplicateOf` 를 따라가 앞의 가져오기를 구독한다. 작가에게는 가져오기가 하나로 보인다. 밀려난 내보내기와 같은 방식이다(§10.3).
 - 확인과 기록이 한 mutation 이라 두 작업자가 동시에 와도 하나만 남는다.
 - 끝났거나 실패한 가져오기는 막지 않는다. 직렬화기 버그를 고친 뒤 같은 파일을 다시 가져올 수 있어야 한다(`docs/REQUIREMENTS.md` §5.3).
-- 같은 `importId` 로 `import.begin` 을 두 번 부르는 경우는 §7.1 이 막는다.
+- 같은 `importId` 로 `imports.begin` 을 두 번 부르는 경우는 §7.1 이 막는다.
 
 ### 7.5 원본 EPUB 보관
 
@@ -682,7 +724,7 @@ ProseMirror 변경 → 로컬 대기 문서 → 디바운스 800 ms 또는 마�
 **B 단계, 참조 검사 — `chapter-ops.validateReferences(doc, projectId)`(DB 조회).** `validateShape` 뒤에 돈다.
 
 - 모든 `image.src` 를 `normalizeId` 로 `assets` 의 id 인지 확인하고, 같은 프로젝트의 `image` 나 `cover` 인지 대조한다. 고아 참조는 거절.
-- 서로 다른 이미지는 본문 하나에 500장까지다. 앞 본문의 500장을 다른 500장으로 바꾸는 수동 저장이 조회 약 2 000번이고(2026-12-26 로컬 Convex 백엔드에서 잰 값) 쓰기는 많아야 약 2 500줄이다(계산값). 트랜잭션 한도는 조회 4 096번, 쓰기 16 000줄이다([Limits](https://docs.convex.dev/production/state/limits)). 가져오기가 챕터 여러 개를 한 mutation 에 쓸 때는 이미지 수를 합쳐 이 한도에 맞춘다.
+- 서로 다른 이미지는 본문 하나에 500장까지다. 앞 본문의 500장을 다른 500장으로 바꾸는 수동 저장이 조회 약 2 000번이고(2026-12-26 로컬 Convex 백엔드에서 잰 값) 쓰기는 많아야 약 2 500줄이다(계산값). 트랜잭션 한도는 조회 4 096번, 쓰기 16 000줄이다([Limits](https://docs.convex.dev/production/state/limits)). 가져오기가 챕터 여러 개를 한 mutation 에 쓸 때는 챕터마다 센 이미지의 합이 500장까지다(§7.2).
 - 가져오기에서는 에셋을 먼저 등록하고 챕터를 쓰는 `jobMutation` 안에서 돈다(§7.2).
 - `chapter.save` 에서는 저장 mutation 안에서 쓰기 전에 돈다. 실패하면 아무것도 쓰지 않고 고아 참조 목록을 구조화된 오류(`image-not-found`, `ids`)로 돌려준다. 오류는 로그에 남을 수 있어 `src` 마다 앞 64자까지만 담는다. 남의 것, 다른 프로젝트의 것, 없는 것을 구별하지 않는다.
 
@@ -755,10 +797,11 @@ Convex 에 저장하는 모든 본문은 두 단계를 통과한다. 모양 검�
 **작업자의 처리**(`apps/worker/src/export.ts`)
 
 - **임시 파일 하나.** 결과물을 `/tmp` 에 쓰면서 sha256 과 크기를 센다. 해시와 크기를 알아야 검증과 올리기를 시작할 수 있고, 둘이 같은 바이트를 따로 읽는다. 메모리에 두지 않는 까닭은 한 함수가 여러 작업을 함께 돌려, 메모리가 모자라면 남의 작업까지 죽기 때문이다. Vercel 의 `/tmp` 는 500 MB 다(§14 D22).
-- **올리기와 검증은 함께 한다.** 둘 다 끝나야 `finish` 를 부른다.
-- **시간 제한.** 에셋 하나를 다 읽는 데 30초다. 넘거나 Blob 이 거절하거나 에셋이 없으면 `asset-unavailable` 이다. 검증은 90초와 마무리 20초가 남았을 때만 시작한다. 검증이 늦는다고 다 만든 책을 잃지 않는다. 남지 않았으면 `failed-to-run` 으로 끝낸다.
+- **올리기와 검증은 함께 한다.** 둘 다 끝나야 `finish` 를 부른다. 한쪽이 실패하거나 밀려났다는 답을 들으면 다른 쪽도 신호로 멈추고, 둘 다 멈춘 뒤에 끝낸다. 올릴 주소는 그 전에 받는다. 저장 한도를 넘는 책이 하루 검증 횟수를 쓰지 않는다.
+- **시간 제한.** 에셋 하나를 다 읽는 데 30초다. 넘거나 Blob 이 거절하거나 에셋이 없으면 `asset-unavailable` 이다. 검증은 90초와 마무리 20초가 남았을 때만 시작한다. 남지 않았으면 `failed-to-run` 으로 끝낸다. 검증 결과를 적다가 연결이 끊겨도 같다. 검증 때문에 다 만든 책을 잃지 않는다.
 - **에셋의 순서**는 표지, 본문에 보이는 순서, 폰트다. 본문에도 표지에도 없는 이미지는 담지 않는다.
-@@MEASURED@@
+- **잰 값, 실제 배포**(2026-12-27, `epub-worker-dev` 와 개발 Convex, 한 번씩). 본문이 19 MB 인 1 000챕터 책은 작업자에서 22.8초 걸렸다. 읽기 5.0초, 만들기 1.1초, 검증 14.1초, 끝내기 1.0초이고 올리기 3.8초는 검증과 겹친다. 30초 예산에 약 7초가 남는다. 누른 때부터 화면이 완료를 볼 때까지는 23.9초다. 이미지, 표지, 루비, 각주, 폰트, 중첩 목차가 든 30챕터 책은 15.0초이고, 고치지 않고 다시 내보내면 검증 캐시를 써 4.5초다.
+- **잰 값, 메모리**(2026-12-27, Apple silicon, Node 26, 작업자만 별도 프로세스, Convex 와 Blob 은 가짜, epubcheck 제외). 최대 RSS 는 1 000챕터 책이 395~460 MB(3번), 1 MB 이미지 150장과 100챕터인 책이 245~250 MB(2번), 1.1 MB 이미지 400장과 1 000챕터인 444 MB 책이 410 MB(1번)다. 이미지가 늘어도 메모리는 따라 늘지 않고 2 GB 안이다. Vercel 안의 메모리는 재지 않았다.
 
 **`epub-build` 의 규칙**(`packages/epub` 의 `buildEpub`)
 
@@ -777,7 +820,7 @@ ADR-0011 의 요약.
 
 - **같은 요청의 기준**은 `(projectId, baseProjectVersion, options)` 다. `projectVersion` 은 챕터·메타데이터 저장마다 오른다(챕터의 `version` 과 별개).
 - **스냅샷.** `exports.begin` 이 한 트랜잭션에서 챕터 순서, 제목, 초안 표시, 현재 버전 id, 목차, 폰트를 적는다. 버전의 본문은 불변이라 도중에 저장해도 결과물에 영향이 없다. 메타데이터와 표지는 같은 순간의 값을 함께 적는다. 폰트는 에셋이 바로 지워지므로 파일의 id 까지 적는다.
-- **스냅샷의 크기.** 4 MB, 챕터 8 192개, 폰트 1 000개까지다. 넘으면 `export-too-large` 다. 트랜잭션 하나는 16 MiB 까지 쓰지만 무료 배포는 전체가 1초에 4 MiB 까지 쓴다. 2026-12-27 로컬 Convex 백엔드에서 제목이 모두 300자인 8 192챕터 책을 그대로 적자 시작은 됐지만(약 11 MB) 바로 뒤에 작업자를 부르는 action 이 `Too many writes per second` 로 죽었다. 작업은 마감까지 멈춰 있고 그동안 다른 작가의 저장도 거절된다. 제목이 모두 60자인 8 192챕터 책과 목차는 시작했고, 책 정보를 읽는 데 0.1초, 본문을 17번에 나눠 읽는 데 2.0초 걸렸다. 한 화 24 KB 인 1 000챕터 책의 본문 24 MB 는 7번에 1.3초다. 수동 저장의 메모가 길고 그런 챕터가 수천 개여도 같은 오류로 거절한다.
+- **스냅샷의 크기.** 4 MB, 챕터 8 192개, 폰트 1 000개까지다. 넘으면 `export-too-large` 다. 트랜잭션 하나는 16 MiB 까지 쓰지만 무료 배포는 전체가 1초에 4 MiB 까지 쓴다. 2026-12-27 로컬 Convex 백엔드에서 제목이 모두 300자인 8 192챕터 책을 그대로 적자 시작은 됐지만(약 11 MB) 바로 뒤에 작업자를 부르는 action 이 `Too many writes per second` 로 죽었다. 그때는 다시 부르지 않아(지금은 §7.1 처럼 다시 부른다) 작업이 마감까지 멈춰 있었고 그동안 다른 작가의 저장도 거절됐다. 제목이 모두 60자인 8 192챕터 책과 목차는 시작했고, 책 정보를 읽는 데 0.1초, 본문을 17번에 나눠 읽는 데 2.0초 걸렸다. 한 화 24 KB 인 1 000챕터 책의 본문 24 MB 는 7번에 1.3초다. 수동 저장의 메모가 길고 그런 챕터가 수천 개여도 같은 오류로 거절한다.
 - **프로젝트당 진행 중 하나.** 진행 중일 때 두 번째 `exports.begin` 이 오면
   - 같은 버전과 같은 옵션 → 기존 id 반환(새 작업 없음). 하루 횟수에 세지 않는다. 끝난 내보내기는 같은 버전이어도 다시 만든다. 파일이 지워졌거나 검증을 다시 하려는 것일 수 있다.
   - 다른 버전 또는 다른 옵션 → 같은 mutation 에서 앞의 것을 `'superseded'` 로 바꾸고 `supplantedBy` 에 새 id 를 적고 새 내보내기를 시작한다.
@@ -901,7 +944,7 @@ ADR-0011 의 요약.
 
 ## 13. 관측
 
-- **구조화 로그.** 작업자 함수와 Convex 함수가 작업 id, project id, user id, 소요 시간, 결과를 남긴다. Vercel 은 로그 드레인, Convex 는 로그 스트림(Pro 요금제)으로 앞으로 고를 관측 스택에 보낸다. 작업자는 `apps/worker/src/log.ts` 에서만 로그를 남기고, 오류는 이름만 적는다. 메시지에는 원고나 서명 주소가 들어 있을 수 있다. 사용자 입력 필드(`title`, 챕터 `title`, 파일 이름)는 로그 전에 CR/LF 를 지운다. 챕터 `doc` 내용은 로그·breadcrumb 에 들어가지 않는다. 어긋난 인자도 로그에 남지 않게 래퍼가 검사한다(§5.2). 그러지 않는 공개 함수가 있으면 감사 테스트가 실패한다. Convex Auth 가 만든 함수는 예외로 이름을 적어 둔다.
+- **구조화 로그.** 작업자 함수와 Convex 함수가 작업 id, project id, user id, 소요 시간, 결과를 남긴다. Vercel 은 로그 드레인, Convex 는 로그 스트림(Pro 요금제)으로 앞으로 고를 관측 스택에 보낸다. 작업자는 `apps/worker/src/log.ts` 에서만 로그를 남기고, 오류는 이름과 정해진 코드만 적는다. 메시지에는 원고나 서명 주소가 들어 있을 수 있다. 사용자 입력 필드(`title`, 챕터 `title`, 파일 이름)는 로그 전에 CR/LF 를 지운다. 챕터 `doc` 내용은 로그·breadcrumb 에 들어가지 않는다. 어긋난 인자도 로그에 남지 않게 래퍼가 검사한다(§5.2). 그러지 않는 공개 함수가 있으면 감사 테스트가 실패한다. Convex Auth 가 만든 함수는 예외로 이름을 적어 둔다.
 - **카운터와 타이머.**
   - 파이프라인: `import.duration`, `export.duration`, `epubcheck.duration`, `epubcheck.cache_hit_ratio`, `cleanup.deletions`(작업별), `files.delete_retries`, `files.delete_stuck`(10번 넘게 실패), `files.drift`(어긋남 점검)
   - 편집기: `chapter.save.stale_rate`(작가별), `autosave.queue_depth`, `idb_recovery_prompt.shown`
@@ -909,8 +952,8 @@ ADR-0011 의 요약.
   - 저장소: `files.bytes_per_project`(한도에 걸리기 전 증가 감지), Convex 데이터베이스 I/O 와 저장량, Blob 저장량과 고급 작업 수(Hobby 한도 감시), `assets.kind` 히스토그램
   - 품질: `import.warnings_by_code` 히스토그램(직렬화기 낮춤 지점 찾기), `epubcheck.errors_by_code` 히스토그램(픽스처 추가 근거)
   - 동시성: `export.superseded_rate`, `jobs.deadline_exceeded`
-  - 작업자: `job.finished`, `job.failed`(걸린 시간), `export.measured`(단계마다 걸린 시간, 크기, 챕터와 에셋 수), `validation.failed`(epubcheck 가 답하지 않은 이유와 Vercel 의 HTTP 상태)
-  - 작업자 호출: `jobs.worker_call_failed`(시도 번호와 HTTP 상태. 답이 없으면 0), `jobs.worker_not_configured`
+  - 작업자: `job.finished`, `job.failed`(걸린 시간, 오류의 이름, `ENOSPC` 나 `http-403` 같은 정해진 코드), `export.measured`(단계마다 걸린 시간, 크기, 챕터와 에셋 수), `validation.failed`(epubcheck 가 답하지 않은 이유와 Vercel 의 HTTP 상태, 답을 적지 못했으면 `not-saved`)
+  - 작업자 호출: `jobs.worker_call_failed`(시도 번호와 HTTP 상태. 답이 없으면 0), `jobs.worker_call_lost`(몇 번째 호출이 사라졌는지), `jobs.worker_not_configured`
 - **오늘의 epubcheck 실행 수**는 프로젝트별·작가별로 `validationRuns` 와 `usageDays` 에 남는다(상한 집행용).
 - **오류 추적**은 모든 소프트 실패 경로에 붙는다(예: `legacy-2.epub` 식 가져오기 경고가 퍼지는지). 오류에는 로그 대조용 작업 id 를 넣고 챕터 내용은 넣지 않는다.
 
@@ -943,7 +986,7 @@ MVP 가 안고 가는 부채다. 어느 것도 MVP 를 막지 않지만 출시 �
 | D19 | 가져오기 전 덮어쓰기 기록을 만드는 곳. | 가져오기는 언제나 새 프로젝트를 만들므로 MVP 에는 기존 챕터를 덮는 경로가 없다. 원 스펙의 용어와 값만 남아 있다. | 기존 프로젝트로 가져오는 기능을 넣을 때. 넣지 않기로 하면 용어와 값을 뺀다. |
 | D20 | Blob 토큰 교체 런북. | 토큰은 Convex 환경 변수 한 곳에만 있다. | 토큰 유출이 의심될 때. 출시 전에 쓴다. 교체하는 동안 서명이 실패하는 시간을 잰다. |
 | D21 | 내보낸 책에서 폰트가 쓰이지 않는다. 파일만 들어간다. | 어느 글에 어느 폰트를 쓸지 책 모델에도 편집기에도 없다. 임의로 본문에 씌우면 장식용 폰트가 본문이 될 수 있다. | 작가가 올린 폰트로 읽히기를 기대할 때. 폰트를 고르는 자리를 정하고, 미리보기와 `epub-build` 가 같은 `@font-face` 를 쓰게 한다. |
-| D22 | 약 500 MB 를 넘는 책은 내보낼 수 없다. Vercel 함수의 `/tmp` 가 500 MB 다([Runtimes](https://vercel.com/docs/functions/runtimes)). 같은 함수에서 함께 도는 내보내기가 나눠 쓴다. | 1 000화 책의 본문은 EPUB 으로 몇 MB 다. 10 MB 이미지가 50장쯤 있어야 닿는다. 넘으면 `worker-failed` 로 끝나고 다른 작업은 이어진다. | `worker-failed` 로 끝난 이미지 많은 책이 나올 때. 만들면서 바로 올리려면 크기를 먼저 알아야 하므로 두 번 만든다. |
+| D22 | 약 500 MB 를 넘는 책은 내보낼 수 없다. Vercel 함수의 `/tmp` 가 500 MB 다([Runtimes](https://vercel.com/docs/functions/runtimes)). 같은 함수에서 함께 도는 내보내기가 나눠 쓴다. | 1 000화 책의 본문은 EPUB 으로 몇 MB 다. 10 MB 이미지가 50장쯤 있어야 닿는다. 넘으면 `worker-failed` 로 끝난다. 그때 같은 함수에서 파일을 쓰던 다른 내보내기도 함께 실패할 수 있다. | 작업자의 `job.failed` 에 `ENOSPC` 가 보일 때. 만들면서 바로 올리려면 크기를 먼저 알아야 하므로 두 번 만든다. |
 
 ---
 

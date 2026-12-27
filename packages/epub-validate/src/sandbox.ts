@@ -42,6 +42,8 @@ export interface SandboxOptions {
   snapshotId: string;
   /** 응답한 뒤에도 끝까지 돌려야 하는 일을 받는다. Sandbox 를 멈추는 데 약 5초가 걸린다. */
   waitUntil: (work: Promise<unknown>) => void;
+  /** 결과가 필요 없어지면 중단한다. 실행 실패로 끝나고 Sandbox 를 멈춘다. */
+  signal?: AbortSignal;
 }
 
 class SetupError extends Error {
@@ -60,9 +62,10 @@ class SetupError extends Error {
  */
 export async function validateInSandbox(
   epub: () => AsyncIterable<Uint8Array>,
-  { snapshotId, waitUntil }: SandboxOptions,
+  { snapshotId, waitUntil, signal: caller }: SandboxOptions,
 ): Promise<SandboxOutcome> {
-  const signal = AbortSignal.timeout(SANDBOX_MS);
+  const timeout = AbortSignal.timeout(SANDBOX_MS);
+  const signal = caller === undefined ? timeout : AbortSignal.any([caller, timeout]);
   try {
     const sandbox = await Sandbox.create({
       ...MACHINE,

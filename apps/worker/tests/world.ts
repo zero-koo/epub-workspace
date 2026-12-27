@@ -67,6 +67,7 @@ export async function setUp({ validate = passing, ...others }: Partial<ExporterO
   const hooks: {
     /** 답을 주면 Blob 대신 그것을 쓴다. */
     onDownload?: (signal: AbortSignal | null | undefined) => Promise<Response | undefined>;
+    onUpload?: (signal: AbortSignal | null | undefined) => Promise<Response | undefined>;
     /** 작업자가 백엔드를 부르기 직전. */
     onCall?: (path: string) => Promise<void>;
     editRequest?: (job: JobRequest) => JobRequest;
@@ -104,6 +105,14 @@ export async function setUp({ validate = passing, ...others }: Partial<ExporterO
   };
   const callBlob = async (url: string, init: RequestInit | undefined) => {
     if (init?.method === "PUT") {
+      const answer = await hooks.onUpload?.(init.signal);
+      if (answer !== undefined) {
+        return answer;
+      }
+      // 서명이 형식까지 묶는다.
+      if (!(init.body instanceof Blob && init.body.type === "application/epub+zip")) {
+        return new Response("형식이 다르다", { status: 403 });
+      }
       blob.upload(url, new Uint8Array(await new Response(init.body).arrayBuffer()));
       return new Response("{}");
     }
