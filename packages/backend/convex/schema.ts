@@ -103,7 +103,8 @@ export default defineSchema({
   })
     .index("by_chapter_and_version", ["chapterId", "version"])
     .index("by_project_and_superseded_at", ["projectId", "supersededAt"])
-    .index("by_source_and_superseded_at", ["source", "supersededAt"]),
+    .index("by_source_and_superseded_at", ["source", "supersededAt"])
+    .index("by_chapter_and_source_and_superseded_at", ["chapterId", "source", "supersededAt"]),
 
   // 고치지 않고 새로 만든다.
   chapterBodies: defineTable({
@@ -173,7 +174,11 @@ export default defineSchema({
       }),
       v.object({ status: v.literal("done"), finishedAt: v.number() }),
       v.object({ status: v.literal("failed"), finishedAt: v.number(), error: v.string() }),
-      v.object({ status: v.literal("duplicate"), duplicateOf: v.id("imports") }),
+      v.object({
+        status: v.literal("duplicate"),
+        finishedAt: v.number(),
+        duplicateOf: v.id("imports"),
+      }),
     ),
     warnings: v.array(importWarningValidator),
     omittedWarnings: v.number(),

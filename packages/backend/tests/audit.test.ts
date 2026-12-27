@@ -2,6 +2,7 @@
 
 import { mutationGeneric, queryGeneric } from "convex/server";
 import { describe, expect, it } from "vitest";
+import { jobMutation } from "../convex/jobAccess.js";
 import { ownerQuery } from "../convex/owner.js";
 import { audit, type BackendFile, backendFiles } from "./audit.js";
 import { unwrappedFunctions, wrapperFiles } from "./audit-exceptions.js";
@@ -11,7 +12,7 @@ const define = { args: {}, handler: () => null };
 /** 파일 하나만 감사한다. */
 const auditWith = (file: Partial<BackendFile> & { source: string }, allowed: string[] = []) =>
   audit([{ path: "notes.ts", module: {}, ...file }], {
-    wrapperFiles: ["owner.ts"],
+    wrapperFiles: ["jobAccess.ts", "owner.ts"],
     unwrappedFunctions: allowed,
   });
 
@@ -32,6 +33,13 @@ describe("백엔드 감사", () => {
     expect(auditWith({ source, module: { list: ownerQuery(define) } })).toEqual([]);
   });
 
+  it("작업 래퍼로 선언한 공개 함수도 지나간다", () => {
+    const source = `import { jobMutation } from "./jobAccess.js";
+      export const write = jobMutation({ args: {}, handler: () => null });`;
+
+    expect(auditWith({ source, module: { write: jobMutation(define) } })).toEqual([]);
+  });
+
   it("하위 폴더의 파일도 래퍼를 알아본다", () => {
     const source = `import { ownerQuery as read } from "../owner.js";
       export const list = read({ args: {}, handler: () => null });`;
@@ -48,6 +56,19 @@ describe("래퍼 없이 선언한 공개 함수", () => {
       export const leak = query({ args: {}, handler: () => null });`;
 
     expect(auditWith({ source, module: { leak: queryGeneric(define) } })).toEqual([
+      "notes:leak: 래퍼 없이 선언한 공개 함수",
+      "notes.ts: 래퍼 파일 밖에서 공개 함수 빌더를 가져옴",
+    ]);
+  });
+
+  it("작업 함수 옆에 래퍼를 빠뜨린 함수가 있으면 그것만 실패한다", () => {
+    const source = `import { mutation } from "./_generated/server.js";
+      import { jobMutation } from "./jobAccess.js";
+      export const write = jobMutation({ args: {}, handler: () => null });
+      export const leak = mutation({ args: { jobId, token }, handler: () => null });`;
+    const module = { write: jobMutation(define), leak: mutationGeneric(define) };
+
+    expect(auditWith({ source, module })).toEqual([
       "notes:leak: 래퍼 없이 선언한 공개 함수",
       "notes.ts: 래퍼 파일 밖에서 공개 함수 빌더를 가져옴",
     ]);
