@@ -3,6 +3,7 @@ import { ComingSoon } from "../comingSoon.js";
 
 /** 부품 모음. 개발할 때만 열린다. */
 export const Route = createFileRoute("/dev/parts")({
+  staticData: { isPublic: true },
   beforeLoad: () => {
     if (!import.meta.env.DEV) {
       throw notFound();
