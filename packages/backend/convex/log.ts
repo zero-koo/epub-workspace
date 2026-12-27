@@ -9,6 +9,7 @@ export function record(
     | "files.drift"
     | "jobs.deadline_exceeded"
     | "jobs.worker_call_failed"
+    | "jobs.worker_call_lost"
     | "jobs.worker_not_configured",
   counts: Record<string, number>,
 ): void {
