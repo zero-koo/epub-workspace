@@ -105,7 +105,7 @@ describe("검증", () => {
     world.hooks.onCall = (path) =>
       path === "exportJob:saveValidation"
         ? Promise.reject(new TypeError("fetch failed"))
-        : Promise.resolve();
+        : Promise.resolve(undefined);
     await world.addChapter("1화", say("본문"));
     expect((await world.runExport()).progress).toMatchObject({
       ...{ status: "done", hasFile: true, validation: failedToRun },

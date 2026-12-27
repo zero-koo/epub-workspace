@@ -10,7 +10,7 @@ type JobEntry = { jobId: string; kind: JobKind } & (
   | { event: "job.finished"; ms: number }
   /** 단계마다 걸린 밀리초와 책의 크기. */
   | {
-      event: "export.measured";
+      event: "export.measured" | "import.measured";
       steps: Record<string, number>;
       byteSize: number;
       chapters: number;
