@@ -1,5 +1,5 @@
 // biome-ignore-all lint/correctness/noNodejsModules: 테스트를 돌리는 Node 에서만 돈다
-/** 브라우저 테스트가 쓰는 백엔드 전부. 모두 이 컴퓨터의 빈 포트에서 돌고 실제 클라우드에 닿지 않는다. */
+/** 브라우저 테스트가 쓰는 것 전부. 모두 이 컴퓨터에서 돌고 실제 클라우드에 닿지 않는다. */
 
 import { randomBytes } from "node:crypto";
 import { rmSync } from "node:fs";
@@ -9,6 +9,7 @@ import { join } from "node:path";
 import process from "node:process";
 import { startBlobServer } from "./blobServer.js";
 import { startConvexBackend } from "./convexBackend.js";
+import { startEditor } from "./editor.js";
 import { startWorker } from "./worker.js";
 
 export interface Stack {
@@ -19,7 +20,8 @@ export interface Stack {
   stop: () => Promise<void>;
 }
 
-export async function startStack(): Promise<Stack> {
+/** 편집기는 `origin` 에서, 나머지는 빈 포트에서 연다. */
+export async function startStack(origin: string): Promise<Stack> {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "signed-in-")));
   // 준비하는 도중에 Ctrl+C 로 끊으면 Playwright 가 `stop` 을 부르지 못한다. 띄운 프로세스는 `childProcess.ts` 가 끈다.
   const removeDir = () => rmSync(dir, { recursive: true, force: true });
@@ -44,18 +46,35 @@ export async function startStack(): Promise<Stack> {
     const convex = await startConvexBackend(convexDir);
     cleanups.push(convex.stop);
     const secret = randomBytes(32).toString("hex");
-    const starting = startWorker(workerDir, { convexUrl: convex.url, secret });
-    // 함수를 올리지 못해도 뜬 작업자를 끈다.
-    cleanups.push(async () => await (await starting).stop());
-    const [worker] = await Promise.all([starting, convex.pushFunctions()]);
+    const backend = { convexUrl: convex.url, blobOrigin: blob.origin };
+    const starting = {
+      worker: startWorker(workerDir, { convexUrl: convex.url, secret }),
+      stopEditor: startEditor(origin, backend),
+    };
+    cleanups.push(
+      whenStarted(starting.worker.then((running) => running.stop)),
+      whenStarted(starting.stopEditor),
+    );
+    const [worker] = await Promise.all([
+      starting.worker,
+      starting.stopEditor,
+      convex.pushFunctions(),
+    ]);
     await convex.setEnv({
       BLOB_READ_WRITE_TOKEN: blob.token,
+      SITE_URL: origin,
       WORKER_URL: worker.origin,
       WORKER_SECRET: secret,
     });
-    return { convexUrl: convex.url, adminKey: convex.adminKey, blobOrigin: blob.origin, stop };
+    return { ...backend, adminKey: convex.adminKey, stop };
   } catch (error) {
     await stop();
     throw error;
   }
 }
+
+/** 함께 띄우던 다른 것이 실패했을 때도, 뜨기를 기다려 끈다. 뜨지 못했으면 끌 것이 없다. */
+const whenStarted = (starting: Promise<() => Promise<void>>) => async () => {
+  const stop = await starting.catch(() => null);
+  await stop?.();
+};

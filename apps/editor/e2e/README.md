@@ -1,0 +1,56 @@
+# 브라우저 테스트
+
+```sh
+pnpm install
+pnpm --filter @epub/editor test:browser
+```
+
+두 번째 명령 하나가 나머지를 모두 준비한다. 계정과 `.env` 가 필요 없고, 처음에만 브라우저와 로컬 Convex 백엔드(약 60 MB)를 받는다. 받은 백엔드는 sha256 을 확인해 `apps/editor/.convex/` 에 둔다.
+
+파일이나 브라우저를 고르려면 뒤에 붙인다: `pnpm --filter @epub/editor test:browser signed-in --project=webkit`. 다른 워크트리의 테스트와 함께 돌리려면 `E2E_PORT=4174` 처럼 편집기의 포트를 다르게 준다. 나머지는 빈 포트를 쓴다.
+
+## 도는 것
+
+`support/globalSetup.ts` 가 한 번 띄우고 끝나면 끈다. 실제 Convex, Vercel, Blob 에는 닿지 않는다. 띄우는 프로세스에 개발자의 환경 변수와 홈 폴더를 물려주지 않는다.
+
+| 것 | 진짜와 다른 점 |
+|---|---|
+| 편집기 | 배포하는 것과 같은 빌드다. 셸의 CSP 에서 Blob 의 출처만 가짜 Blob 으로 바꾼다 |
+| Convex | 이 컴퓨터에서 도는 백엔드다. 함수를 임시 폴더에 옮기고 `blobStore.ts` 만 `support/stack/functions/blobStore.ts` 로 바꿔 올린다 |
+| Blob | `support/stack/blobServer.ts`. 만료, 크기, 덮어쓰기 금지, 헤더는 실제 저장소에서 본 대로 답한다(ADR-0020) |
+| 작업자 | 배포하는 것과 같은 묶음을 Node 로 띄운다 |
+
+- **epubcheck 는 돌지 않는다.** Sandbox 가 없어 내보내기의 검증은 언제나 `failed-to-run`(「검사하지 못함」)으로 끝난다.
+- **SVG 는 올릴 수 없다.** 작업자가 실제 Blob 의 주소만 받는다(`apps/worker/src/request.ts`). SVG 정화는 `packages/backend/scripts/verify-live.ts` 가 본다.
+
+## 테스트 쓰기
+
+`it` 을 `./support/it.js` 에서 가져오면 `page` 가 새 작가로 로그인해 있다. 로그인하지 않은 화면은 `@playwright/test` 의 것을 그대로 쓴다.
+
+```ts
+import { expect } from "@playwright/test";
+import { paragraphs, seedBook } from "./support/books.js";
+import { it } from "./support/it.js";
+
+it("챕터를 연다", async ({ page, author }) => {
+  const { projectId, chapterIds } = await seedBook(author, {
+    chapters: [{ title: "1화", doc: paragraphs("첫 문단", "둘째 문단") }],
+  });
+  await page.goto(`/books/${projectId}/chapters/${chapterIds[0]}`);
+});
+```
+
+| 하려는 일 | 쓰는 것 |
+|---|---|
+| 두 번째 작가, 그 작가의 브라우저 | `stranger`, `openAs(stranger)` |
+| 책과 챕터 심기 | `seedBook(author, { title, chapters })` |
+| 이미지와 표지 심기 | `seedImage(author, projectId, { kind })` |
+| 그 밖의 준비 | `author.convex` 로 공개 함수를 부른다 |
+| 네트워크 끊기 | `controlNetwork(context)` 를 페이지를 열기 전에 부르고 `cut()`, `restore()`. `context.setOffline` 은 이미 열린 WebSocket 을 끊지 않아 Convex 의 구독이 산다 |
+| 두 화면색에서 axe | `expectAccessible(page)` |
+| 폭 세 가지(1280, 768, 320) | `atEachWidth(page, async (width) => { … })` |
+| 화면 없이 브라우저에서 함수 부르기 | `browserConvex(page, stack.convexUrl)` |
+
+테스트마다 작가가 다르므로 나란히 돌아도 섞이지 않는다. 로그인은 `packages/backend/scripts/verify-live.ts` 처럼 관리자 키로 세션을 만드는 것이고, 배포되는 함수에는 테스트용 로그인이 없다.
+
+도우미는 `support/` 에만 둔다.

@@ -5,12 +5,12 @@
  * 버전을 올릴 때는 https://github.com/convex/convex-backend/releases 에 적힌 sha256 으로 바꾼다.
  */
 
-import { execFile } from "node:child_process";
+import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
-import { access, chmod, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import process from "node:process";
-import { promisify } from "node:util";
+import { inflateRawSync } from "node:zlib";
 
 const VERSION = "precompiled-2026-12-21-26984c6";
 const RELEASE = `https://github.com/convex/convex-backend/releases/download/${VERSION}`;
@@ -75,7 +75,7 @@ async function install(folder: string): Promise<void> {
   if (!response.ok) {
     throw new Error(`Convex 백엔드를 받지 못했다: ${response.status}`);
   }
-  const bytes = new Uint8Array(await response.arrayBuffer());
+  const bytes = Buffer.from(await response.arrayBuffer());
   const actual = createHash("sha256").update(bytes).digest("hex");
   if (actual !== archive.sha256) {
     throw new Error(`Convex 백엔드의 sha256 이 고정한 값과 다르다: ${actual}`);
@@ -83,15 +83,21 @@ async function install(folder: string): Promise<void> {
   await mkdir(HOME, { recursive: true });
   const staging = await mkdtemp(join(HOME, "staging-"));
   try {
-    const zip = join(staging, "archive.zip");
-    await writeFile(zip, bytes);
-    await promisify(execFile)("unzip", ["-q", zip, NAME, "-d", staging]);
-    await rm(zip);
-    await chmod(join(staging, NAME), 0o755);
+    await writeFile(join(staging, NAME), onlyEntry(bytes), { mode: 0o755 });
     // 도중에 멈춘 설치가 남지 않게 다 푼 뒤에 옮긴다.
     await rm(folder, { recursive: true, force: true });
     await rename(staging, folder);
   } finally {
     await rm(staging, { recursive: true, force: true });
   }
+}
+
+/**
+ * 압축한 항목이 하나뿐인 ZIP 을 푼다. Playwright 컨테이너에는 `unzip` 이 없다. sha256 을 고정했으므로 모양이 바뀌지
+ * 않는다.
+ */
+function onlyEntry(zip: Buffer): Buffer {
+  const headerBytes = 30;
+  const start = headerBytes + zip.readUInt16LE(26) + zip.readUInt16LE(28);
+  return inflateRawSync(zip.subarray(start));
 }
