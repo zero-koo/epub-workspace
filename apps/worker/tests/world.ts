@@ -9,16 +9,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
-import { api } from "@epub/backend/convex/_generated/api.js";
+import { api, type internal } from "@epub/backend/convex/_generated/api.js";
 import type { Doc, Id } from "@epub/backend/convex/_generated/dataModel.js";
 import type { MutationCtx } from "@epub/backend/convex/_generated/server.js";
 import { twoAuthors } from "@epub/backend/tests/fixtures.js";
 import { memoryBlob } from "@epub/backend/tests/memoryBlob.js";
 import { openToolchain, validateEpub } from "@epub/epub-validate";
+import { type SvgError, sanitizeSvg } from "@epub/svg-sanitize";
 import { type FunctionArgs, makeFunctionReference } from "convex/server";
 import { ConvexError, convexToJson, type JSONValue, jsonToConvex } from "convex/values";
 import { vi } from "vitest";
 import { createExporter, type ExporterOptions } from "../src/export.js";
+import { createImporter, type ImporterOptions } from "../src/import.js";
 import type { JobRequest } from "../src/request.js";
 import { createWorker } from "../src/worker.js";
 
@@ -34,6 +36,15 @@ export const say = (text: string) => ({
   type: "doc",
   content: [{ type: "paragraph", content: [{ type: "text", text }] }],
 });
+
+/** 스레드를 띄우지 않고 정화한다. 스레드는 svgSanitizer.test.ts 가 본다. */
+const sanitizeHere: ImporterOptions["sanitizeSvg"] = async (bytes) => {
+  try {
+    return { status: "sanitized", bytes: await sanitizeSvg(bytes) };
+  } catch (error) {
+    return { status: "rejected", code: (error as SvgError).code };
+  }
+};
 
 export const passed = { status: "pass", issues: [], omittedIssues: 0 };
 
@@ -54,7 +65,11 @@ export const passing: ExporterOptions["validate"] = async (epub) => {
   return { status: "checked", issues: [], omittedIssues: 0 };
 };
 
-export async function setUp({ validate = passing, ...others }: Partial<ExporterOptions> = {}) {
+export async function setUp({
+  validate = passing,
+  importer = {},
+  ...others
+}: Partial<ExporterOptions> & { importer?: Partial<ImporterOptions> } = {}) {
   const blob = memoryBlob();
   const { t, author } = await twoAuthors({
     "../convex/blobStore.ts": async () => blob.module,
@@ -67,9 +82,13 @@ export async function setUp({ validate = passing, ...others }: Partial<ExporterO
   const hooks: {
     /** 답을 주면 Blob 대신 그것을 쓴다. */
     onDownload?: (signal: AbortSignal | null | undefined) => Promise<Response | undefined>;
-    onUpload?: (signal: AbortSignal | null | undefined) => Promise<Response | undefined>;
-    /** 작업자가 백엔드를 부르기 직전. */
-    onCall?: (path: string) => Promise<void>;
+    /** 답을 주면 Blob 에 올리지 않는다. */
+    onUpload?: (
+      signal: AbortSignal | null | undefined,
+      contentType: string | null,
+    ) => Promise<Response | undefined>;
+    /** 작업자가 백엔드를 부르기 직전. 답을 주면 부르지 않는다. */
+    onCall?: (path: string, args: JSONValue) => Promise<Response | undefined>;
     editRequest?: (job: JobRequest) => JobRequest;
   } = {};
   const called: string[] = [];
@@ -79,7 +98,7 @@ export async function setUp({ validate = passing, ...others }: Partial<ExporterO
     secret: SECRET,
     sanitizeUpload: () => Promise.reject(new Error("내보내기는 부르지 않는다")),
     handlers: {
-      import: () => Promise.resolve(),
+      import: createImporter({ sanitizeSvg: sanitizeHere, retryPauseMs: 1, ...importer }),
       export: createExporter({ validate: validator, ...others }),
     },
     waitUntil: (promise) => work.push(promise),
@@ -88,7 +107,10 @@ export async function setUp({ validate = passing, ...others }: Partial<ExporterO
   const callBackend = async (kind: string, body: string) => {
     const { path, args } = JSON.parse(body) as { path: string; args: [JSONValue] };
     called.push(path);
-    await hooks.onCall?.(path);
+    const early = await hooks.onCall?.(path, args[0]);
+    if (early) {
+      return early;
+    }
     const given = jsonToConvex(args[0]) as Record<string, never>;
     try {
       const value =
@@ -104,14 +126,23 @@ export async function setUp({ validate = passing, ...others }: Partial<ExporterO
       return Response.json({ status: "error", errorMessage, ...data }, { status: 560 });
     }
   };
+  const inDb = async <Value>(edit: (ctx: MutationCtx) => Promise<Value>) => await t.run(edit);
   const callBlob = async (url: string, init: RequestInit | undefined) => {
     if (init?.method === "PUT") {
-      const answer = await hooks.onUpload?.(init.signal);
-      if (answer !== undefined) {
-        return answer;
+      const { headers } = new Request(url, init);
+      const contentType = headers.get("content-type");
+      const early = await hooks.onUpload?.(init.signal, contentType);
+      if (early) {
+        return early;
       }
       // 서명이 형식까지 묶는다.
-      if (!(init.body instanceof Blob && init.body.type === "application/epub+zip")) {
+      const { pathname } = new URL(url);
+      const reserved = await inDb(async ({ db }) => await db.query("files").take(1000));
+      if (
+        !reserved.some(
+          (file) => pathname === `/${file.pathname}` && contentType === file.contentType,
+        )
+      ) {
         return new Response("형식이 다르다", { status: 403 });
       }
       blob.upload(url, new Uint8Array(await new Response(init.body).arrayBuffer()));
@@ -119,7 +150,9 @@ export async function setUp({ validate = passing, ...others }: Partial<ExporterO
     }
     return (
       (await hooks.onDownload?.(init?.signal)) ??
-      new Response(blob.download(url) as Uint8Array<ArrayBuffer>)
+      new Response(blob.download(url) as Uint8Array<ArrayBuffer>, {
+        headers: { etag: blob.files.get(new URL(url).pathname.slice(1))?.etag ?? "" },
+      })
     );
   };
   vi.stubEnv("WORKER_URL", WORKER_URL);
@@ -146,7 +179,6 @@ export async function setUp({ validate = passing, ...others }: Partial<ExporterO
     });
     return chapterId;
   };
-  const inDb = async <Value>(edit: (ctx: MutationCtx) => Promise<Value>) => await t.run(edit);
   /** SVG 는 아직 올릴 수 없어 가져온 것처럼 행을 바로 만든다. */
   const addAsset = async (
     kind: "cover" | "font" | "image",
@@ -203,8 +235,22 @@ export async function setUp({ validate = passing, ...others }: Partial<ExporterO
         (await db.query("assets").take(1000)).filter(({ kind }) => kind === "export-epub").length,
     );
 
+  const importing = {
+    request: async (args: FunctionArgs<typeof api.imports.requestUpload>) =>
+      await author.as.action(api.imports.requestUpload, args),
+    begin: async (importId: Id<"imports">) =>
+      await author.as.action(api.imports.begin, { importId }),
+    get: async (importId: Id<"imports">) => await author.as.query(api.imports.get, { importId }),
+  };
+  /** 정리 작업 하나를 돌린다. */
+  const cleanUp = async (run: typeof internal.cleanup.files.run) => {
+    await t.mutation(run, {});
+  };
+
   return {
     ...{
+      importing,
+      cleanUp,
       inDb,
       authorId: author.id,
       blob,

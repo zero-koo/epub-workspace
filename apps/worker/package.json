@@ -14,6 +14,7 @@
     "@epub/epub": "workspace:*",
     "@epub/epub-validate": "workspace:*",
     "@epub/svg-sanitize": "workspace:*",
+    "@epub/xml": "workspace:*",
     "@vercel/functions": "4.0.8",
     "convex": "1.52.0"
   },

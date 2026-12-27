@@ -73,7 +73,7 @@ const openChapter = ({ title, doc, docSchemaVersion }: StoredChapter): BookChapt
   doc: validateShape(migrateChapter(JSON.parse(doc), docSchemaVersion)),
 });
 
-function* imagesIn(node: ChapterNode): Generator<string> {
+export function* imagesIn(node: ChapterNode): Generator<string> {
   if (node.type === "image") {
     yield node.attrs.src;
   }

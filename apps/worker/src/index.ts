@@ -3,6 +3,7 @@ import process from "node:process";
 import { validateInSandbox } from "@epub/epub-validate/sandbox";
 import { waitUntil } from "@vercel/functions";
 import { createExporter } from "./export.js";
+import { createImporter } from "./import.js";
 import { createSvgSanitizer } from "./svgSanitizer.js";
 import { createSvgUploadHandler } from "./svgUpload.js";
 import { createWorker } from "./worker.js";
@@ -18,7 +19,7 @@ function required(name: "CONVEX_URL" | "EPUBCHECK_SNAPSHOT_ID" | "WORKER_SECRET"
 }
 
 const snapshotId = required("EPUBCHECK_SNAPSHOT_ID");
-/** 인스턴스에 하나다. 가져오기도 이것으로 정화한다. */
+/** 인스턴스에 하나다. 가져오기와 편집기의 업로드가 함께 쓴다. */
 const sanitizeSvg = createSvgSanitizer({ threadUrl: new URL("./svgThread.mjs", import.meta.url) });
 
 const fetch = createWorker({
@@ -27,8 +28,7 @@ const fetch = createWorker({
   waitUntil,
   sanitizeUpload: createSvgUploadHandler(sanitizeSvg),
   handlers: {
-    // 가져오기 티켓(epub-workspace#38)이 채운다.
-    import: () => Promise.resolve(),
+    import: createImporter({ sanitizeSvg }),
     export: createExporter({
       validate: (epub, signal) => validateInSandbox(epub, { snapshotId, waitUntil, signal }),
     }),

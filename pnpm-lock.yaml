@@ -38,6 +38,9 @@ importers:
       '@epub/svg-sanitize':
         specifier: workspace:*
         version: link:../../packages/svg-sanitize
+      '@epub/xml':
+        specifier: workspace:*
+        version: link:../../packages/xml
       '@vercel/functions':
         specifier: 4.0.8
         version: 4.0.8(ws@8.23.1)
