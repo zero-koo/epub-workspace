@@ -11,3 +11,12 @@ export interface HistoryProps extends PanelProps {
 export function History(_props: HistoryProps) {
   return null;
 }
+
+export interface KeepVersionProps extends PanelProps {
+  book: BookSession;
+}
+
+/** 메모를 붙여 기록을 남기는 창. 저장 상태 메뉴의 「기록 남기기…」가 연다(docs/SCREENS.md §12). */
+export function KeepVersion(_props: KeepVersionProps) {
+  return null;
+}

@@ -1,6 +1,13 @@
+import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import { createFileRoute } from "@tanstack/react-router";
-import { ComingSoon } from "../comingSoon.js";
+import { BookError, OpenBook } from "../features/writing/openBook.js";
 
 export const Route = createFileRoute("/books/$projectId/")({
-  component: () => <ComingSoon title="책 열기" />,
+  component: OpenBookRoute,
+  errorComponent: BookError,
 });
+
+function OpenBookRoute() {
+  const { projectId } = Route.useParams();
+  return <OpenBook projectId={projectId as Id<"projects">} />;
+}

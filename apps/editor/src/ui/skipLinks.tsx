@@ -1,0 +1,26 @@
+export interface SkipLinksProps {
+  /** 건너뛸 곳. `id` 의 요소는 초점을 받을 수 있어야 한다(`tabIndex={-1}`). */
+  links: readonly { id: string; label: string }[];
+}
+
+/** 첫 `Tab` 에 나오는 링크(docs/SCREENS.md §3.5). 화면의 맨 앞에 둔다. */
+export function SkipLinks({ links }: SkipLinksProps) {
+  return (
+    <div className="fixed top-2 left-2 z-50 flex gap-2">
+      {links.map(({ id, label }) => (
+        <a
+          className="sr-only rounded-control bg-primary px-3 py-1.5 text-on-primary focus:not-sr-only"
+          href={`#${id}`}
+          key={id}
+          onClick={(event) => {
+            // 주소에 `#` 를 남기지 않는다.
+            event.preventDefault();
+            document.querySelector<HTMLElement>(`#${id}`)?.focus();
+          }}
+        >
+          {label}
+        </a>
+      ))}
+    </div>
+  );
+}

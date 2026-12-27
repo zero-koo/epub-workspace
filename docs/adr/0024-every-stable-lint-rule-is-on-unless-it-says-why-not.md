@@ -51,6 +51,7 @@
 | `*.config.ts`, Convex 의 `schema.ts`·`http.ts`·`crons.ts` | `noDefaultExport` | 도구가 기본 내보내기를 읽는다 |
 | `apps/editor/src/routes/` | `useFilenamingConvention` | TanStack Router 가 파일 이름을 주소로 읽는다(`books.$projectId.index.tsx`) |
 | `apps/editor/src/styles.css` | `noHexColors` | 토큰의 값과 Google 이 정한 로그인 버튼의 색을 적는다. 토큰은 `docs/SCREENS.md` §2.1 의 표와 같은 모양으로 적어 견준다 |
+| `apps/editor/src/ui/` | `noRestrictedImports` | Base UI 를 부르는 하나뿐인 곳이다(ADR-0027 결정 3) |
 | `packages/*/src/index.ts` | `noBarrelFile`, `noReExportAll` | 패키지의 입구다. 안쪽 파일을 모아 내보내는 것이 하는 일이다 |
 
 ### 기본값으로 두어 zk-note 보다 엄격한 것
@@ -65,6 +66,7 @@
 - `noIncrementDecrement`: `for` 의 끝에 오는 `i++` 은 받는다.
 - `useIterableCallbackReturn`: `forEach` 에 넘긴 함수가 값을 돌려주는 것도 막는다.
 - `useConsistentTestIt`: `it` 으로 적는다. Playwright 에는 `it` 이 없어 `**/e2e/**` 에서는 `test` 로 적는다.
+- `noRestrictedImports`: `@base-ui/react` 를 막는다. 화면은 `apps/editor/src/ui/` 의 부품을 쓴다(ADR-0027 결정 3).
 
 ### nursery
 
