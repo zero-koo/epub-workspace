@@ -14,18 +14,17 @@ export interface Network {
  */
 export async function controlNetwork(context: BrowserContext): Promise<Network> {
   const open = new Set<WebSocketRoute>();
-  let restored = Promise.withResolvers<void>();
-  restored.resolve();
+  let outage: PromiseWithResolvers<void> | null = null;
 
   await context.routeWebSocket(/^wss?:/u, async (socket) => {
     // 끊긴 동안에는 「연결 중」에 머문다. 닫아 주면 브라우저가 잠깐 이어진 것으로 본다.
-    await restored.promise;
+    await outage?.promise;
     open.add(socket);
     socket.connectToServer();
   });
   return {
     cut: async () => {
-      restored = Promise.withResolvers();
+      outage ??= Promise.withResolvers();
       await context.setOffline(true);
       const sockets = [...open];
       open.clear();
@@ -33,7 +32,8 @@ export async function controlNetwork(context: BrowserContext): Promise<Network> 
     },
     restore: async () => {
       await context.setOffline(false);
-      restored.resolve();
+      outage?.resolve();
+      outage = null;
     },
   };
 }

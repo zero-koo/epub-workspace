@@ -1,4 +1,3 @@
-// biome-ignore-all lint/correctness/noNodejsModules: 테스트를 돌리는 Node 에서만 돈다
 /** 계정 없이 이 컴퓨터에서만 도는 Convex 배포. 데이터는 임시 폴더에 있고 끝나면 없어진다. */
 
 import { execFile, spawn } from "node:child_process";
@@ -7,17 +6,14 @@ import { cp, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import process from "node:process";
-import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
-import { isolatedEnv, killOnExit, stopChild } from "./childProcess.js";
-import { ensureConvexBinary } from "./convexBinary.js";
+import { isolatedEnv, killOnExit, stopChild, untilReady } from "./childProcess.js";
+import { unpackConvexBinary } from "./convexBinary.js";
 import { listenLocally } from "./listen.js";
 
 const BACKEND = resolve(import.meta.dirname, "../../../../../packages/backend");
 const FAKE_BLOB_STORE = join(import.meta.dirname, "functions/blobStore.ts");
 const INSTANCE = "signed-in-tests";
-const START_ATTEMPTS = 100;
-const START_INTERVAL_MS = 100;
 
 const run = promisify(execFile);
 
@@ -32,12 +28,17 @@ export interface ConvexBackend {
 
 /** `dir` 은 이 배포만 쓰는 빈 폴더다. */
 export async function startConvexBackend(dir: string): Promise<ConvexBackend> {
-  const binary = await ensureConvexBinary();
+  const binary = await unpackConvexBinary(dir);
   const instance = [
     ...["--instance-name", INSTANCE],
     ...["--instance-secret", randomBytes(32).toString("hex")],
   ];
-  const { stdout } = await run(binary, ["keygen", "admin-key", ...instance]);
+  // `execFile` 의 오류에는 비밀 값이 든 명령줄이 담긴다.
+  const { stdout } = await run(binary, ["keygen", "admin-key", ...instance], {
+    env: isolatedEnv(dir),
+  }).catch(() => {
+    throw new Error("로컬 Convex 백엔드의 관리자 키를 만들지 못했다");
+  });
   const adminKey = stdout.trim();
 
   const [port, sitePort] = await Promise.all([freePort(), freePort()]);
@@ -55,11 +56,9 @@ export async function startConvexBackend(dir: string): Promise<ConvexBackend> {
   );
   killOnExit(child);
   const stop = async () => await stopChild(child);
-  try {
-    await untilRunning(url, () => child.exitCode === null);
-  } catch (error) {
+  if (!(await untilReady(child, `${url}/instance_name`, (name) => name === INSTANCE))) {
     await stop();
-    throw error;
+    throw new Error("로컬 Convex 백엔드가 뜨지 않았다");
   }
   return {
     url,
@@ -75,21 +74,6 @@ async function freePort(): Promise<string> {
   const { origin, stop } = await listenLocally(createServer());
   await stop();
   return new URL(origin).port;
-}
-
-async function untilRunning(url: string, isAlive: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < START_ATTEMPTS && isAlive(); attempt++) {
-    // biome-ignore lint/performance/noAwaitInLoops: 뜰 때까지 되풀이해 묻는다
-    const name = await fetch(`${url}/instance_name`).then(
-      (response) => response.text(),
-      () => null,
-    );
-    if (name === INSTANCE) {
-      return;
-    }
-    await sleep(START_INTERVAL_MS);
-  }
-  throw new Error("로컬 Convex 백엔드가 뜨지 않았다");
 }
 
 type Deployment = Pick<ConvexBackend, "adminKey" | "url">;

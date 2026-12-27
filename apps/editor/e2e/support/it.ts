@@ -1,4 +1,3 @@
-// biome-ignore-all lint/correctness/noNodejsModules: 테스트를 돌리는 Node 에서만 돈다
 // biome-ignore-all lint/correctness/noEmptyPattern: Playwright 는 쓰지 않는 fixture 자리에도 구조 분해를 요구한다
 /**
  * 로그인한 화면의 테스트가 쓰는 `it`. 여기서 가져오면 `page` 가 새 작가 `author` 로 로그인해 있다.
@@ -16,9 +15,9 @@ export type StackAddress = Omit<Stack, "stop">;
 
 const VARIABLE = "SIGNED_IN_STACK";
 
-export function shareStack({ convexUrl, adminKey, blobOrigin }: StackAddress): void {
+export function shareStack({ convexUrl, adminKey }: StackAddress): void {
   // biome-ignore lint/style/noProcessEnv: Playwright 의 worker 프로세스에 값을 넘기는 길이다
-  process.env[VARIABLE] = JSON.stringify({ convexUrl, adminKey, blobOrigin });
+  process.env[VARIABLE] = JSON.stringify({ convexUrl, adminKey });
 }
 
 function sharedStack(): StackAddress {

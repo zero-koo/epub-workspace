@@ -1,4 +1,3 @@
-// biome-ignore-all lint/correctness/noNodejsModules: 테스트를 돌리는 Node 에서만 돈다
 /** 브라우저 테스트가 쓰는 것 전부. 모두 이 컴퓨터에서 돌고 실제 클라우드에 닿지 않는다. */
 
 import { randomBytes } from "node:crypto";
@@ -15,8 +14,6 @@ import { startWorker } from "./worker.js";
 export interface Stack {
   convexUrl: string;
   adminKey: string;
-  /** 브라우저가 파일을 올리고 읽는 곳. 앱의 CSP 가 허락해야 한다. */
-  blobOrigin: string;
   stop: () => Promise<void>;
 }
 
@@ -39,17 +36,23 @@ export async function startStack(origin: string): Promise<Stack> {
     }
   };
   try {
-    const [convexDir, workerDir] = [join(dir, "convex"), join(dir, "worker")];
-    await Promise.all([mkdir(convexDir), mkdir(workerDir)]);
+    const [convexDir, workerDir, editorDir] = [
+      join(dir, "convex"),
+      join(dir, "worker"),
+      join(dir, "editor"),
+    ];
+    await Promise.all([mkdir(convexDir), mkdir(workerDir), mkdir(editorDir)]);
     const blob = await startBlobServer();
     cleanups.push(blob.stop);
     const convex = await startConvexBackend(convexDir);
     cleanups.push(convex.stop);
     const secret = randomBytes(32).toString("hex");
-    const backend = { convexUrl: convex.url, blobOrigin: blob.origin };
     const starting = {
       worker: startWorker(workerDir, { convexUrl: convex.url, secret }),
-      stopEditor: startEditor(origin, backend),
+      stopEditor: startEditor(editorDir, origin, {
+        convexUrl: convex.url,
+        blobOrigin: blob.origin,
+      }),
     };
     cleanups.push(
       whenStarted(starting.worker.then((running) => running.stop)),
@@ -66,7 +69,7 @@ export async function startStack(origin: string): Promise<Stack> {
       WORKER_URL: worker.origin,
       WORKER_SECRET: secret,
     });
-    return { ...backend, adminKey: convex.adminKey, stop };
+    return { convexUrl: convex.url, adminKey: convex.adminKey, stop };
   } catch (error) {
     await stop();
     throw error;

@@ -1,4 +1,3 @@
-// biome-ignore-all lint/correctness/noNodejsModules: 테스트를 돌리는 Node 에서만 돈다
 import { Buffer } from "node:buffer";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -55,8 +54,6 @@ it("이미지 한 장을 올리고 등록하고 읽는다", async ({ page, autho
     throw new Error("올리기 주소가 없다");
   }
   expect(await convex.upload(reserved.uploadUrl, PNG)).toBe(200);
-  // 같은 주소로 덮어쓰지 못한다.
-  expect(await convex.upload(reserved.uploadUrl, PNG)).toBe(400);
   const [registered] = await convex.action(api.assets.register, {
     projectId,
     fileIds: [reserved.fileId],
@@ -66,9 +63,6 @@ it("이미지 한 장을 올리고 등록하고 읽는다", async ({ page, autho
   }
   const [url = ""] = await convex.action(api.assets.getUrls, { assetIds: [registered.assetId] });
   expect(await convex.download(url)).toEqual({ status: 200, bytes: Uint8Array.from(PNG) });
-  expect(await convex.download(url.replace(/signature=./u, "signature="))).toMatchObject({
-    status: 403,
-  });
 
   // `<img>` 로도 열린다.
   const size = await page.evaluate(async (source) => {

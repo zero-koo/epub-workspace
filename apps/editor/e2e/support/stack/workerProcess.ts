@@ -1,4 +1,3 @@
-// biome-ignore-all lint/correctness/noNodejsModules: Node 에서 따로 도는 프로세스다
 /**
  * 배포하는 것과 같은 묶음으로 띄운 작업자(ADR-0021). `worker.ts` 가 프로세스로 띄운다.
  *

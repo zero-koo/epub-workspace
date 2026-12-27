@@ -5,7 +5,7 @@ pnpm install
 pnpm --filter @epub/editor test:browser
 ```
 
-두 번째 명령 하나가 나머지를 모두 준비한다. 계정과 `.env` 가 필요 없고, 처음에만 브라우저와 로컬 Convex 백엔드(약 60 MB)를 받는다. 받은 백엔드는 sha256 을 확인해 `apps/editor/.convex/` 에 둔다.
+두 번째 명령 하나가 나머지를 모두 준비한다. 계정과 `.env` 가 필요 없고, 처음에만 브라우저와 로컬 Convex 백엔드(약 60 MB)를 받는다. 받은 압축본은 `apps/editor/.convex/` 에 두고 돌릴 때마다 sha256 을 확인한다.
 
 파일이나 브라우저를 고르려면 뒤에 붙인다: `pnpm --filter @epub/editor test:browser signed-in --project=webkit`. 다른 워크트리의 테스트와 함께 돌리려면 `E2E_PORT=4174` 처럼 편집기의 포트를 다르게 준다. 나머지는 빈 포트를 쓴다.
 

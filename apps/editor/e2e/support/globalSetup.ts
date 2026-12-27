@@ -1,4 +1,3 @@
-// biome-ignore-all lint/correctness/noNodejsModules: 테스트를 돌리는 Node 에서만 돈다
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { FullConfig } from "@playwright/test";
@@ -18,7 +17,7 @@ export default async function setUp({ projects }: FullConfig): Promise<() => Pro
   return stop;
 }
 
-/** 이미 있으면 아무것도 받지 않는다. CI 의 컨테이너에는 들어 있다. */
+/** 이미 있으면 아무것도 받지 않는다. CI 는 시스템 라이브러리까지 앞 단계에서 깐다. */
 async function installBrowsers(): Promise<void> {
   await promisify(execFile)("pnpm", ["exec", "playwright", "install", "chromium", "webkit"], {
     cwd: import.meta.dirname,

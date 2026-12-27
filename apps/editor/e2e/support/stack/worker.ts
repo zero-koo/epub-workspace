@@ -1,4 +1,3 @@
-// biome-ignore-all lint/correctness/noNodejsModules: 테스트를 돌리는 Node 에서만 돈다
 import { fork } from "node:child_process";
 import { once } from "node:events";
 import { join } from "node:path";

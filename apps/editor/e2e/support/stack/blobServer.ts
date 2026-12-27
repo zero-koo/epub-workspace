@@ -1,4 +1,3 @@
-// biome-ignore-all lint/correctness/noNodejsModules: 테스트를 돌리는 Node 에서만 돈다
 /**
  * 가짜 Vercel Blob. 답하는 코드와 헤더는 실제 저장소에서 본 것과 같다(ADR-0020 「실제 저장소에서 확인한 것」).
  *

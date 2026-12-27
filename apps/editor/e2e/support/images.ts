@@ -1,4 +1,3 @@
-// biome-ignore-all lint/correctness/noNodejsModules: 테스트를 돌리는 Node 에서만 돈다
 import { Buffer } from "node:buffer";
 import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
@@ -10,7 +9,7 @@ export const PNG = Buffer.from(
   "base64",
 );
 
-/** 편집기처럼 올리고 등록한다. 본문에는 준 id 를 `asset:` 주소로 적는다. SVG 는 받지 않는다(README). */
+/** 편집기처럼 올리고 등록한다. 본문의 `image.src` 에는 받은 id 를 그대로 적는다. SVG 는 받지 않는다(README). */
 export async function seedImage(
   { convex }: Pick<Author, "convex">,
   projectId: Id<"projects">,
