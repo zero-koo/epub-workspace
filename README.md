@@ -14,7 +14,7 @@ Online EPUB editor — Editor Core sub-project.
 
 To open the editor, keep step 4 running without `--once` and start `pnpm --filter @epub/editor dev` in another terminal. It reads `VITE_CONVEX_URL` from `packages/backend/.env.local` and opens on `http://localhost:5173`.
 
-The browser tests start a local Convex backend, build the editor against it, and serve the result with the rewrites and headers of `vercel.ts`. They use no account. Stop your own `convex dev` first, because both use the same local deployment. The tests also set its `SITE_URL` to `http://localhost:4173`, so set it back before you sign in on the dev server.
+The browser tests start a local Convex backend, build the editor against it, and serve the result with the rewrites and headers of `vercel.ts`. They use no account. Stop your own `convex dev` first, because both use the same local deployment. The tests also set its `SITE_URL` to `http://localhost:4173` (`E2E_PORT` changes the port), so set it back before you sign in on the dev server.
 
 Step 4 writes `packages/backend/.env.local` and regenerates `packages/backend/convex/_generated/`, which is committed. If `_generated/` conflicts in a merge, run step 4 again instead of resolving it by hand.
 
@@ -46,7 +46,7 @@ Do these steps once, before the first Production build:
 4. In the same settings, keep access to system environment variables enabled. The build reads `VERCEL_ENV` and fails without it.
 5. Push to `main`, or redeploy the latest `main` commit. Vercel makes the first deployment of a new project a Production one from any branch, so make the first one from `main`. The build log says `Deployed Convex functions to` and the production URL.
 
-To roll back, revert the commit on `main` and push. The new build restores both the app and the functions. Vercel Instant Rollback does not rebuild, so it restores the app but leaves the Convex functions as they are. It also stops new builds from taking over the production domain. After one, promote the build of the revert, or later pushes update Convex but not the live app. Redeploying an old Production build does rebuild, so it also pushes the functions of that commit. Promoting a Preview build does the same with the functions of its branch. None of these restore data, and Convex rejects a push whose schema does not match the stored documents.
+To roll back, revert the commit on `main` and push. The new build restores both the app and the functions. Vercel Instant Rollback does not rebuild, so it restores the app but leaves the Convex functions as they are. It also stops new builds from taking over the production domain. After one, promote the build of the revert, or later pushes update Convex but not the live app. Redeploying an old Production build does rebuild, so it also pushes the functions of that commit. None of these restore data, and Convex rejects a push whose schema does not match the stored documents.
 
 To try the build without deploying, do setup step 4 and run `VERCEL_ENV=preview sh packages/backend/scripts/vercel-build.sh`.
 

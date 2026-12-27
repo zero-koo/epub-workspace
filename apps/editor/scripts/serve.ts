@@ -8,6 +8,7 @@
  */
 
 import { type SpawnOptions, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, resolve, sep } from "node:path";
@@ -77,7 +78,13 @@ async function answer(path: string) {
   return target === null ? null : { path: target, body: await read(target) };
 }
 
+let isReady = false;
+
 const server = createServer((request, response) => {
+  if (!isReady) {
+    response.writeHead(503).end();
+    return;
+  }
   const { pathname } = new URL(request.url ?? "/", "http://localhost");
   void answer(decodeURIComponent(pathname)).then((found) => {
     for (const rule of config.headers ?? []) {
@@ -96,7 +103,10 @@ const server = createServer((request, response) => {
   });
 });
 
+// 포트부터 잡는다. 백엔드를 켠 뒤에 실패하면 백엔드가 남는다.
+server.listen(port);
+await once(server, "listening");
 await startBackend();
 run("exec", "convex", "env", "set", "SITE_URL", `http://localhost:${port}`);
 run("--filter", "@epub/editor", "run", "build");
-server.listen(port);
+isReady = true;
