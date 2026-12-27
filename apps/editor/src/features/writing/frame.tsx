@@ -156,7 +156,7 @@ function PreviewPane({ layout, onClose, buttonRef, children }: PreviewPaneProps)
   const isOver = layout !== "wide";
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    // 위에 뜬 창과 메뉴는 `Esc` 를 먼저 쓰고 여기까지 보내지 않는다.
+    // 위에 뜬 창과 메뉴가 `Esc` 를 쓰면 `preventDefault` 를 부른다.
     if (event.key !== "Escape" || event.defaultPrevented || isComposing(event)) {
       return;
     }
@@ -169,8 +169,9 @@ function PreviewPane({ layout, onClose, buttonRef, children }: PreviewPaneProps)
     if (!isOver) {
       return;
     }
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+    // 창과 메뉴는 `document` 에서도 듣는다. 그보다 늦게 들어야 이미 쓴 `Esc` 인지 안다.
+    globalThis.addEventListener("keydown", onKeyDown);
+    return () => globalThis.removeEventListener("keydown", onKeyDown);
   }, [isOver]);
 
   return (

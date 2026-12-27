@@ -1,0 +1,188 @@
+/** 집필 화면의 틀이 폭마다 docs/SCREENS.md §3.6 의 표와 같은지 본다. */
+
+import { expect, type Page } from "@playwright/test";
+import { expectAccessible } from "./support/accessibility.js";
+import { test } from "./support/partsPage.js";
+
+const HEIGHT = 800;
+
+type OpenParts = (view: "writing") => Promise<void>;
+
+async function open(
+  page: Page,
+  openParts: OpenParts,
+  width: number,
+  height = HEIGHT,
+): Promise<void> {
+  await page.setViewportSize({ width, height });
+  await openParts("writing");
+  await expect(page.getByText("원고가 오는 자리")).toBeVisible();
+}
+
+const rail = (page: Page) => page.getByRole("navigation", { name: "도구" });
+const chapters = (page: Page) => page.getByRole("navigation", { name: "챕터" });
+const preview = (page: Page) => page.getByRole("complementary", { name: "미리보기" });
+const previewButton = (page: Page) => page.getByRole("button", { name: "미리보기", exact: true });
+
+async function box(target: ReturnType<typeof rail>) {
+  const found = await target.boundingBox();
+  if (found === null) {
+    throw new Error("보이지 않는다");
+  }
+  return found;
+}
+
+const overflow = (page: Page) =>
+  page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+const COLUMNS = [
+  { width: 1280, preview: { x: 860, width: 420 }, main: { off: 1004, on: 584 } },
+  { width: 1024, preview: { x: 604, width: 420 }, main: { off: 748, on: 748 } },
+  { width: 768, preview: { x: 348, width: 420 }, main: { off: 492, on: 492 } },
+];
+
+for (const expected of COLUMNS) {
+  test(`${expected.width}px: 레일, 챕터 목록, 원고가 나란히 있다`, async ({ page, openParts }) => {
+    await open(page, openParts, expected.width);
+    expect(await box(rail(page))).toMatchObject({ x: 0, width: 56 });
+    expect(await box(chapters(page))).toMatchObject({ x: 56, width: 220 });
+    expect(await box(page.getByRole("main"))).toMatchObject({ x: 276, width: expected.main.off });
+    expect(await box(page.getByRole("banner"))).toMatchObject({ y: 0, height: 52 });
+    expect(await box(page.getByRole("contentinfo"))).toMatchObject({ height: 32 });
+    expect(await overflow(page)).toBe(0);
+
+    await previewButton(page).click();
+    expect(await box(preview(page))).toMatchObject(expected.preview);
+    expect(await box(page.getByRole("main"))).toMatchObject({ width: expected.main.on });
+    await expect(chapters(page).getByText("1화")).toBeVisible();
+    expect(await overflow(page)).toBe(0);
+  });
+}
+
+test("1024px: 원고를 덮은 미리보기는 Esc 로 닫히고 초점이 버튼으로 간다", async ({
+  page,
+  openParts,
+}) => {
+  await open(page, openParts, 1024);
+  await previewButton(page).click();
+  await page.getByRole("button", { name: "미리보기가 오는 자리" }).focus();
+  await page.keyboard.press("Escape");
+  await expect(preview(page)).toHaveCount(0);
+  await expect(previewButton(page)).toBeFocused();
+});
+
+test("메뉴와 창이 떠 있으면 Esc 는 그것만 닫는다", async ({ page, openParts }) => {
+  await open(page, openParts, 1024);
+  await previewButton(page).click();
+  await page.getByRole("button", { name: /^저장됨/u }).click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(preview(page)).toBeVisible();
+
+  await page.getByRole("button", { name: "단축키" }).click();
+  await expect(page.getByRole("dialog", { name: "단축키" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(preview(page)).toBeVisible();
+});
+
+test("1280px: 나란히 있는 미리보기는 Esc 로 닫히지 않는다", async ({ page, openParts }) => {
+  await open(page, openParts, 1280);
+  await previewButton(page).click();
+  await page.keyboard.press("Escape");
+  await expect(preview(page)).toBeVisible();
+});
+
+test("미리보기를 켠 것이 새로고침 뒤에도 남는다", async ({ page, browserName, openParts }) => {
+  await open(page, openParts, 1280);
+  // 흉내 내는 기기가 chromium 은 Windows, webkit 은 Mac 이다.
+  await page.keyboard.press(browserName === "webkit" ? "Meta+Backslash" : "Control+Backslash");
+  await expect(preview(page)).toBeVisible();
+  await page.reload();
+  await expect(preview(page)).toBeVisible();
+  await expect(previewButton(page)).toHaveAttribute("aria-pressed", "true");
+});
+
+test("검색은 챕터 목록을 가리지 않는다", async ({ page, openParts }) => {
+  await open(page, openParts, 768);
+  await rail(page).getByRole("button", { name: "검색" }).click();
+  await expect(page.getByLabel("찾는 말")).toBeVisible();
+  expect(await box(chapters(page))).toMatchObject({ x: 376, width: 220 });
+  expect(await overflow(page)).toBe(0);
+});
+
+test.describe("320px", () => {
+  test("한 줄로 접고, 레일과 챕터 목록은 서랍에 있다", async ({ page, openParts }) => {
+    await open(page, openParts, 320);
+    await expect(rail(page)).toHaveCount(0);
+    await expect(chapters(page)).toHaveCount(0);
+    expect(await box(page.getByRole("main"))).toMatchObject({ x: 0, width: 320 });
+    expect(await overflow(page)).toBe(0);
+
+    await page.getByRole("button", { name: "챕터", exact: true }).click();
+    const drawer = page.getByRole("dialog", { name: "챕터" });
+    await expect(drawer.getByText("1화")).toBeVisible();
+    await expect(drawer.getByRole("link", { name: "서재" })).toBeVisible();
+    expect(await box(drawer)).toMatchObject({ x: 0, y: 0, height: HEIGHT });
+    expect(await overflow(page)).toBe(0);
+
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "챕터", exact: true })).toBeFocused();
+  });
+
+  test("서랍에서 다른 창을 열면 그 창이 초점을 갖는다", async ({ page, openParts }) => {
+    await open(page, openParts, 320);
+    await page.getByRole("button", { name: "챕터", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "이미지" }).click();
+    const images = page.getByRole("dialog", { name: "이미지" });
+    await expect(page.getByRole("dialog", { name: "챕터" })).toHaveCount(0);
+    await expect(images.locator(":focus")).toHaveCount(1);
+  });
+
+  test("미리보기가 화면을 채우고 뒤의 원고는 쓸 수 없다", async ({ page, openParts }) => {
+    await open(page, openParts, 320);
+    await previewButton(page).click();
+    expect(await box(preview(page))).toMatchObject({ x: 0, y: 52, width: 320, height: 748 });
+    await page.getByRole("main").focus();
+    await expect(page.getByRole("main")).not.toBeFocused();
+    expect(await overflow(page)).toBe(0);
+    await page.keyboard.press("Escape");
+    await page.getByRole("main").focus();
+    await expect(page.getByRole("main")).toBeFocused();
+  });
+
+  test("책 정보와 내보내기는 더 보기 메뉴에 있다", async ({ page, openParts }) => {
+    await open(page, openParts, 320);
+    await expect(page.getByRole("button", { name: "내보내기" })).toHaveCount(0);
+    await page.getByRole("button", { name: "더 보기" }).click();
+    await expect(page.getByRole("menuitem", { name: "책 정보" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "내보내기" })).toBeVisible();
+  });
+
+  // 1280×1024 창을 400% 로 키운 크기(WCAG 2.1 의 1.4.10).
+  test("높이가 256px 이어도 원고가 보인다", async ({ page, openParts }) => {
+    await open(page, openParts, 320, 256);
+    expect((await box(page.getByRole("main"))).height).toBeGreaterThan(100);
+    expect(await overflow(page)).toBe(0);
+  });
+});
+
+test("첫 Tab 은 원고와 챕터 목록으로 건너뛰는 링크다", async ({ page, browserName, openParts }) => {
+  // Safari 는 Option 을 함께 눌러야 링크로 간다.
+  const tab = browserName === "webkit" ? "Alt+Tab" : "Tab";
+  await open(page, openParts, 1280);
+  await page.keyboard.press(tab);
+  await expect(page.getByRole("link", { name: "원고로 건너뛰기" })).toBeFocused();
+  await page.keyboard.press(tab);
+  await expect(page.getByRole("link", { name: "챕터 목록으로 건너뛰기" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(chapters(page)).toBeFocused();
+});
+
+for (const width of [1280, 768, 320]) {
+  test(`${width}px: 접근성 검사에 걸리는 것이 없다`, async ({ page, openParts }) => {
+    await open(page, openParts, width);
+    await expectAccessible(page);
+  });
+}

@@ -9,7 +9,12 @@ export interface TooltipProps {
 
 export function Tooltip({ label, children }: TooltipProps) {
   return (
-    <BaseTooltip.Root>
+    <BaseTooltip.Root
+      onOpenChange={(_, details) => {
+        // 닫기 버튼의 말풍선이 떠 있어도 `Esc` 한 번에 창까지 닫힌다.
+        details.allowPropagation();
+      }}
+    >
       <BaseTooltip.Trigger render={children} />
       <BaseTooltip.Portal>
         <BaseTooltip.Positioner className="z-50" sideOffset={6}>
