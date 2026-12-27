@@ -87,6 +87,7 @@ The matching Convex deployment has the same `WORKER_SECRET`, and `WORKER_URL` wi
 ## Docs
 
 - `docs/REQUIREMENTS.md` — goals, policies and numbers, phase summary, open questions
+- `docs/SCREENS.md` — screens, states, wording, color tokens, keyboard behaviour
 - `docs/ARCHITECTURE.md` — modules, data model, flows, security, testing, known debts
 - `docs/adr/` — architecture decision records
 - `CONTEXT.md` — domain glossary
