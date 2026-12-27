@@ -394,7 +394,7 @@ function readingOf(element: XmlElement, context: Context): string {
   if (marks.some(({ type }) => type === "link" || type === "footnote")) {
     warn("link-removed", context);
   }
-  return [...blocks, ...line].map(plainText).join("");
+  return plainTextOf([...blocks, ...line]);
 }
 
 function plainText(node: ChapterNode): string {
@@ -402,7 +402,21 @@ function plainText(node: ChapterNode): string {
     return node.text;
   }
   const own = node.type === "image" ? node.attrs.alt : "";
-  return own + ("content" in node ? (node.content ?? []) : []).map(plainText).join("");
+  return own + plainTextOf("content" in node ? (node.content ?? []) : []);
+}
+
+/** 읽기 안에 또 든 루비는 글자들 뒤에 읽기를 한 번 적는다. */
+const plainTextOf = (nodes: readonly ChapterNode[]) =>
+  nodes
+    .map((node, index) => {
+      const reading = rubyReadingOf(node);
+      return plainText(node) + (reading === rubyReadingOf(nodes[index + 1]) ? "" : reading);
+    })
+    .join("");
+
+function rubyReadingOf(node: ChapterNode | undefined): string {
+  const marks = node?.type === "text" ? (node.marks ?? []) : [];
+  return marks.find((mark) => mark.type === "ruby")?.attrs.reading ?? "";
 }
 
 function readFootnote(element: XmlElement, id: string, context: Context): void {
