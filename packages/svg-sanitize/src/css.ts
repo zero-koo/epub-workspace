@@ -21,18 +21,17 @@ export interface CssScope {
   readonly budget: CssBudget;
 }
 
-/** 이것이 없는 값은 아무것도 불러오지 못한다. 이름을 다르게 적으려면 역슬래시가 있어야 한다. */
-const MAY_LOAD = /\\|url|image|src|expression/iu;
+/**
+ * 주소를 불러오거나 스크립트를 돌리는 함수, 그리고 주소로 읽힐 글자.
+ *
+ * 문자열이나 이름 속의 주소는 CSS 로는 불러오지 않지만, CSS 를 간단히 읽는 리더 앱은 다르게 읽을 수 있어 남기지 않는다.
+ * `.data:hover` 같은 선택자가 걸리지 않게 `data:` 와 `file:` 은 뒤까지 본다.
+ */
+const ADDRESS_TEXT =
+  /(?:url|src|image|image-set|expression)\(|[/\\]{2}|https?:|(?:java|vb)script:|(?:file|ftp):\/|data:\s*(?:\w+\/|[,;])|@import/iu;
 
-/** 글자로 적은 주소를 불러오거나 스크립트를 돌리는 함수. 흔한 `url()` 은 css-tree 가 `Url` 로 읽어 따로 본다. */
-const LOADING_FUNCTIONS: ReadonlySet<string> = new Set([
-  "expression",
-  "image",
-  "image-set",
-  "-webkit-image-set",
-  "src",
-  "url",
-]);
+/** 이것이 없는 값은 아무것도 불러오지 못한다. 이름을 다르게 적으려면 역슬래시가 있어야 하고, 주석은 글자를 쪼갠다. */
+const mayLoad = (css: string) => css.includes("\\") || css.includes("/*") || ADDRESS_TEXT.test(css);
 
 /** 남기는 @규칙. `@import`, `@namespace`, `@font-face` 는 파일 밖의 주소를 적는 자리다. */
 const KEPT_AT_RULES: ReadonlySet<string> = new Set([
@@ -48,8 +47,11 @@ const FORBIDDEN_PROPERTIES: ReadonlySet<string> = new Set(["direction", "unicode
 /** 불러올 수 없을 때 대신 쓸 색을 `url()` 뒤에 적을 수 있는 속성. */
 const PAINTS: ReadonlySet<string> = new Set(["fill", "stroke"]);
 
-/** 남기는 선언의 이름. css-tree 는 `*zoom` 같은 옛 편법도 읽지만 epubcheck 는 오류(`CSS-008`)로 본다. */
-const PROPERTY = /^-{0,2}[A-Za-z_][\w-]*$/u;
+/**
+ * 남기는 선언의 이름. css-tree 는 `*zoom` 같은 옛 편법도 읽지만 epubcheck 는 오류(`CSS-008`)로 본다.
+ * `https:/evil.example` 처럼 주소의 앞부분이 이름이 되는 것도 뺀다.
+ */
+const PROPERTY = /^(?!(?:https?|javascript|vbscript|file|ftp|data)$)-{0,2}[a-z_][\w-]*$/iu;
 
 /** `@media` 와 `@supports` 의 조건, `@keyframes` 의 이름에 쓰는 글자. 따옴표와 `#` 이 없어 주소를 적을 수 없다. */
 const PLAIN_PRELUDE = /^[\w\s():.,<>=/%*+-]+$/u;
@@ -62,13 +64,11 @@ export const cleanStylesheet = (css: string, scope: CssScope): string =>
 
 /** `style` 속성의 값. */
 export const cleanStyleAttribute = (css: string, scope: CssScope): string | undefined =>
-  MAY_LOAD.test(css) ? settle(css, scope, rewriteStyleAttribute) : css;
+  mayLoad(css) ? settle(css, scope, rewriteStyleAttribute) : css;
 
 /** `fill` 처럼 CSS 의 값을 적는 속성. 이름이 `property` 다. 읽을 수 없으면 브라우저처럼 없는 것으로 보고 `undefined` 를 준다. */
 export const cleanValue = (property: string, css: string, scope: CssScope): string | undefined =>
-  MAY_LOAD.test(css)
-    ? settle(css, scope, (value, pass) => rewriteValue(property, value, pass))
-    : css;
+  mayLoad(css) ? settle(css, scope, (value, pass) => rewriteValue(property, value, pass)) : css;
 
 /** 한 번 고쳐 쓰는 데 쓰는 것. */
 interface Pass {
@@ -205,9 +205,12 @@ function isDropped(node: CssNode): boolean {
     case "Atrule":
       return !(node.block && KEPT_AT_RULES.has(node.name.toLowerCase()) && isPlain(node.prelude));
     case "Rule":
-      return find(node.prelude, isUnreadableSelector) !== null;
+      return find(node.prelude, isUnreadableSelector) !== null || mentionsAddress(node.prelude);
     case "Declaration":
-      return !PROPERTY.test(node.property) || hasRaw(node.value);
+      // `!important` 가 아닌 `!글자` 는 문자열로 온다. 브라우저도 이런 선언을 버린다.
+      return (
+        !PROPERTY.test(node.property) || typeof node.important === "string" || hasRaw(node.value)
+      );
     default:
       return false;
   }
@@ -218,7 +221,7 @@ function isPlain(prelude: CssNode | null): boolean {
     return false;
   }
   const text = generate(prelude);
-  return PLAIN_PRELUDE.test(text) && !MAY_LOAD.test(text);
+  return PLAIN_PRELUDE.test(text) && !ADDRESS_TEXT.test(text);
 }
 
 /** css-tree 는 읽지만 epubcheck 는 오류로 보는 선택자까지 가린다. */
@@ -254,6 +257,23 @@ const isWellPlaced = (parts: readonly CssNode[]) =>
       : type !== "Percentage" || parts.length === 1,
   );
 
+/** `Url` 노드의 주소는 따로 바꾸므로 빼고, 문자열과 이름의 이스케이프를 풀어서 본다. */
+const mentionsAddress = (node: CssNode) =>
+  ADDRESS_TEXT.test(
+    ident.decode(
+      generate(node, {
+        decorator: (handlers) => ({
+          ...handlers,
+          node: (part) => {
+            if (part.type !== "Url") {
+              handlers.node(part);
+            }
+          },
+        }),
+      }),
+    ),
+  );
+
 const isForbidden = ({ property }: Declaration) =>
   FORBIDDEN_PROPERTIES.has(ident.decode(property).toLowerCase());
 
@@ -276,13 +296,11 @@ function localValue(property: string, value: Value, resolve: ResolveLocal): Valu
       } else {
         isBroken = true;
       }
-    } else if (node.type === "Function") {
-      isBroken ||= LOADING_FUNCTIONS.has(ident.decode(node.name).toLowerCase());
     } else if (node.type === "Raw") {
       isBroken = true;
     }
   });
-  return isBroken || value.children.isEmpty ? none() : value;
+  return isBroken || value.children.isEmpty || mentionsAddress(value) ? none() : value;
 }
 
 const none = (): Value => ({
