@@ -114,15 +114,18 @@ function headingsOf(node: ChapterNode): ChapterNode[] {
   return "content" in node ? (node.content ?? []).flatMap(headingsOf) : [];
 }
 
-function tokensOf(node: ChapterNode): string[] {
+function textsOf(node: ChapterNode): (ChapterNode & { type: "text" })[] {
   if (node.type === "text") {
-    const readings = (node.marks ?? []).map((mark) =>
-      mark.type === "ruby" ? mark.attrs.reading : "",
-    );
-    return [node.text, ...readings].join(" ").match(TOKEN) ?? [];
+    return [node];
   }
-  return "content" in node ? (node.content ?? []).flatMap(tokensOf) : [];
+  return "content" in node ? (node.content ?? []).flatMap(textsOf) : [];
 }
+
+const tokensOf = (doc: ChapterNode) =>
+  textsOf(doc).flatMap(({ text, marks = [] }) => {
+    const readings = marks.map((mark) => (mark.type === "ruby" ? mark.attrs.reading : ""));
+    return [text, ...readings].join(" ").match(TOKEN) ?? [];
+  });
 
 function nodeAt(doc: ChapterNode, path: readonly number[]): ChapterNode | undefined {
   return path.reduce<ChapterNode | undefined>(
@@ -138,7 +141,9 @@ it("글자를 잃지 않고 안전한 챕터 문서가 된다", async () => {
       const { doc, warnings } = readChapter(source, FILE);
       expect(plain(validateShape(doc))).toStrictEqual(plain(doc));
       expect(tokensOf(doc)).toStrictEqual(expect.arrayContaining(source.match(TOKEN) ?? []));
-      const inHeadings = new Set(headingsOf(doc).flatMap(tokensOf));
+      // `<ruby><h1>가</h1><rt>나</rt></ruby>` 의 읽기는 제목 요소 밖에 있어도 제목에 붙는 것이 맞다.
+      const headingTexts = headingsOf(doc).flatMap(textsOf);
+      const inHeadings = new Set(headingTexts.flatMap(({ text }) => text.match(TOKEN) ?? []));
       expect(plainTokens.filter((token) => inHeadings.has(token))).toStrictEqual([]);
 
       const report = JSON.stringify(warnings);
