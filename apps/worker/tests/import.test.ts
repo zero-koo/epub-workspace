@@ -1,6 +1,7 @@
 // biome-ignore-all lint/correctness/noNodejsModules: 테스트를 돌리는 Node 에서만 돈다
 import { Buffer } from "node:buffer";
 import { buffer } from "node:stream/consumers";
+import { setTimeout as sleep } from "node:timers/promises";
 import { FILE_QUOTA_BYTES } from "@epub/backend/convex/files.js";
 import { jpeg, png, pngOf, woff2 } from "@epub/backend/tests/sampleFiles.js";
 import { type BookWarning, parseEpub, writeEpubZip } from "@epub/epub";
@@ -414,6 +415,27 @@ describe("받지 못한 파일", () => {
     expect(await comparable(await world.storedBook())).toEqual(
       await comparable((await parseEpub(file)).book),
     );
+  });
+
+  it("한 묶음의 이미지를 20개까지 함께 올린다", async () => {
+    const files = Object.fromEntries(
+      Array.from({ length: 50 }, (_, at) => [
+        `${at}.png`,
+        ["image/png", pngOf(at + 1, 1)] as const,
+      ]),
+    );
+    const world = await setUpImport();
+    let uploading = 0;
+    let most = 0;
+    world.hooks.onUpload = async () => {
+      uploading += 1;
+      most = Math.max(most, uploading);
+      await sleep(5);
+      uploading -= 1;
+    };
+    const { progress } = await world.runImport(await epub(["<p>글</p>"], { files }));
+    expect(progress.status).toBe("done");
+    expect(most).toBe(20);
   });
 
   it("한 챕터의 501번째 이미지부터는 빼고 알린다", async () => {
