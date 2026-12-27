@@ -56,9 +56,11 @@ jobs:
             packages: --filter=@epub/epub
           - name: 픽스처와 epubcheck
             packages: --filter=@epub/fixtures --filter=@epub/epub-validate
+          - name: 작업자
+            packages: --filter=@epub/worker
           # 새 패키지는 저절로 여기 들어온다.
           - name: 나머지
-            packages: --filter=!@epub/epub --filter=!@epub/fixtures --filter=!@epub/epub-validate
+            packages: --filter=!@epub/epub --filter=!@epub/fixtures --filter=!@epub/epub-validate --filter=!@epub/worker
             hasHooks: true
 
     steps:
