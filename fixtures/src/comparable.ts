@@ -49,3 +49,28 @@ function withImageOrder(doc: ChapterDoc, orderOf: (id: string) => number): unkno
   });
   return visit(doc);
 }
+
+/** 내보내기는 본문에 보이는 순서로 에셋을 담고, 어디에도 보이지 않는 이미지는 담지 않는다. */
+export function inExportOrder(book: Book): Book {
+  const shown: string[] = [];
+  const visit = (node: ChapterNode) => {
+    if (node.type === "image") {
+      shown.push(node.attrs.src);
+    }
+    if ("content" in node) {
+      node.content?.forEach(visit);
+    }
+  };
+  for (const { doc } of book.chapters) {
+    visit(doc);
+  }
+  const order = new Set([
+    ...(book.coverId === undefined ? [] : [book.coverId]),
+    ...shown,
+    ...book.assets.filter(({ mediaType }) => mediaType.startsWith("font/")).map(({ id }) => id),
+  ]);
+  return {
+    ...book,
+    assets: [...order].flatMap((id) => book.assets.filter((asset) => asset.id === id)),
+  };
+}

@@ -7,7 +7,13 @@ const EXTENSION = /\.js$/u;
 
 registerHooks({
   resolve(specifier, context, next) {
-    const isSource = specifier.startsWith(".") && !context.parentURL?.includes("/node_modules/");
-    return next(isSource ? specifier.replace(EXTENSION, ".ts") : specifier, context);
+    try {
+      return next(specifier, context);
+    } catch (error) {
+      if (context.parentURL?.includes("/node_modules/") || !EXTENSION.test(specifier)) {
+        throw error;
+      }
+      return next(specifier.replace(EXTENSION, ".ts"), context);
+    }
   },
 });
