@@ -40,6 +40,7 @@ import type * as lib_projectLimit from "../lib/projectLimit.js";
 import type * as lib_projectRevision from "../lib/projectRevision.js";
 import type * as lib_sniffImage from "../lib/sniffImage.js";
 import type * as lib_toc from "../lib/toc.js";
+import type * as lib_unloggedArgs from "../lib/unloggedArgs.js";
 import type * as log from "../log.js";
 import type * as owner from "../owner.js";
 import type * as projects from "../projects.js";
@@ -86,6 +87,7 @@ declare const fullApi: ApiFromModules<{
   "lib/projectRevision": typeof lib_projectRevision;
   "lib/sniffImage": typeof lib_sniffImage;
   "lib/toc": typeof lib_toc;
+  "lib/unloggedArgs": typeof lib_unloggedArgs;
   log: typeof log;
   owner: typeof owner;
   projects: typeof projects;

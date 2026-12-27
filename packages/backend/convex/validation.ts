@@ -6,6 +6,7 @@
 
 import { type Infer, v } from "convex/values";
 import { internalMutation, internalQuery } from "./_generated/server.js";
+import { unloggedArgs } from "./lib/unloggedArgs.js";
 import { validationIssueValidator } from "./schema.js";
 
 /** 하루 한도(docs/REQUIREMENTS.md §7). */
@@ -104,8 +105,10 @@ export const cachedResult = internalQuery({
  *
  * Convex 는 원소가 8 192개를 넘는 배열을 인자로 받지 않는다. 그보다 많으면 부르는 쪽이 같은 순서로 먼저 자르고
  * 그 수를 `omittedIssues` 로 넘긴다.
+ *
+ * 문구에 원고가 들어올 수 있어 어긋난 인자를 로그에 남기지 않는다.
  */
-export const storeResult = internalMutation({
+export const storeResult = unloggedArgs(internalMutation)({
   args: { sha256: v.string(), ...resultFields },
   returns: v.null(),
   handler: async ({ db }, { sha256, issues, omittedIssues }) => {
