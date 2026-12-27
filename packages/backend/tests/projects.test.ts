@@ -142,7 +142,7 @@ describe("projects.create", () => {
     await addProjects(t, author.id, 1, { state: "purging" });
     const done = await addImport(t, author.id, { status: "done", finishedAt: 0 });
     await addImport(t, author.id, { status: "failed", finishedAt: 0, error: "x" });
-    await addImport(t, author.id, { status: "duplicate", duplicateOf: done });
+    await addImport(t, author.id, { status: "duplicate", finishedAt: 0, duplicateOf: done });
     await addImport(t, stranger.id, { status: "awaiting-upload" });
 
     await author.as.mutation(api.projects.create, draft);
