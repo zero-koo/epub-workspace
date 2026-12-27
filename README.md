@@ -10,6 +10,11 @@ Online EPUB editor — Editor Core sub-project.
 4. Push to a local Convex backend, no account needed. In `packages/backend`: `CONVEX_AGENT_MODE=anonymous pnpm exec convex dev --once`. Leave out `--once` to keep it running and push on every change.
 5. Download the pinned epubcheck and Java runtime that the tests need: `pnpm --filter @epub/epub-validate toolchain`. They go into `packages/epub-validate/.toolchain/`, and nothing is installed on your system.
 6. Run tests at the repo root: `pnpm test`
+7. Install the browsers for the browser tests: `pnpm --filter @epub/editor exec playwright install chromium webkit`. Then run `pnpm --filter @epub/editor test:browser`.
+
+To open the editor, keep step 4 running without `--once` and start `pnpm --filter @epub/editor dev` in another terminal. It reads `VITE_CONVEX_URL` from `packages/backend/.env.local` and opens on `http://localhost:5173`.
+
+The browser tests start a local Convex backend, build the editor against it, and serve the result with the rewrites and headers of `vercel.ts`. They use no account. Stop your own `convex dev` first, because both use the same local deployment. The tests also set its `SITE_URL` to `http://localhost:4173`, so set it back before you sign in on the dev server.
 
 Step 4 writes `packages/backend/.env.local` and regenerates `packages/backend/convex/_generated/`, which is committed. If `_generated/` conflicts in a merge, run step 4 again instead of resolving it by hand.
 
@@ -29,7 +34,9 @@ Google sign-in needs `SITE_URL` and both `AUTH_GOOGLE_*` variables. In the Googl
 
 ## Production deploy
 
-A push to `main` starts a Vercel Production build. That build runs `packages/backend/scripts/vercel-build.sh`, which builds the app and then pushes the Convex functions to production. Preview builds build the app only. A Production build without a production deploy key fails.
+A push to `main` starts a Vercel Production build. That build runs `packages/backend/scripts/vercel-build.sh`, which builds the app against the production Convex URL and then pushes the Convex functions to production. A Production build without a production deploy key fails. Other branches are not deployed (`git.deploymentEnabled` in `vercel.ts`): Google sign-in returns only to `SITE_URL`, and all projects share 100 deployments a day.
+
+The build writes the Content Security Policy into `_shell.html`, because the hashes of its inline scripts change with every build. `apps/editor/csp.ts` holds the policy and the origin of each Blob store. If you replace the production store, change it there too.
 
 Do these steps once, before the first Production build:
 
@@ -41,7 +48,7 @@ Do these steps once, before the first Production build:
 
 To roll back, revert the commit on `main` and push. The new build restores both the app and the functions. Vercel Instant Rollback does not rebuild, so it restores the app but leaves the Convex functions as they are. It also stops new builds from taking over the production domain. After one, promote the build of the revert, or later pushes update Convex but not the live app. Redeploying an old Production build does rebuild, so it also pushes the functions of that commit. Promoting a Preview build does the same with the functions of its branch. None of these restore data, and Convex rejects a push whose schema does not match the stored documents.
 
-To try the build without deploying, run `VERCEL_ENV=preview sh packages/backend/scripts/vercel-build.sh`.
+To try the build without deploying, do setup step 4 and run `VERCEL_ENV=preview sh packages/backend/scripts/vercel-build.sh`.
 
 ## Worker deploy
 
@@ -82,7 +89,7 @@ The matching Convex deployment has the same `WORKER_SECRET`, and `WORKER_URL` wi
 - `packages/xml` — XML parsing and writing with one implementation for Node and one for the browser
 - `fixtures` — sample books, their licences, and the round-trip tests
 - `apps/worker` — Vercel function that Convex calls to import and export books
-- `apps/editor` — TanStack Start frontend (Phase 4)
+- `apps/editor` — the editor, a TanStack Start app built to static files
 
 ## Docs
 

@@ -64,7 +64,7 @@
 - `useImportExtensions`: `.ts` 와 `.tsx` 는 `.js` 로 적는다. `forceJsExtensions` 는 `./app.css` 까지 `./app.js` 로 고쳐 쓰지 않는다. 패키지를 `tsc -b` 로 내보내면 import 의 확장자가 그대로 남는다. Convex 가 만든 파일도 `.js` 다.
 - `noIncrementDecrement`: `for` 의 끝에 오는 `i++` 은 받는다.
 - `useIterableCallbackReturn`: `forEach` 에 넘긴 함수가 값을 돌려주는 것도 막는다.
-- `useConsistentTestIt`: `it` 으로 적는다.
+- `useConsistentTestIt`: `it` 으로 적는다. Playwright 에는 `it` 이 없어 `**/e2e/**` 에서는 `test` 로 적는다.
 
 ### nursery
 
