@@ -12,6 +12,8 @@ import { useScreenTheme } from "./useScreenTheme.js";
 
 const REDRAW_DELAY_MS = 150;
 const READY_TIMEOUT_MS = 5000;
+/** 새로 받은 주소도 곧바로 죽었으면 받아도 소용없다. 주소는 15분 산다(ADR-0020). */
+const IMAGE_RETRY_MS = 60_000;
 
 export interface PreviewProps {
   doc: ChapterDoc;
@@ -21,7 +23,7 @@ export interface PreviewProps {
   language: string;
   /** 에셋 id 마다 서명한 주소. 아직 받지 못한 것은 없다. */
   imageUrls: ReadonlyMap<string, string>;
-  /** 그 에셋의 주소가 열리지 않는다. 프레임을 연 동안 에셋마다 한 번만 부른다. */
+  /** 그 에셋의 주소가 열리지 않는다. 프레임을 연 동안 같은 에셋은 1분에 한 번만 부른다. */
   onImageError: (assetId: string) => void;
 }
 
@@ -52,7 +54,7 @@ function draw(frame: HTMLIFrameElement | null, chapter: ChapterView, theme: "lig
 function Phone({ onRetry, onImageError, ...chapter }: PreviewProps & { onRetry: () => void }) {
   const { doc, title, language, imageUrls } = chapter;
   const frame = useRef<HTMLIFrameElement>(null);
-  const reported = useRef(new Set<string>());
+  const reported = useRef(new Map<string, number>());
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
   const theme = useScreenTheme();
 
@@ -66,8 +68,9 @@ function Phone({ onRetry, onImageError, ...chapter }: PreviewProps & { onRetry: 
       return;
     }
     for (const [assetId, url] of imageUrls) {
-      if (url === data.src && !reported.current.has(assetId)) {
-        reported.current.add(assetId);
+      const last = reported.current.get(assetId) ?? Number.NEGATIVE_INFINITY;
+      if (url === data.src && Date.now() - last > IMAGE_RETRY_MS) {
+        reported.current.set(assetId, Date.now());
         onImageError(assetId);
       }
     }

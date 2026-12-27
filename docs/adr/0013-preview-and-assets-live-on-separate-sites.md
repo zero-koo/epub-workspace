@@ -15,7 +15,7 @@
    - 편집기의 iframe 은 `sandbox="allow-scripts"` 다. `allow-same-origin` 을 함께 주지 않는다. 그래서 프레임의 출처는 `null` 이고 쿠키와 저장소를 읽지 못한다.
    - 스크립트는 보낸 창이 `parent` 일 때만 받는다. 받은 글을 `DOMParser` 의 `application/xhtml+xml` 로 읽어 노드만 옮겨 넣는다. 이렇게 넣은 `<script>` 는 돌지 않고, 이벤트 속성은 CSP 가 막는다.
    - 스크립트는 링크를 누르는 것을 막는다. 같은 문서 안의 각주만 직접 밀어 준다.
-   - 본문의 `<meta>` 와 `<link>` 는 빼고 넣는다. CSP 는 `<meta http-equiv="refresh">` 로 프레임이 옮겨 가는 것과 `<link rel="preconnect">` 로 밖에 연결하는 것을 막지 않는다.
+   - 본문의 `<meta>`, `<link>`, `<iframe>`, `<object>`, `<embed>` 와 `name` 속성은 빼고 넣는다. CSP 는 `<meta http-equiv="refresh">` 로 프레임이 옮겨 가는 것과 `<link rel="preconnect">` 로 밖에 연결하는 것을 막지 않는다. WebKit 은 `<iframe srcdoc>` 안에 글로 적은 `<link>` 로도 연결했다. `name="body"` 가 남으면 `document.body` 를 가려 다음 글을 그리지 못한다.
    - 스크립트는 `type="module"` 이 아니다. 출처가 `null` 인 문서에서 모듈은 CORS 에 막힌다.
    - 미리보기의 CSP 는 `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src <에셋 출처>; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors <편집기 출처>` 다.
 3. **편집기의 CSP 에 `frame-src <미리보기 출처>` 를 적는다.** 프레임의 출처가 `null` 이라 편집기는 `postMessage` 의 받는 곳을 `"*"` 로 적을 수밖에 없다. 프레임이 다른 사이트로 옮겨 가면 원고를 그 사이트에 보내게 된다. `frame-src` 가 옮겨 가는 것을 막는다.

@@ -2,6 +2,14 @@ import { DEFAULT_STYLE } from "@epub/epub/default-style";
 import type { FrameMessage, RenderMessage } from "./messages.js";
 import { READER_STYLE } from "./readerStyle.js";
 
+const { documentElement: root, body } = document;
+
+/**
+ * CSP 가 막지 않아 직접 빼는 요소. `<meta http-equiv="refresh">` 는 프레임을 옮기고, `<link rel="preconnect">` 는 밖에 연결한다. 뒤의 것은
+ * `<iframe srcdoc>` 안의 글로도 숨어 들어온다.
+ */
+const REMOVED = "meta, link, iframe, object, embed";
+
 const send = (message: FrameMessage) => parent.postMessage(message, "*");
 
 /**
@@ -22,7 +30,7 @@ function replaceBody(fresh: HTMLElement): void {
       kept.push([slot, same]);
     }
   }
-  document.body.replaceChildren(...fresh.childNodes);
+  body.replaceChildren(...fresh.childNodes);
   for (const [slot, image] of kept) {
     slot.replaceWith(image);
   }
@@ -30,19 +38,22 @@ function replaceBody(fresh: HTMLElement): void {
 
 function render({ xhtml, theme }: RenderMessage): void {
   const chapter = new DOMParser().parseFromString(xhtml, "application/xhtml+xml");
-  // CSP 가 보지 않는 둘이다. `<meta http-equiv="refresh">` 는 프레임을 옮기고 `<link rel="preconnect">` 는 밖에 연결한다.
-  for (const element of chapter.body.querySelectorAll("meta, link")) {
+  for (const element of chapter.body.querySelectorAll(REMOVED)) {
     element.remove();
+  }
+  // `<form name="body">` 가 있으면 `document.body` 가 그 요소를 가리켜 다음 글부터 그리지 못한다.
+  for (const element of chapter.body.querySelectorAll("[name]")) {
+    element.removeAttribute("name");
   }
   for (const link of chapter.body.querySelectorAll<HTMLElement>('a:not([href^="#"])')) {
     link.tabIndex = -1;
   }
-  document.documentElement.lang = chapter.documentElement.lang;
-  document.documentElement.dataset.theme = theme;
+  root.lang = chapter.documentElement.lang;
+  root.dataset.theme = theme;
   replaceBody(chapter.body);
 }
 
-/** 각주로 간다. 주소의 `#` 를 바꾸면 편집기의 뒤로 가기에 끼어들어 직접 민다. */
+/** 각주로 간다. `id` 는 비어 있지 않다. 주소의 `#` 를 바꾸면 편집기의 뒤로 가기에 끼어들어 직접 민다. */
 function goTo(id: string): void {
   const target = document.querySelector<HTMLElement>(`#${CSS.escape(id)}`);
   if (target) {
@@ -58,7 +69,7 @@ function followOnlyFootnotes(event: MouseEvent): void {
   event.preventDefault();
   const link = event.target instanceof Element ? event.target.closest("a") : null;
   const href = link?.getAttribute("href");
-  if (href?.startsWith("#")) {
+  if (href?.startsWith("#") && href.length > 1) {
     goTo(href.slice(1));
   }
 }
