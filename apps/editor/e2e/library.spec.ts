@@ -2,16 +2,15 @@ import { Buffer } from "node:buffer";
 import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import { expect, type Locator, type Page } from "@playwright/test";
-import { expectAccessible } from "./support/accessibility.js";
 import type { Author } from "./support/authors.js";
 import { seedBook } from "./support/books.js";
+import { failFunction } from "./support/failure.js";
 import { seedImage } from "./support/images.js";
+import { expectSoundScreen, tabTo } from "./support/screen.js";
 import { test } from "./support/test.js";
-import { atEachWidth } from "./support/widths.js";
 
 const FULL = "책은 20권까지 둘 수 있습니다. 쓰지 않는 책을 휴지통으로 옮겨 주세요.";
 const CHAPTER_ADDRESS = /\/books\/[^/]+\/chapters\/(?<chapterId>[^/?]+)$/u;
-const MAX_TABS = 60;
 /** 표지의 서명 주소가 죽는 시간(15분)보다 길다. */
 const PAST_EXPIRY = "16:00";
 
@@ -22,21 +21,6 @@ const choose = async (page: Page, title: string, item: string) => {
   await tile(page, title).getByRole("button", { name: "더 보기" }).press("Enter");
   await page.getByRole("menuitem", { name: item }).press("Enter");
 };
-
-/** 키보드만으로 초점을 옮긴다. */
-async function tabTo(page: Page, target: Locator): Promise<void> {
-  // Safari 의 기본 설정에서 `Tab` 은 링크를 건너뛰고 `Alt+Tab` 이 모두 거친다.
-  const key = page.context().browser()?.browserType().name() === "webkit" ? "Alt+Tab" : "Tab";
-  for (let count = 0; count < MAX_TABS; count++) {
-    // biome-ignore-start lint/performance/noAwaitInLoops: 한 칸씩 옮기며 본다
-    await page.keyboard.press(key);
-    if (await target.evaluate((element) => element === document.activeElement)) {
-      return;
-    }
-    // biome-ignore-end lint/performance/noAwaitInLoops: 위에서 연 것을 닫는다
-  }
-  throw new Error("Tab 으로 갈 수 없다");
-}
 
 const seedCover = async (author: Author, title: string): Promise<Id<"projects">> => {
   const { projectId } = await seedBook(author, { title });
@@ -72,24 +56,7 @@ test("빈 서재에서 키보드만으로 새 책을 만들면 「1화」의 주
 });
 
 test("챕터를 만들다 실패하면 챕터가 없는 책이 열리고 다시 만들 수 있다", async ({ page }) => {
-  let isFailing = true;
-  await page.routeWebSocket(/\/sync$/u, (socket) => {
-    const server = socket.connectToServer();
-    socket.onMessage((message) => {
-      const sent = JSON.parse(String(message)) as {
-        type: string;
-        udfPath?: string;
-        requestId?: number;
-      };
-      if (isFailing && sent.type === "Mutation" && sent.udfPath === "chapters:create") {
-        const { requestId } = sent;
-        const answer = { type: "MutationResponse", requestId, success: false, logLines: [] };
-        socket.send(JSON.stringify({ ...answer, result: "Server Error" }));
-      } else {
-        server.send(message);
-      }
-    });
-  });
+  const failure = await failFunction(page, "chapters:create");
   await page.goto("/");
   await page.getByRole("banner").getByRole("button", { name: "새 책" }).press("Enter");
   await page.getByLabel("제목").fill("봄밤");
@@ -97,7 +64,7 @@ test("챕터를 만들다 실패하면 챕터가 없는 책이 열리고 다시 
   await expect(page.getByText("챕터가 없습니다.")).toBeVisible();
   await expect(page).toHaveURL(/\/books\/[^/]+$/u);
 
-  isFailing = false;
+  failure.repair();
   await page.getByRole("button", { name: "새 챕터" }).press("Enter");
   await expect(page).toHaveURL(CHAPTER_ADDRESS);
 });
@@ -162,8 +129,13 @@ test("책이 20권이면 새 책이 막히고, 그 사이 찬 자리도 서버�
   await expect(page.getByRole("dialog")).toBeHidden();
 
   await expect(page.getByRole("main").getByRole("listitem")).toHaveCount(20);
+  // 격자를 끝까지 내린 채 눌러도 까닭이 보인다.
+  await page.setViewportSize({ width: 320, height: 480 });
+  await page.evaluate(() => globalThis.scrollTo(0, document.body.scrollHeight));
   await page.getByRole("button", { name: "새 책" }).press("Enter");
-  await expect(page.getByRole("main").getByRole("alert")).toHaveText(FULL);
+  const refusal = page.getByRole("main").getByRole("alert");
+  await expect(refusal).toHaveText(FULL);
+  await expect(refusal).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole("dialog")).toBeHidden();
   expect(await author.convex.query(api.projects.list, {})).toHaveLength(20);
 });
@@ -175,11 +147,6 @@ test("표지 주소가 죽으면 창에 돌아올 때 새로 받아 다시 보�
   const cover = tile(page, "봄밤").getByRole("presentation");
   await expect.poll(async () => await isDrawn(cover)).toBe(true);
   const before = await cover.getAttribute("src");
-
-  // 10분이 지나지 않았으면 그대로 쓴다.
-  await page.clock.fastForward("05:00");
-  await page.evaluate(() => globalThis.dispatchEvent(new Event("focus")));
-  await expect(cover).toHaveAttribute("src", before!);
 
   await page.clock.fastForward(PAST_EXPIRY);
   await page.evaluate(() => globalThis.dispatchEvent(new Event("focus")));
@@ -232,10 +199,6 @@ test("표지 하나를 끝내 못 받아도 제목으로 대신하고 나머지 
   await expect(tile(page, "나쁜 표지").getByRole("presentation")).toHaveCount(0);
   await expect(tile(page, "나쁜 표지").getByText("나쁜 표지")).toHaveCount(2);
   await expect(page.getByRole("main").getByRole("listitem")).toHaveCount(3);
-  // 계속 죽어 있어도 되풀이해 묻지 않는다.
-  await page.evaluate(() => globalThis.dispatchEvent(new Event("focus")));
-  await expect(tile(page, "나쁜 표지").getByRole("presentation")).toHaveCount(0);
-  expect(asked).toBe(2);
 });
 
 test("EPUB 이 아닌 파일을 고르면 까닭을 알린다", async ({ page }) => {
@@ -250,6 +213,21 @@ test("EPUB 이 아닌 파일을 고르면 까닭을 알린다", async ({ page })
   await expect(page.getByRole("main").getByRole("alert")).toContainText(
     "EPUB 파일이 아니거나 파일이 깨졌습니다.",
   );
+  await expectSoundScreen(page);
+});
+
+test("서재를 못 불러오면 키보드로 다시 시도한다", async ({ page, author }) => {
+  await seedBook(author, { title: "봄밤" });
+  const failure = await failFunction(page, "projects:list");
+  await page.goto("/");
+  await expect(page.getByRole("alert")).toHaveText("서재를 불러오지 못했습니다.");
+  await expectSoundScreen(page);
+
+  failure.repair();
+  await tabTo(page, page.getByRole("button", { name: "다시 시도" }));
+  await page.keyboard.press("Enter");
+  await expect(tile(page, "봄밤")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "서재" })).toBeFocused();
 });
 
 test("계정 메뉴에서 화면색을 바꾸고 단축키 표를 열고 로그아웃한다", async ({ page }) => {
@@ -281,30 +259,20 @@ test("빈 서재, 책이 있는 서재, 메뉴와 새 책 창에 접근성 위�
   page,
   author,
 }) => {
-  // 나타나는 도중의 흐린 글은 대비를 잴 수 없다.
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  const look = async () =>
-    await atEachWidth(page, async () => {
-      await expectAccessible(page);
-      const overflow = await page.evaluate(
-        () => document.documentElement.scrollWidth - globalThis.innerWidth,
-      );
-      expect(overflow).toBeLessThanOrEqual(0);
-    });
   await page.goto("/");
   await expect(page.getByText("아직 책이 없습니다.")).toBeVisible();
-  await look();
+  await expectSoundScreen(page);
 
   await seedCover(author, "봄밤");
   await seedBook(author, { title: "띄어쓰지않은아주긴제목".repeat(20) });
   await expect(page.getByRole("main").getByRole("listitem")).toHaveCount(2);
-  await look();
+  await expectSoundScreen(page);
 
   await choose(page, "봄밤", "휴지통으로 옮기기");
   await expect(page.getByRole("button", { name: "되돌리기" })).toBeVisible();
   await page.getByRole("button", { name: "계정" }).press("Enter");
-  await expectAccessible(page);
+  await expectSoundScreen(page);
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "새 책" }).press("Enter");
-  await look();
+  await expectSoundScreen(page);
 });

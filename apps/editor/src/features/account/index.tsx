@@ -18,8 +18,8 @@ const THEMES: readonly { value: Theme; label: string }[] = [
 export function AccountMenu() {
   const { signOut } = useAuth();
   const [theme, setTheme] = useState(currentTheme);
-  const [window, setWindow] = useState<"shortcuts" | "signOut" | null>(null);
-  const close = () => setWindow(null);
+  const [opened, setOpened] = useState<"shortcuts" | "unsaved" | "failed" | null>(null);
+  const close = () => setOpened(null);
 
   /** 함께 쓰는 컴퓨터에 원고가 남지 않게, 다 지운 뒤에만 로그아웃한다. */
   const forgetAndSignOut = async () => {
@@ -27,15 +27,16 @@ export function AccountMenu() {
     await signOut();
   };
   const leave = async () => {
-    try {
-      if (!(await hasLocalDrafts())) {
-        await forgetAndSignOut();
-        return;
-      }
-    } catch {
-      // 남은 글이 있는지 알 수 없으면 있는 것으로 보고 묻는다.
+    // 남은 글이 있는지 알 수 없으면 있는 것으로 보고 묻는다.
+    if (await hasLocalDrafts().catch(() => true)) {
+      setOpened("unsaved");
+      return;
     }
-    setWindow("signOut");
+    try {
+      await forgetAndSignOut();
+    } catch {
+      setOpened("failed");
+    }
   };
 
   return (
@@ -51,20 +52,28 @@ export function AccountMenu() {
           value={theme}
         />
         <MenuSeparator />
-        <MenuItem onSelect={() => setWindow("shortcuts")}>단축키</MenuItem>
+        <MenuItem onSelect={() => setOpened("shortcuts")}>단축키</MenuItem>
         <MenuLink to="/trash">휴지통</MenuLink>
         <MenuSeparator />
         <MenuItem onSelect={() => void leave()}>로그아웃</MenuItem>
       </Menu>
-      <ShortcutsDialog onClose={close} open={window === "shortcuts"} />
+      <ShortcutsDialog onClose={close} open={opened === "shortcuts"} />
       <ConfirmDialog
         cancelLabel="머무르기"
         confirmLabel="지우고 로그아웃"
         description="로그아웃하면 지워집니다."
         onClose={close}
         onConfirm={forgetAndSignOut}
-        open={window === "signOut"}
+        open={opened === "unsaved"}
         title="저장하지 못한 글이 이 기기에 있습니다."
+      />
+      <ConfirmDialog
+        cancelLabel="머무르기"
+        confirmLabel="다시 시도"
+        onClose={close}
+        onConfirm={forgetAndSignOut}
+        open={opened === "failed"}
+        title="로그아웃하지 못했습니다."
       />
     </>
   );

@@ -1,15 +1,46 @@
 // @vitest-environment jsdom
+import { ConvexError } from "convex/values";
+import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { books, button, close, FakeConvex, press, settle, show } from "./fakeConvex.js";
+import { Notices } from "../../ui/notices.js";
+import {
+  books,
+  button,
+  close,
+  currentPath,
+  FakeConvex,
+  press,
+  settle,
+  show,
+} from "./fakeConvex.js";
 import { Library } from "./index.js";
 
 const startImport = vi.hoisted(() => vi.fn());
 vi.mock("../imports/index.js", () => ({ useStartImport: () => startImport }));
 vi.mock("../account/index.js", () => ({ AccountMenu: () => null }));
+vi.mock("../bookInfo/index.js", () => ({
+  BookInfo: ({ projectId, open }: { projectId: string; open: boolean }) => (
+    <p>{`${projectId} 의 정보 ${open ? "열림" : "닫힘"}`}</p>
+  ),
+}));
 vi.mock("../recovery/index.js", () => ({ UnsavedNotice: () => <p>남은 글 알림</p> }));
 
 const NOT_EPUB = "EPUB 파일이 아니거나 파일이 깨졌습니다.";
 const FULL = "책은 20권까지 둘 수 있습니다. 쓰지 않는 책을 휴지통으로 옮겨 주세요.";
+
+/** 알림은 화면을 옮겨도 남는다. */
+function App() {
+  const [isHere, setIsHere] = useState(true);
+  return (
+    <>
+      {isHere ? <Library /> : null}
+      <button onClick={() => setIsHere(false)} type="button">
+        서재를 떠나기
+      </button>
+      <Notices />
+    </>
+  );
+}
 
 let convex: FakeConvex;
 
@@ -17,7 +48,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   startImport.mockClear();
   convex = new FakeConvex();
-  await show(Library, convex);
+  await show(App, convex);
 });
 
 afterEach(async () => {
@@ -25,6 +56,8 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+const RESTORE_FULL = "책은 20권까지 둘 수 있습니다. 다른 책을 휴지통으로 옮긴 뒤 되살려 주세요.";
+const refuse = async () => await Promise.reject(new ConvexError({ code: "project-limit-reached" }));
 const text = () => document.body.textContent;
 const file = (name: string, content = "x") => new File([content], name);
 
@@ -40,10 +73,11 @@ async function drop(...files: File[]): Promise<Event> {
 }
 
 it("불러오는 중에는 200ms 뒤에 빈 칸 여섯 개를 보인다", async () => {
-  const cells = () => document.querySelectorAll("[aria-busy=true] .aspect-2\\/3").length;
-  expect(cells()).toBe(0);
+  const busy = () => document.querySelector("[aria-busy=true]");
+  expect(busy()?.childElementCount).toBe(0);
   await settle(() => vi.advanceTimersByTime(200));
-  expect(cells()).toBe(6);
+  expect(busy()?.textContent).toBe("서재를 불러오는 중");
+  expect(busy()?.lastElementChild?.childElementCount).toBe(6);
 });
 
 it("못 불러오면 알리고, 다시 시도하면 새로 받는다", async () => {
@@ -55,6 +89,68 @@ it("못 불러오면 알리고, 다시 시도하면 새로 받는다", async () 
   await press("다시 시도");
   expect(document.querySelector("[role=alert]")).toBeNull();
   expect(text()).toContain("책 0");
+  // 누른 버튼이 없어졌으므로 화면의 제목에서 이어진다.
+  expect(document.activeElement?.textContent).toBe("서재");
+});
+
+it("책이 없으면 할 일 둘을 보인다", async () => {
+  await convex.reply({ data: [] });
+  const main = document.querySelector("main")!;
+  expect(main.textContent).toContain("아직 책이 없습니다.");
+  expect(main.textContent).toContain("새로 쓰거나 가지고 있는 EPUB 을 가져오세요.");
+  expect([...main.querySelectorAll("button")].map(({ textContent }) => textContent)).toEqual([
+    "새 책",
+    "가져오기",
+  ]);
+});
+
+it("「책 정보」는 그 책의 창을 연다", async () => {
+  await convex.reply({ data: books(1) });
+  await press("더 보기");
+  await press("책 정보");
+  expect(text()).toContain("p0 의 정보 열림");
+});
+
+it("되돌리지 못하면 까닭이 서재에 남는다", async () => {
+  convex.on.set("trash:restore", refuse);
+  await convex.reply({ data: books(1) });
+  await press("더 보기");
+  await press("휴지통으로 옮기기");
+  await press("되돌리기");
+  expect(document.querySelector("main [role=alert]")?.textContent).toBe(RESTORE_FULL);
+});
+
+it("서재를 떠난 뒤에 되돌리지 못하면 알림으로 까닭과 휴지통을 보인다", async () => {
+  convex.on.set("trash:restore", refuse);
+  await convex.reply({ data: books(1) });
+  await press("더 보기");
+  await press("휴지통으로 옮기기");
+  await press("서재를 떠나기");
+  await press("되돌리기");
+  expect(text()).toContain(RESTORE_FULL);
+  expect(button("휴지통 보기")).toBeDefined();
+});
+
+it("만드는 중에 창을 닫으면 다 만들어져도 그 책으로 옮겨 가지 않는다", async () => {
+  const made = Promise.withResolvers<string>();
+  const makeChapter = vi.fn();
+  convex.on.set("projects:create", () => made.promise);
+  convex.on.set("chapters:create", makeChapter);
+  await convex.reply({ data: [] });
+  await press("새 책");
+  const title = document.querySelector<HTMLInputElement>("[role=dialog] input")!;
+  await settle(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(title, "봄밤");
+    title.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await press("만들기");
+  await press("그만두기");
+  await settle(() => vi.runAllTimers());
+  expect(document.querySelector("[role=dialog]")).toBeNull();
+
+  await settle(() => made.resolve("p0"));
+  expect(makeChapter).toHaveBeenCalledWith({ projectId: "p0", title: "1화" });
+  expect(currentPath()).toBe("/");
 });
 
 it("저장하지 못한 글의 알림이 격자 위에 있다", async () => {

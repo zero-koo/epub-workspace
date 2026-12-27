@@ -1,7 +1,6 @@
 import type { Doc } from "@epub/backend/convex/_generated/dataModel.js";
 import { Link } from "@tanstack/react-router";
 import { Ellipsis } from "lucide-react";
-import { useState } from "react";
 import { IconButton } from "../../ui/button.js";
 import { Menu, MenuItem, MenuLink } from "../../ui/menu.js";
 
@@ -9,19 +8,18 @@ interface BookTileProps {
   book: Doc<"projects">;
   /** 표지를 읽는 주소. 표지가 없거나 받지 못했으면 없다. */
   coverUrl: string | undefined;
-  onCoverLoaded: () => void;
   onCoverBroken: () => void;
   onInfo: () => void;
   onTrash: () => void;
 }
 
 /** 표지 한 칸. 누르면 책을 연다. */
-export function BookTile({ book, coverUrl, onInfo, onTrash, ...cover }: BookTileProps) {
+export function BookTile({ book, coverUrl, onCoverBroken, onInfo, onTrash }: BookTileProps) {
   const titleId = `book-${book._id}`;
   const params = { projectId: book._id };
   return (
     <li className="relative flex flex-col gap-2">
-      <Cover {...cover} title={book.title} url={coverUrl} />
+      <Cover onCoverBroken={onCoverBroken} title={book.title} url={coverUrl} />
       <div className="flex items-start gap-1">
         <div className="min-w-0 flex-1">
           {/* 링크가 칸 전체를 덮는다. 「더 보기」만 그 위에 있다. */}
@@ -57,16 +55,14 @@ export function BookTile({ book, coverUrl, onInfo, onTrash, ...cover }: BookTile
 interface CoverProps {
   title: string;
   url: string | undefined;
-  onCoverLoaded: () => void;
   onCoverBroken: () => void;
 }
 
 /** 그림이 없거나 열리지 않으면 제목을 글로 넣는다. 칸 아래에 같은 제목이 있어 읽어 주지는 않는다. */
-function Cover({ title, url, onCoverLoaded, onCoverBroken }: CoverProps) {
-  const [brokenUrl, setBrokenUrl] = useState<string>();
+function Cover({ title, url, onCoverBroken }: CoverProps) {
   return (
     <div className="aspect-2/3 overflow-hidden rounded-cover border border-line bg-panel">
-      {url === undefined || url === brokenUrl ? (
+      {url === undefined ? (
         <p aria-hidden={true} className="line-clamp-6 wrap-anywhere m-4 text-center font-semibold">
           {title}
         </p>
@@ -76,11 +72,7 @@ function Cover({ title, url, onCoverLoaded, onCoverBroken }: CoverProps) {
           alt=""
           className="size-full object-cover"
           height={300}
-          onError={() => {
-            setBrokenUrl(url);
-            onCoverBroken();
-          }}
-          onLoad={onCoverLoaded}
+          onError={onCoverBroken}
           src={url}
           width={200}
         />

@@ -2,7 +2,7 @@ import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import { useNavigate } from "@tanstack/react-router";
 import { useMutation } from "convex/react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { PanelProps } from "../../contracts.js";
 import { formatLanguage } from "../../lib/format.js";
 import { errorMessage } from "../../lib/messages.js";
@@ -30,27 +30,24 @@ export function NewBook({ open, onClose }: PanelProps) {
     "editing",
   );
   const isMaking = step === "making";
+  /** 창을 닫으면 바뀐다. 만드는 중에 닫았으면 책은 서재에 생기고, 그 책으로 옮겨 가지는 않는다. */
+  const visit = useRef(Symbol("visit"));
 
   const close = () => {
+    visit.current = Symbol("visit");
     setTitle("");
     setLanguage(DEFAULT_LANGUAGE);
     setStep("editing");
     onClose();
   };
 
-  const openFirstChapter = async (projectId: Id<"projects">) => {
-    let chapterId: Id<"chapters">;
+  /** 챕터를 만들지 못해도 책은 만들어졌다. 챕터가 없는 책을 열면 거기서 다시 만든다(docs/SCREENS.md §9.7). */
+  const makeFirstChapter = async (projectId: Id<"projects">) => {
     try {
-      chapterId = await createChapter({ projectId, title: "1화" });
+      return await createChapter({ projectId, title: "1화" });
     } catch {
-      // 책은 만들어졌다. 챕터가 없는 책을 열면 거기서 다시 만들 수 있다(docs/SCREENS.md §9.7).
-      await navigate({ to: "/books/$projectId", params: { projectId } });
-      return;
+      return null;
     }
-    await navigate({
-      to: "/books/$projectId/chapters/$chapterId",
-      params: { projectId, chapterId },
-    });
   };
 
   const make = async () => {
@@ -63,10 +60,23 @@ export function NewBook({ open, onClose }: PanelProps) {
       return;
     }
     setStep("making");
+    const started = visit.current;
     try {
-      await openFirstChapter(await createProject({ title: trimmed, language }));
+      const projectId = await createProject({ title: trimmed, language });
+      const chapterId = await makeFirstChapter(projectId);
+      if (visit.current !== started) {
+        return;
+      }
+      await (chapterId === null
+        ? navigate({ to: "/books/$projectId", params: { projectId } })
+        : navigate({
+            to: "/books/$projectId/chapters/$chapterId",
+            params: { projectId, chapterId },
+          }));
     } catch (error) {
-      setStep({ failed: errorMessage(error) });
+      if (visit.current === started) {
+        setStep({ failed: errorMessage(error) });
+      }
     }
   };
 
@@ -80,13 +90,8 @@ export function NewBook({ open, onClose }: PanelProps) {
           </Button>
         </>
       }
-      // 만드는 동안에는 닫히지 않는다. 닫아도 책은 만들어지고 그 책으로 옮겨 간다.
-      isDirty={title !== "" && !isMaking}
-      onClose={() => {
-        if (!isMaking) {
-          close();
-        }
-      }}
+      isDirty={(title !== "" || language !== DEFAULT_LANGUAGE) && !isMaking}
+      onClose={close}
       open={open}
       title="새 책"
     >

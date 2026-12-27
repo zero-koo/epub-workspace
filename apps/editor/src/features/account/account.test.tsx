@@ -77,3 +77,13 @@ it("남은 글이 있는지 알 수 없으면 묻는다", async () => {
   expect(asks()).toContain(QUESTION);
   expect(did.steps).toEqual([]);
 });
+
+it("묻지 않고 로그아웃하다 실패하면 알리고, 다시 시도할 수 있다", async () => {
+  did.forget.mockRejectedValueOnce(new Error("비밀"));
+  await press("로그아웃");
+  expect(asks()).toContain("로그아웃하지 못했습니다.");
+  expect(asks()).not.toContain(QUESTION);
+  expect(did.steps).toEqual([]);
+  await press("다시 시도");
+  expect(did.steps).toEqual(["forget", "signOut"]);
+});

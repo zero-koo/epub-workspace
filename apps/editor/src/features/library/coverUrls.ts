@@ -11,9 +11,8 @@ const STALE_AFTER_MS = 10 * 60 * 1000;
 interface Covers {
   /** 표지를 읽는 주소. 아직 없거나 받지 못했으면 비어 있다. */
   urls: ReadonlyMap<AssetId, string>;
-  /** 주소는 받았는데 그림이 열리지 않았다. */
+  /** 주소는 받았는데 그림이 열리지 않았다. 그 주소를 버리고 한 번 새로 받는다. */
   onBroken: (assetId: AssetId) => void;
-  onLoaded: (assetId: AssetId) => void;
 }
 
 /**
@@ -36,10 +35,13 @@ export function useCoverUrls(assetIds: readonly AssetId[]): Covers {
       const received = await getUrls({ assetIds: [...assetIds] });
       if (pending.current === turn) {
         receivedAt.current = Date.now();
-        setUrls(new Map(assetIds.map((id, index) => [id, received[index] ?? ""])));
+        setUrls(new Map(assetIds.flatMap((id, index) => pair(id, received[index]))));
       }
     } catch {
       // 표지는 제목으로 대신한다. 목록이 바뀌거나 창에 돌아오면 다시 묻는다.
+      if (pending.current === turn) {
+        receivedAt.current = Number.NEGATIVE_INFINITY;
+      }
     }
     if (pending.current === turn) {
       pending.current = null;
@@ -48,6 +50,7 @@ export function useCoverUrls(assetIds: readonly AssetId[]): Covers {
 
   const askForMissing = useEffectEvent(() => {
     if (assetIds.some((id) => !urls.has(id))) {
+      retried.current.clear();
       void ask();
     }
   });
@@ -79,10 +82,8 @@ export function useCoverUrls(assetIds: readonly AssetId[]): Covers {
 
   return {
     urls,
-    onLoaded: (id) => {
-      retried.current.delete(id);
-    },
     onBroken: (id) => {
+      setUrls((known) => new Map([...known].filter(([knownId]) => knownId !== id)));
       if (retried.current.has(id)) {
         return;
       }
@@ -93,3 +94,6 @@ export function useCoverUrls(assetIds: readonly AssetId[]): Covers {
     },
   };
 }
+
+const pair = (id: AssetId, url: string | undefined): [AssetId, string][] =>
+  url === undefined ? [] : [[id, url]];

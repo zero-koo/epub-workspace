@@ -18,7 +18,8 @@ type Answer = { data: unknown } | { error: Error } | null;
 export class FakeConvex {
   /** 구독한 질의의 답. `null` 이면 아직 오지 않았다. */
   answer: Answer = null;
-  readonly calls: { name: string; args: unknown }[] = [];
+  /** 이름(`trash:restore`)마다 뮤테이션과 액션이 답하는 법. 없으면 뮤테이션은 `null`, 액션은 `[]` 이다. */
+  readonly on = new Map<string, (args: never) => unknown>();
   readonly #listeners = new Set<() => void>();
 
   /** 답을 바꾸고 화면에 알린다. */
@@ -44,15 +45,15 @@ export class FakeConvex {
       },
       journal: () => undefined,
     }),
-    mutation: async (ref: FunctionReference<"mutation">, args: unknown) => {
-      this.calls.push({ name: getFunctionName(ref), args });
-      return await Promise.resolve(null);
-    },
-    action: async () => await Promise.resolve([]),
+    mutation: async (ref: FunctionReference<"mutation">, args: never) =>
+      await (this.on.get(getFunctionName(ref))?.(args) ?? null),
+    action: async (ref: FunctionReference<"action">, args: never) =>
+      await (this.on.get(getFunctionName(ref))?.(args) ?? []),
   } as unknown as ConvexReactClient;
 }
 
 let root: Root | undefined;
+let path: (() => string) | undefined;
 
 /** 한 가지를 하고 화면이 다 바뀔 때까지 기다린다. `act` 가 주는 것은 Promise 가 아니라 thenable 이다. */
 export const settle = async (step: () => void) => await Promise.resolve(act(async () => step()));
@@ -64,6 +65,7 @@ export async function show(Screen: ComponentType, { client } = new FakeConvex())
   Element.prototype.checkVisibility = function isShown() {
     return this.isConnected;
   };
+  Element.prototype.scrollIntoView = vi.fn();
   document.body.innerHTML = "<div></div>";
   const rootRoute = createRootRoute({
     component: () => (
@@ -76,9 +78,13 @@ export async function show(Screen: ComponentType, { client } = new FakeConvex())
     routeTree: rootRoute,
     history: createMemoryHistory({ initialEntries: ["/"] }),
   });
+  path = () => router.state.location.pathname;
   root = createRoot(document.querySelector("div") as Element);
   await settle(() => root?.render(<RouterProvider router={router as never} />));
 }
+
+/** 화면이 옮겨 간 주소. */
+export const currentPath = () => path?.();
 
 export const close = async () => await settle(() => root?.unmount());
 
