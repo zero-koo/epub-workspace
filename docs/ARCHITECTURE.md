@@ -892,7 +892,7 @@ ADR-0011 의 요약.
 | XXE·billion laughs·외부 엔티티 | 모든 XML 을 `xml-adapter` 로 파싱. 파서가 보기 전에 DOCTYPE 을 검사함. 내부 서브셋이 있거나 모르는 DTD 를 가리키면 예외, `<!DOCTYPE html>` 과 XHTML·SVG·NCX·OEB 의 공개 DTD 는 읽지 않고 버림(ADR-0026). 어느 경우에도 요청하지 않는 것을 로컬 서버로 테스트함. |
 | SVG 를 통한 XSS | 저장 전 모든 SVG 를 DOMPurify `USE_PROFILES: { svg: true, svgFilters: true }` 를 바탕으로 정화(아래 「SVG 정화」). 편집기 업로드는 작업자가 정화하고 정화본만 에셋이 됨(§8.1). 래스터화는 편집증 모드용 선택지. |
 | 미리보기 iframe XSS | 미리보기는 다른 사이트인 별도 Vercel 프로젝트. iframe 은 `sandbox="allow-scripts"` 이고 `allow-same-origin` 이 없어 출처가 `null` 이다. 도는 스크립트는 우리 파일 하나뿐이고(`script-src 'self'`) 요청을 보낼 수 없다(`connect-src 'none'`). 편집기의 세션 토큰은 편집기 출처에 있어 미리보기에서 읽을 수 없음. CSP 는 ADR-0013 참고. `img-src` 는 이 배포의 에셋 출처 하나로 좁혀(§8.2) `validateShape` 를 우회한 문서의 추적 픽셀도 막음. |
-| 미리보기가 다른 사이트로 옮겨 가 원고를 받음 | 편집기의 `frame-src` 가 미리보기 출처 하나만 허용하고, 프레임의 스크립트가 링크를 막음. 막지 않으면 옮겨 간 사이트가 다음 원고를 받는 것을 확인함(ADR-0013). |
+| 미리보기가 다른 사이트로 옮겨 가 원고를 받음 | 편집기의 `frame-src` 가 미리보기 출처 하나만 허용하고, 프레임의 스크립트가 링크를 막고 본문의 `<meta>` 를 뺌. 주소는 우리 프로젝트에 배정된 것을 확인하고 적음. 막지 않으면 옮겨 간 사이트가 다음 원고를 받는 것을 확인함(ADR-0013). |
 | 편집기 출처의 XSS | 토큰이 `localStorage` 에 있어 편집기에서 도는 스크립트는 세션을 읽는다. 편집기의 `script-src` 는 우리 파일과 셸 스크립트의 해시만, `connect-src` 는 Convex 와 Blob 만 허용한다. 지시어 전체는 ADR-0027 에 있다. 원고는 TipTap 의 스키마를 거쳐서만 화면에 들어간다. |
 | 매니페스트 원격 URL(SSRF) | 가져오기 2단계에서 거절. 서버는 외부 URL 을 가져오지 않음. |
 | DRM 우회 시도 | 난독화가 아닌 알고리즘의 `encryption.xml` 은 거절. DRM 을 파헤치거나(우회 시도) 떼지 않음(ADR-0016). |
@@ -986,7 +986,7 @@ ADR-0011 의 요약.
 
 **합성 생성기 재현성.** `fixtures/synthetic/` 의 모든 픽스처는 `fixtures/scripts/build-fixtures.ts` 가 고정 시드(`FIXTURE_SEED = 0xe90b`. 원 스펙의 `0xEPUB` 은 16진수가 아니다)와 생성기 버전 상수(`FIXTURE_GENERATOR_VERSION = 1`)로 만든다. 같은 시드와 버전이면 바이트까지 같다(CI 가 `SHA256SUMS` 와 커밋된 파일로 단언). 버전은 책마다 패키지 문서에 적힌다. 버전을 올리려면 달라진 이유를 커밋에 적고 픽스처 기반 스냅샷을 모두 다시 본다.
 
-**시각 회귀 예산.** 미리보기는 `{정상 경로 픽스처 셋} × {밝은, 어두운} × {첫, 가운데, 마지막 챕터}` 로 18장, 화면은 10장 안쪽으로 묶는다. Playwright 의 스크린샷 비교를 쓰고 기준 그림을 레포에 커밋한다. Chromatic 과 Percy 는 무료 한도를 넘으면 돈이 들어 쓰지 않는다. 글자의 모양은 운영체제와 글꼴에 따라 달라지므로 버전을 고정한 Playwright 컨테이너의 chromium 에서만 찍고 견준다. 그림이 바뀌면 PR 의 diff 에 보인다. 다시 찍는 절차는 `docs/runbooks/visual-regression.md` 에 적는다.
+**시각 회귀 예산.** 미리보기는 `{정상 경로 픽스처 셋} × {밝은, 어두운} × {첫, 가운데, 마지막 챕터}` 로 18장, 화면은 10장 안쪽으로 묶는다. Playwright 의 스크린샷 비교를 쓰고 기준 그림을 레포에 커밋한다. Chromatic 과 Percy 는 무료 한도를 넘으면 돈이 들어 쓰지 않는다. 미리보기의 18장은 `apps/preview/e2e/pictures/` 에 있고, 틀 안쪽의 폭(272px)으로 챕터 전체를 찍는다. `with-ruby` 는 챕터가 하나, `heavy-footnotes` 는 둘이라 같은 그림이 겹쳐 서로 다른 그림은 12장이다. 글자의 모양은 운영체제와 글꼴에 따라 달라지므로 버전을 고정한 Playwright 컨테이너의 chromium 에서만 찍고 견준다. 그림이 바뀌면 PR 의 diff 에 보인다. 미리보기를 다시 찍는 명령은 `README.md` 의 「Preview deploy」에 있다.
 
 **보안 회귀(합성)**
 

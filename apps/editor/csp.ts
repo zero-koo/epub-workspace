@@ -9,6 +9,15 @@ export const BLOB_ORIGINS = {
   development: "https://nwwbmfuleprtrcb1.private.blob.vercel-storage.com",
 } as const;
 
+/**
+ * 미리보기 사이트(apps/preview). 편집기는 이 주소의 프레임에 원고를 보낸다. 우리 프로젝트에 배정된 것을 확인한 주소만 적는다.
+ * `epub-preview.vercel.app` 은 남의 사이트다(ADR-0013).
+ */
+export const PREVIEW_ORIGINS = {
+  production: "https://epub-workspace-preview.vercel.app",
+  development: "http://localhost:5174",
+} as const;
+
 /** `@vercel/blob` 이 올리기 주소를 만드는 API. */
 const UPLOADS = "https://vercel.com/api/blob/";
 
@@ -16,12 +25,13 @@ export interface CspSources {
   /** Convex 배포의 주소. 같은 곳에 WebSocket 으로도 붙는다. */
   convexUrl: string;
   blobOrigin: string;
+  previewOrigin: string;
   /** 셸에 든 인라인 스크립트마다의 `sha256-…`. */
   scriptHashes: readonly string[];
 }
 
 /** 지시어마다의 값. */
-export function cspDirectives({ convexUrl, blobOrigin, scriptHashes }: CspSources) {
+export function cspDirectives({ convexUrl, blobOrigin, previewOrigin, scriptHashes }: CspSources) {
   const { origin } = new URL(convexUrl);
   return {
     "default-src": ["'none'"],
@@ -30,8 +40,7 @@ export function cspDirectives({ convexUrl, blobOrigin, scriptHashes }: CspSource
     "font-src": ["'self'"],
     "img-src": ["'self'", "blob:", blobOrigin],
     "connect-src": ["'self'", origin, origin.replace("http", "ws"), UPLOADS, blobOrigin],
-    // 미리보기 사이트가 생기면(epub-workspace#51) 그 출처 하나를 적는다.
-    "frame-src": ["'none'"],
+    "frame-src": [previewOrigin],
     "base-uri": ["'none'"],
     "form-action": ["'none'"],
     "object-src": ["'none'"],

@@ -2,6 +2,7 @@
   "files": [],
   "references": [
     { "path": "./apps/editor" },
+    { "path": "./apps/preview" },
     { "path": "./apps/worker" },
     { "path": "./fixtures" },
     { "path": "./packages/backend" },

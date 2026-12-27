@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import process from "node:process";
 import { loadEnv } from "vite";
 // biome-ignore lint/correctness/useImportExtensions: Node 가 이 파일을 바로 돌린다. Node 는 `.js` 를 `.ts` 로 바꿔 찾지 않는다
-import { BLOB_ORIGINS } from "../csp.ts";
+import { BLOB_ORIGINS, PREVIEW_ORIGINS } from "../csp.ts";
 // biome-ignore lint/correctness/useImportExtensions: 위와 같다
 import { withCsp } from "./shellCsp.ts";
 
@@ -19,7 +19,11 @@ const { VITE_CONVEX_URL: convexUrl = "" } = loadEnv(
   resolve(ROOT, "../../packages/backend"),
 );
 // biome-ignore lint/style/noProcessEnv: Vercel 이 어느 환경의 빌드인지 알려 주는 길이다
-const isProduction = process.env.VERCEL_ENV === "production";
-const blobOrigin = BLOB_ORIGINS[isProduction ? "production" : "development"];
+const environment = process.env.VERCEL_ENV === "production" ? "production" : "development";
+const blobOrigin = BLOB_ORIGINS[environment];
+const previewOrigin = PREVIEW_ORIGINS[environment];
 
-await writeFile(SHELL, withCsp(await readFile(SHELL, "utf8"), { convexUrl, blobOrigin }));
+await writeFile(
+  SHELL,
+  withCsp(await readFile(SHELL, "utf8"), { convexUrl, blobOrigin, previewOrigin }),
+);

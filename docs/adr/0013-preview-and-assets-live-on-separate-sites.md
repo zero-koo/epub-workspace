@@ -1,7 +1,7 @@
 # ADR-0013 — 미리보기와 에셋은 편집기와 다른 사이트(eTLD+1)에서 서빙한다
 
 - **상태**: 수용됨. 결정 1과 2를 2026-12-27 에 고쳤다(아래 「바뀐 것」). 에셋 출처는 `assets.<eTLD+1>` 이 아니라 비공개 Vercel Blob 의 도메인이다(ADR-0020). 응답 헤더와 정책 파일은 우리가 붙이지 않는다
-- **날짜**: 2026-06-05, 고침 2026-12-27
+- **날짜**: 2026-06-05, 고침 2026-12-28
 - **관련**: ADR-0020 · ADR-0027 · `docs/ARCHITECTURE.md` §6 · §8.2 · §11 · §15 #27 · #44 · `docs/SCREENS.md` §11
 
 ## 맥락
@@ -10,11 +10,13 @@
 
 ## 결정
 
-1. **미리보기는 진짜로 분리된 Vercel 프로젝트**(`apps/preview`, 별도 배포)다. rewrite 나 경로 분리가 아니다. 주소는 `<프로젝트>.vercel.app` 이다. `vercel.app` 은 [Public Suffix List](https://publicsuffix.org/list/public_suffix_list.dat) 에 있어 프로젝트마다 다른 사이트다. 편집기에 도메인을 붙여도 미리보기는 `vercel.app` 에 둔다. 도메인을 사지 않아도 된다.
+1. **미리보기는 진짜로 분리된 Vercel 프로젝트**(`apps/preview`, 별도 배포)다. rewrite 나 경로 분리가 아니다. 주소는 `epub-workspace-preview.vercel.app` 이고 편집기는 `epub-editor-eight.vercel.app` 이다. `vercel.app` 은 [Public Suffix List](https://publicsuffix.org/list/public_suffix_list.dat) 에 있어 프로젝트마다 다른 사이트다. 편집기에 도메인을 붙여도 미리보기는 `vercel.app` 에 둔다. 도메인을 사지 않아도 된다.
 2. **미리보기 페이지에는 우리 스크립트 하나만 있다.** 편집기가 `postMessage` 로 보낸 XHTML 을 받아 본문을 바꿔 넣는 일만 한다.
    - 편집기의 iframe 은 `sandbox="allow-scripts"` 다. `allow-same-origin` 을 함께 주지 않는다. 그래서 프레임의 출처는 `null` 이고 쿠키와 저장소를 읽지 못한다.
    - 스크립트는 보낸 창이 `parent` 일 때만 받는다. 받은 글을 `DOMParser` 의 `application/xhtml+xml` 로 읽어 노드만 옮겨 넣는다. 이렇게 넣은 `<script>` 는 돌지 않고, 이벤트 속성은 CSP 가 막는다.
    - 스크립트는 링크를 누르는 것을 막는다. 같은 문서 안의 각주만 직접 밀어 준다.
+   - 본문의 `<meta>`, `<link>`, `<iframe>`, `<object>`, `<embed>` 와 `name` 속성은 빼고 넣는다. CSP 는 `<meta http-equiv="refresh">` 로 프레임이 옮겨 가는 것과 `<link rel="preconnect">` 로 밖에 연결하는 것을 막지 않는다. WebKit 은 `<iframe srcdoc>` 안에 글로 적은 `<link>` 로도 연결했다. `name="body"` 가 남으면 `document.body` 를 가려 다음 글을 그리지 못한다.
+   - 스크립트는 `type="module"` 이 아니다. 출처가 `null` 인 문서에서 모듈은 CORS 에 막힌다.
    - 미리보기의 CSP 는 `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src <에셋 출처>; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors <편집기 출처>` 다.
 3. **편집기의 CSP 에 `frame-src <미리보기 출처>` 를 적는다.** 프레임의 출처가 `null` 이라 편집기는 `postMessage` 의 받는 곳을 `"*"` 로 적을 수밖에 없다. 프레임이 다른 사이트로 옮겨 가면 원고를 그 사이트에 보내게 된다. `frame-src` 가 옮겨 가는 것을 막는다.
 4. **에셋은 비공개 Blob 저장소의 출처 하나에서만 읽는다**(ADR-0020). `img-src` 에 `*.blob.vercel-storage.com` 으로 넓혀 적지 않는다.
@@ -32,6 +34,8 @@
 - 문단 700개(약 1.6만 어절)를 다시 넣는 데 9~22 ms 걸렸고 밀어 둔 자리가 그대로였다. XHTML 을 만드는 시간은 빠져 있다.
 
 ## 바뀐 것
+
+**프로젝트 이름**(2026-12-28). 처음에는 `epub-preview` 로 지으려 했다. `epub-preview.vercel.app` 은 이미 남의 EPUB 뷰어가 쓰고 있어, 그대로 적었으면 편집기가 원고를 그 사이트에 보냈다. 그래서 `epub-workspace-preview` 로 바꾸고, 주소가 우리 프로젝트에 배정된 것을 확인한 뒤 적었다. 주소를 바꿀 때도 먼저 배정된 것을 확인한다. 프로젝트를 지우면 남이 그 주소를 가져갈 수 있으므로 편집기에서 먼저 뺀다.
 
 처음 결정은 iframe 에 `allow-scripts` 를 주지 않고 `script-src 'none'` 으로 두는 것이었다. 그러면 다른 출처의 문서에 브라우저가 만든 본문을 넣을 방법이 없다. 남는 길은 둘이고 모두 나쁘다.
 

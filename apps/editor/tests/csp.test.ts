@@ -7,7 +7,12 @@ import { withCsp } from "../scripts/shellCsp.js";
 import { tableIn } from "./markdownTable.js";
 
 const BLOB = "https://store.private.blob.vercel-storage.com";
-const SOURCES = { convexUrl: "https://happy-animal-123.convex.cloud", blobOrigin: BLOB };
+const PREVIEW = "https://preview.example";
+const SOURCES = {
+  convexUrl: "https://happy-animal-123.convex.cloud",
+  blobOrigin: BLOB,
+  previewOrigin: PREVIEW,
+};
 const ADR = "adr/0027-editor-ui-uses-base-ui-and-tailwind-tokens.md";
 
 /** 표가 말로 적은 자리의 값. */
@@ -16,8 +21,7 @@ const PLACES: Record<string, string> = {
   "https://<배포>.convex.cloud": "https://happy-animal-123.convex.cloud",
   "wss://<배포>.convex.cloud": "wss://happy-animal-123.convex.cloud",
   "<Blob 저장소의 출처>": BLOB,
-  // 미리보기 사이트가 생기기 전이다(epub-workspace#51).
-  "<미리보기 출처>": "'none'",
+  "<미리보기 출처>": PREVIEW,
 };
 
 const quoted = (cell: string) =>

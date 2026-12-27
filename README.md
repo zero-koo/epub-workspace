@@ -79,6 +79,40 @@ The worker does not start if one of them is missing.
 
 The matching Convex deployment has the same `WORKER_SECRET`, and `WORKER_URL` with the address of the worker. To replace the secret, set the new value in both places and deploy the worker again, because a deployment keeps the values it was built with. For production, run `npx vercel redeploy epub-worker.vercel.app --scope zerokoos-projects`. Jobs that start in between fail.
 
+## Preview deploy
+
+The preview (`apps/preview`) shows the manuscript in a sandboxed frame, so it is a separate site in its own Vercel project, `epub-workspace-preview` (ADR-0013). It is one static page and one script. The project has no environment variables and no Blob store. A push to `main` deploys it.
+
+Set these in the project settings. Everything else is in `apps/preview/vercel.ts`.
+
+| Setting | Value |
+|---|---|
+| Root Directory | `apps/preview`, with files outside it included in the build |
+| Node.js Version | 24.x |
+
+The two sites name each other, so an address that changes must change here too:
+
+| What changes | Where it is written |
+|---|---|
+| Preview address | `PREVIEW_ORIGINS` in `apps/editor/csp.ts`, for both the frame and the editor's `frame-src` |
+| Editor address | `frame-ancestors` in `apps/preview/vercel.ts` |
+| Production Blob store | `BLOB_ORIGINS` in `apps/editor/csp.ts` and `img-src` in `apps/preview/vercel.ts` |
+| Development Blob store | `BLOB_ORIGINS` in `apps/editor/csp.ts` and `apps/preview/vite.config.ts` |
+
+The editor sends the manuscript to whatever site is at the preview address. Before you write a new one, check that Vercel has assigned it to this project.
+
+Check the headers after a deploy with `curl -I https://epub-workspace-preview.vercel.app`.
+
+To see the preview next to a local editor, run `pnpm --filter @epub/preview dev`. It serves `http://localhost:5174` with the same headers, except that they allow the local editor and the development Blob store.
+
+The reference pictures in `apps/preview/e2e/pictures/` are taken and compared only on Linux, in the pinned Playwright container. To take them again, run this from the repo root:
+
+```sh
+pnpm --filter @epub/preview build
+docker run --rm --init --ipc=host --platform linux/amd64 -v "$PWD:$PWD" -w "$PWD/apps/preview" \
+  mcr.microsoft.com/playwright:v1.66.1-noble npx playwright test --project=pictures --update-snapshots
+```
+
 ## Project layout
 
 - `packages/backend` — Convex functions, schema and scheduled cleanup
@@ -89,6 +123,7 @@ The matching Convex deployment has the same `WORKER_SECRET`, and `WORKER_URL` wi
 - `packages/xml` — XML parsing and writing with one implementation for Node and one for the browser
 - `fixtures` — sample books, their licences, and the round-trip tests
 - `apps/worker` — Vercel function that Convex calls to import and export books
+- `apps/preview` — page that renders a chapter inside the editor, on its own site
 - `apps/editor` — the editor, a TanStack Start app built to static files
 
 ## Docs
