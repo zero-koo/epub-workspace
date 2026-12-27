@@ -93,7 +93,7 @@
 | 만료 전에 시작해 만료 뒤에 끝난 올리기 | **거절한다.** 1 MB 와 10 MB 를 만료 7.9초 전에 보내기 시작해 각각 만료 12초, 23초 뒤에 답을 받았다. 둘 다 403 이고 파일이 없다. 같은 10 MB 를 같은 속도로 보내도 만료 전에 끝나면 된다. 더 큰 파일은 보지 않았다 |
 | 서명된 비공개 주소의 헤더 | `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; media-src 'self'; style-src 'unsafe-inline'; img-src 'self'`, `Access-Control-Allow-Origin: *`, `Content-Disposition: attachment`, `Cache-Control: private`. PNG, SVG, WOFF2, EPUB 이 같다. `Cross-Origin-Resource-Policy` 는 없다 |
 | 미리보기 iframe | ADR-0013 의 CSP 를 붙인 다른 출처의 `sandbox` iframe(출처 `null`)에서 폰트와 이미지가 열린다. Chromium 과 WebKit 에서 화면으로 봤다. 서명을 망가뜨린 주소는 둘 다 열리지 않는다. 따로 한 번 봤다 |
-| 연결하지 않은 프로젝트의 OIDC 토큰 | `epub-worker` 의 개발 환경 토큰으로 목록, `head`, 읽기, 쓰기, 서명, 지우기가 모두 거절된다. 답이 `Not authorized` 로, 망가진 토큰의 `Invalid token` 과 다르다. 그래서 토큰은 알아보고 권한이 없어 거절한 것으로 본다. 따로 한 번 봤다 |
+| 연결하지 않은 프로젝트의 OIDC 토큰 | `epub-worker` 의 개발 환경 토큰으로 목록, `head`, 읽기, 쓰기, 서명, 지우기가 모두 거절된다. 답이 `Not authorized` 로, 망가진 토큰의 `Invalid token` 과 다르다. 그래서 토큰은 알아보고 권한이 없어 거절한 것으로 본다. 따로 한 번 봤다. 2026-12-27 에 배포된 `epub-worker-dev` 함수의 운영 환경 토큰으로도 개발용 저장소의 목록이 같은 답으로 거절됐다 |
 | 이미지 50개의 주소를 받는 시간 | 중앙값 1.0초(0.9~1.7초, 5번씩 두 번 실행). 1개는 0.43초, 로그인만 확인하는 쿼리는 0.15초다. Convex 로그에서 따로 보니 50개를 서명하는 데 0.75~0.92초, 1개에 0.26~0.31초를 썼다. 처음 부를 때는 1개에도 1.4초가 걸렸다 |
 
 **찾은 문제.** 작가 한 명이 올리기 주소를 한꺼번에 요청하면 일부가 실패한다. `assets.requestUpload` 가 모두 `ownerUsage` 의 한 행을 고치고, Convex 가 스스로 다시 해도 이기지 못한 것이 오류로 끝난다. 따로 세 번씩 재니 동시에 5개까지는 실패가 없었고, 10개에서 0~1개, 20개에서 1~2개, 50개에서 22~23개가 실패했다.
@@ -108,7 +108,7 @@
 
 ## 확인하지 못한 것
 
-- 배포된 Vercel 함수가 받는 운영 환경의 OIDC 토큰. 계정의 하루 배포 한도가 차서 개발 환경 토큰으로만 확인했다. 작업자를 처음 배포할 때 본다.
+- 배포된 Vercel 함수의 OIDC 토큰으로 목록 말고 다른 동작(읽기, 쓰기, 서명, 지우기)을 하는 경우. 개발 환경 토큰으로는 모두 거절됐다.
 - 기본 Convex 런타임에서도 `@vercel/blob` 이 도는지. 브라우저용 묶음에 Node 전용 모듈이 없어 가능성은 있지만 Node 런타임으로 충분하다.
 
 ## 이 결정을 뒤집어야 할 신호

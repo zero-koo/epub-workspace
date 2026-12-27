@@ -96,12 +96,13 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 | `log` | Convex | 로그를 남기는 유일한 곳. 정해진 이름과 숫자만 받는다(§13). |
 | `jobs` | Convex | 작업 토큰, `jobQuery`, `jobMutation`, `jobAction`, 작업 시작과 마감(ADR-0021). |
 | `chapter-ops` | Convex | 간격을 둔 위치로 순서 바꾸기, 초안 표시, 현재로 복원과 새 챕터로 복원, 분할 시 각주 무결성, `assets` 를 조회하는 `validateReferences(doc, projectId)`. |
+| `worker` | Vercel | `apps/worker`. Convex 가 부르는 주소(§7.1). 비밀, 경로, 메서드, 본문을 차례로 확인하고 202 로 답한 뒤 `import` 나 `export` 처리기를 돌린다. 처리기가 던진 예외는 여기서 끝난다. |
 | `audit` | Convex | 감사 로그(`auditLog`)에 쓰는 유일한 곳(epub-workspace#9). |
 | `crons` | Convex | 정리 작업(§5.7). |
 
 `epub-parse` 가 내놓고 `epub-build` 가 받는 책의 타입은 `packages/epub` 의 `Book` 이다. `metadata` 는 `projects.metadata` 와 같은 모양이다. 이미지와 폰트는 바이트 대신 바이트를 여는 함수로도 줄 수 있어 책 전체를 메모리에 올리지 않는다.
 
-워크스페이스는 pnpm 모노레포다. Convex 함수는 `packages/backend`, EPUB 모듈은 `packages/epub`, `packages/chapter`, `packages/xml`, `packages/epub-validate`, 편집기는 `apps/editor`, 작업자 함수는 `apps/worker` 에 둔다. 작업자는 배포 키도 Blob 연결도 없는 별도 Vercel 프로젝트다(ADR-0021). 도메인 타입은 Convex 가 `schema.ts` 에서 만든 `Doc<…>` 과 `Id<…>` 를 쓴다. 따로 관리하는 타입 패키지는 두지 않는다.
+워크스페이스는 pnpm 모노레포다. Convex 함수는 `packages/backend`, EPUB 모듈은 `packages/epub`, `packages/chapter`, `packages/xml`, `packages/epub-validate`, 편집기는 `apps/editor`, 작업자 함수는 `apps/worker` 에 둔다. 작업자는 배포 키도 Blob 연결도 없는 별도 Vercel 프로젝트이고, 개발과 운영이 나뉜다(ADR-0021). 도메인 타입은 Convex 가 `schema.ts` 에서 만든 `Doc<…>` 과 `Id<…>` 를 쓴다. 따로 관리하는 타입 패키지는 두지 않는다.
 
 Postgres 설계의 뼈대였던 `packages/shared-types`, `packages/project-store`, `packages/asset-store` 는 지웠다. 무엇을 버리고 바꿨는지는 §16 에 있다.
 
@@ -434,6 +435,23 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 ```
 
 호출 action 이 작업 토큰을 만들어 해시를 적고, 원문과 원본 EPUB 의 읽기 주소(작업 마감까지)를 작업자에게 보낸다. `import.begin` 을 다시 부르면 `awaiting-upload` 가 아닌 가져오기는 지금 상태를 그대로 돌려준다. 호출이 실패하면 action 이 한 번 더 부르고, 그래도 안 되면 `failed` 로 바꾼다. 작업자는 먼저 `jobMutation` 하나로 작업을 잡는다. `pending` 을 `parsing` 으로(내보내기는 `packaging` 으로) 바꾼 쪽만 일하고, 나머지는 "끝남"이라는 답을 받고 멈춘다. 그래서 두 번 불려도 하나만 일한다.
+
+작업자를 부르는 약속은 가져오기와 내보내기가 같다.
+
+```text
+POST {WORKER_URL}/jobs/{import|export}
+Authorization: Bearer {WORKER_SECRET}
+{ jobId: string, token: string, deadlineAt: number(밀리초 epoch), convexUrl: string }
+```
+
+| 답 | 언제 |
+|---|---|
+| 202 | 받았다. 이것만 성공이다 |
+| 401 | 비밀이 없거나 틀리다. 경로와 상관없이 가장 먼저 본다 |
+| 404, 405 | 다른 경로, `POST` 가 아닌 메서드 |
+| 400 | 본문이 약속과 다르거나 `convexUrl` 이 이 배포의 `CONVEX_URL` 과 다르다 |
+
+401, 404, 405 는 본문을 읽지 않고 답한다. 30초 안에 202 가 오지 않으면 Convex 가 같은 토큰으로 한 번 더 부른다. 작업자는 같은 요청이 두 번 온 것을 스스로 가리지 않고 작업을 잡는 mutation 에 맡긴다.
 
 - **올리기가 실패하면** 화면이 `import.cancel` 을 부른다. `awaiting-upload` 인 가져오기를 `failed` 로, 파일을 `deleting` 으로 바꾼다. 부르지 못하고 탭이 닫히면 버려진 업로드 정리가 약 2시간 안에 같은 일을 한다.
 - **`import.begin` 의 확인이 실패하면** 같은 길로 끝낸다. 파일이 아직 없을 때만 `awaiting-upload` 로 두고 다시 올리라고 답한다.
@@ -791,7 +809,7 @@ ADR-0011 의 요약.
 
 ## 13. 관측
 
-- **구조화 로그.** 작업자 함수와 Convex 함수가 작업 id, project id, user id, 소요 시간, 결과를 남긴다. Vercel 은 로그 드레인, Convex 는 로그 스트림(Pro 요금제)으로 앞으로 고를 관측 스택에 보낸다. 사용자 입력 필드(`title`, 챕터 `title`, 파일 이름)는 로그 전에 CR/LF 를 지운다. 챕터 `doc` 내용은 로그·breadcrumb 에 들어가지 않는다.
+- **구조화 로그.** 작업자 함수와 Convex 함수가 작업 id, project id, user id, 소요 시간, 결과를 남긴다. Vercel 은 로그 드레인, Convex 는 로그 스트림(Pro 요금제)으로 앞으로 고를 관측 스택에 보낸다. 작업자는 `apps/worker/src/log.ts` 에서만 로그를 남기고, 오류는 이름만 적는다. 메시지에는 원고나 서명 주소가 들어 있을 수 있다. 사용자 입력 필드(`title`, 챕터 `title`, 파일 이름)는 로그 전에 CR/LF 를 지운다. 챕터 `doc` 내용은 로그·breadcrumb 에 들어가지 않는다.
 - **카운터와 타이머.**
   - 파이프라인: `import.duration`, `export.duration`, `epubcheck.duration`, `epubcheck.cache_hit_ratio`, `cleanup.deletions`(작업별), `files.delete_retries`, `files.delete_stuck`(10번 넘게 실패), `files.drift`(어긋남 점검)
   - 편집기: `chapter.save.stale_rate`(작가별), `autosave.queue_depth`, `idb_recovery_prompt.shown`
