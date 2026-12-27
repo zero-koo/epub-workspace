@@ -3,10 +3,11 @@
 /**
  * 개발용 배포에서 가져오기와 내보내기가 끝까지 되는지 확인한다(docs/ARCHITECTURE.md §12.1).
  *
- *   pnpm verify-jobs                    `abandoned`, `large`, `heavy` 를 뺀 모두
- *   pnpm verify-jobs books large        고른 것만. 이름은 `groups` 에 있다
- *   pnpm verify-jobs --clean <id>       도중에 죽은 실행이 남긴 것 지우기. id 는 처음에 출력한 작가의 것이다
+ *   pnpm --filter @epub/worker verify-jobs                `onRequest` 인 묶음을 뺀 모두
+ *   pnpm --filter @epub/worker verify-jobs books large    고른 것만. 이름은 `groups` 에 있다
+ *   pnpm --filter @epub/worker verify-jobs --clean <id>   도중에 죽은 실행이 남긴 것 지우기. id 는 처음에 출력한 작가의 것이다
  *
+ * `large` 의 이미지는 50장이고 `VERIFY_IMAGES=500` 처럼 바꾼다. 한 장이 고급 작업 하나다. Hobby 의 한도는 한 달 2 000번이다.
  * 개발용 배포 키를 환경 변수 `CONVEX_DEPLOY_KEY` 로 준다. `LOCAL_WORKER_URL` 과 `LOCAL_WORKER_SECRET` 을 주면 배포된
  * 작업자 대신 그 작업자에게 맡긴다. 책의 제목, 주소, 토큰은 출력하지 않는다. 만든 것은 끝날 때 지운다.
  */
@@ -22,7 +23,7 @@ import type { Doc, Id } from "@epub/backend/convex/_generated/dataModel.js";
 import type { JobId } from "@epub/backend/convex/jobAccess.js";
 import {
   admin,
-  allRows,
+  appRows,
   CONVEX_URL,
   check,
   checkFailed,
@@ -34,6 +35,7 @@ import {
   rowsOf,
   runInternal,
   signIn,
+  slowestSvg,
   system,
   tally,
   together,
@@ -55,7 +57,7 @@ const SETTLE_MS = 17 * MINUTE;
 const GONE_MS = 150 * MINUTE;
 const LANES = 3;
 const CHAPTERS = 1000;
-const LARGE_IMAGES = 50;
+const LARGE_IMAGES = Number(process.env.VERIFY_IMAGES ?? 50);
 
 interface Author {
   client: ConvexHttpClient;
@@ -65,20 +67,19 @@ interface Author {
 // --- 작업 맡기기
 
 type JobTable = "exports" | "imports";
-type Row<Table extends JobTable> = Doc<Table>;
 
 const localWorker = {
   url: process.env.LOCAL_WORKER_URL ?? "",
   secret: process.env.LOCAL_WORKER_SECRET ?? "",
 };
 
-async function rowOf<Table extends JobTable>(table: Table, jobId: JobId): Promise<Row<Table>> {
-  const rows = await allRows({ componentId: null, tableName: table });
+async function rowOf<Table extends JobTable>(table: Table, jobId: JobId): Promise<Doc<Table>> {
+  const rows = await appRows(table);
   const row = rows.find(({ _id }) => _id === jobId);
   if (row === undefined) {
     throw new Error("작업의 행이 없다");
   }
-  return row as unknown as Row<Table>;
+  return row;
 }
 
 /**
@@ -95,6 +96,12 @@ async function takeOver(table: JobTable, jobId: JobId) {
   const { deadlineAt } = progress;
   await setPending(table, jobId, { deadlineAt, tokenHash });
   return { jobId, token, deadlineAt, convexUrl: CONVEX_URL };
+}
+
+/** 작업자가 잡을 때까지 본다. */
+async function claimed<Table extends JobTable>(table: Table, jobId: JobId): Promise<Doc<Table>> {
+  const row = await rowOf(table, jobId);
+  return row.progress.status === "pending" ? await claimed(table, jobId) : row;
 }
 
 async function setPending(
@@ -205,7 +212,7 @@ async function importedProject(author: Author, epub: Uint8Array) {
     throw new Error(`가져오기가 ${describe(progress)} 로 끝났다`);
   }
   const { projectId } = progress;
-  const assets = await rowsIn("assets", projectId);
+  const assets = await assetsIn(projectId);
   tally.advancedOperations += assets.length;
   return { projectId, warnings, seconds };
 }
@@ -215,8 +222,8 @@ const describe = (progress: { status: string }) =>
 
 const secondsSince = (startedAt: number) => ((performance.now() - startedAt) / SECOND).toFixed(1);
 
-async function rowsIn(tableName: string, projectId: Id<"projects">) {
-  const rows = await allRows({ componentId: null, tableName });
+async function assetsIn(projectId: Id<"projects">): Promise<Doc<"assets">[]> {
+  const rows = await appRows("assets");
   return rows.filter((row) => row.projectId === projectId);
 }
 
@@ -253,8 +260,8 @@ async function exportBook(author: Author, projectId: Id<"projects">, validate = 
 async function checkEtag(author: Author): Promise<void> {
   const importId = await uploadSource(author, await syntheticBook("minimal-3.epub"));
   const { fileId } = await rowOf("imports", importId);
-  const files = await allRows({ componentId: null, tableName: "files" });
-  const pathname = String(files.find(({ _id }) => _id === fileId)?.pathname);
+  const files = await appRows("files");
+  const { pathname } = first(files.filter(({ _id }) => _id === fileId));
   const [head] = await runInternal(internal.blobStore.heads, { pathnames: [pathname] });
   const urls = await runInternal(internal.blobStore.signGets, {
     pathnames: [pathname],
@@ -343,7 +350,7 @@ async function checkRefused(author: Author): Promise<void> {
   for (const [name, read, error] of REFUSED) {
     // biome-ignore lint/performance/noAwaitInLoops: 작가 한 명이 함께 가져올 수 있는 것은 셋까지다
     const { progress } = await importBook(author, await read());
-    check(name, progress.status === "failed" && progress.error === error, `${describe(progress)}`);
+    check(name, progress.status === "failed" && progress.error === error, describe(progress));
   }
   await checkNothingLeft(author);
 }
@@ -359,7 +366,12 @@ async function codeThrownBy(call: Promise<unknown>): Promise<string> {
 
 /** 보이는 프로젝트가 없고, 남은 파일은 모두 지울 차례를 기다린다. */
 async function checkNothingLeft({ client, userId }: Author): Promise<void> {
-  const projects = await client.query(api.projects.list, {});
+  const visible = await client.query(api.projects.list, {});
+  const hidden = (await appRows("projects")).filter(({ ownerId }) => ownerId === userId);
+  const projects = [
+    ...visible,
+    ...hidden.filter(({ lifecycle }) => lifecycle.state === "importing"),
+  ];
   const files = (await rowsOf(userId)).filter(({ tableName }) => tableName === "files");
   const kept = files.filter(({ row }) => (row.state as Doc<"files">["state"]).kind !== "deleting");
   check(
@@ -371,21 +383,33 @@ async function checkNothingLeft({ client, userId }: Author): Promise<void> {
 
 const ACTIVE = /<script|\son[a-z]+\s*=|javascript:|<foreignObject|https?:\/\/(?!www\.w3\.org\/)/iu;
 
+async function downloadText(url: string): Promise<string> {
+  const response = await fetch(url);
+  const body = await response.text();
+  if (!(response.ok && body.includes("<svg"))) {
+    throw new Error(`SVG 를 읽지 못했다: ${response.status}`);
+  }
+  return body;
+}
+
 async function checkMaliciousSvg(author: Author): Promise<void> {
-  for (const name of ["edge/malicious-svg.epub", "edge/svg-with-script.epub"]) {
+  for (const [name, expected] of [
+    ["edge/malicious-svg.epub", 8],
+    ["edge/svg-with-script.epub", 1],
+  ] as const) {
     // biome-ignore lint/performance/noAwaitInLoops: 결과를 책마다 차례로 적는다
     const { projectId } = await importedProject(author, await syntheticBook(name));
-    const svgs = (await rowsIn("assets", projectId)).filter(
+    const svgs = (await assetsIn(projectId)).filter(
       ({ contentType }) => contentType === "image/svg+xml",
     );
     const urls = await author.client.action(api.assets.getUrls, {
-      assetIds: svgs.map(({ _id }) => _id as Id<"assets">),
+      assetIds: svgs.map(({ _id }) => _id),
     });
-    const bodies = await Promise.all(urls.map(async (url) => await (await fetch(url)).text()));
+    const bodies = await Promise.all(urls.map(downloadText));
     const active = bodies.filter((body) => ACTIVE.test(body)).length;
     check(
       `악성 SVG ${name}`,
-      bodies.length > 0 && active === 0,
+      bodies.length === expected && active === 0,
       `저장한 SVG ${bodies.length}개, 스크립트나 바깥 주소가 남은 것 ${active}개`,
     );
   }
@@ -417,20 +441,27 @@ async function checkSuperseded(author: Author): Promise<void> {
     await largeBook({ chapters: 200, images: 3 }),
   );
   const older = await beginExport(author, projectId);
+  await claimed("exports", older);
   await author.client.mutation(api.chapters.create, { projectId, title: "새 챕터" });
   const newer = await beginExport(author, projectId);
-  const [first_, second] = await Promise.all([exportOf(author, older), exportOf(author, newer)]);
+  const [superseded, latest] = await Promise.all([
+    exportOf(author, older),
+    exportOf(author, newer),
+  ]);
   // 밀려난 작업자가 늦게 무엇을 적는지 보려고 기다린다.
   await sleep(20 * SECOND);
-  const files = await rowsIn("assets", projectId);
-  const kept = files.filter(({ kind }) => kind === "export-epub").length;
+  const files = await appRows("files");
+  const kept = files.filter(
+    (file) =>
+      file.projectId === projectId && file.kind === "export-epub" && file.state.kind !== "deleting",
+  ).length;
   check(
     "내보내는 중에 고치고 다시 내보내기",
-    first_.progress.status === "superseded" &&
-      first_.progress.supplantedBy === newer &&
-      second.progress.status === "done" &&
+    superseded.progress.status === "superseded" &&
+      superseded.progress.supplantedBy === newer &&
+      latest.progress.status === "done" &&
       kept === 1,
-    `${describe(first_.progress)}, ${describe(second.progress)}, 내보낸 파일 ${kept}개`,
+    `${describe(superseded.progress)}, ${describe(latest.progress)}, 내보낸 EPUB ${kept}개`,
   );
   const same = await beginExport(author, projectId, false);
   const repeated = await author.client.mutation(api.exports.begin, {
@@ -449,11 +480,7 @@ async function checkSuperseded(author: Author): Promise<void> {
 async function checkRecalled(author: Author): Promise<void> {
   const importId = await uploadSource(author, await largeBook({ chapters: 200, images: 0 }));
   await untilWritable(async () => await author.client.action(api.imports.begin, { importId }));
-  let { progress } = await rowOf("imports", importId);
-  while (progress.status === "pending") {
-    // biome-ignore lint/performance/noAwaitInLoops: 작업자가 잡을 때까지 본다
-    ({ progress } = await rowOf("imports", importId));
-  }
+  const { progress } = await claimed("imports", importId);
   if (!("tokenHash" in progress)) {
     throw new Error(`되돌리기 전에 ${progress.status} 로 끝났다`);
   }
@@ -463,9 +490,10 @@ async function checkRecalled(author: Author): Promise<void> {
   await setPending("imports", importId, { deadlineAt, tokenHash });
   const startedAt = performance.now();
   const recalled = await importOf(author, importId);
+  // 멈추지 않은 첫 작업자가 끝냈다면 몇 초면 된다.
   check(
     "부른 것을 잃으면 다시 부른다",
-    recalled.progress.status === "done",
+    recalled.progress.status === "done" && performance.now() - startedAt > MINUTE,
     `${describe(recalled.progress)}, 잃은 뒤 ${secondsSince(startedAt)}초`,
   );
 }
@@ -597,10 +625,6 @@ async function largeBook({ chapters, images, imageBytes = 100_000, slowSvgs = 0 
   });
 }
 
-/** docs/ARCHITECTURE.md §11.1 의 최악의 입력. */
-const slowestSvg = () =>
-  `<svg xmlns="http://www.w3.org/2000/svg">${"<g>".repeat(248)}${"<g/>t".repeat(198_994)}${"</g>".repeat(248)}</svg>`;
-
 /** 무작위 화소라 압축되지 않는 회색 PNG. */
 function noisyPng(byteSize: number): Uint8Array {
   const side = Math.floor(Math.sqrt(byteSize));
@@ -629,11 +653,11 @@ function noisyPng(byteSize: number): Uint8Array {
 
 /** 시간과 메모리는 작업자의 로그에서 읽는다. 여기서는 작가가 기다린 시간을 적는다. */
 async function checkLarge(author: Author): Promise<void> {
-  const images = Number(process.env.VERIFY_IMAGES ?? LARGE_IMAGES);
+  const images = LARGE_IMAGES;
   const epub = await largeBook({ chapters: CHAPTERS, images });
   const { projectId, seconds, warnings } = await importedProject(author, epub);
   const chapters = await author.client.query(api.chapters.list, { projectId });
-  const assets = (await rowsIn("assets", projectId)).filter(({ kind }) => kind === "image");
+  const assets = (await assetsIn(projectId)).filter(({ kind }) => kind === "image");
   check(
     `${CHAPTERS}챕터, 이미지 ${images}장 가져오기`,
     chapters.length === CHAPTERS && assets.length === images && warnings.length === 0,
@@ -661,22 +685,27 @@ async function checkHeavy(author: Author): Promise<void> {
 }
 
 type Check = (author: Author) => Promise<void>;
+interface Group {
+  checks: Check[];
+  /** 오래 걸리거나 고급 작업을 많이 써서 이름을 적어야 돈다. */
+  onRequest?: true;
+}
 
 /** 묶음마다 작가를 새로 만든다. 한 묶음 안의 확인은 함께 돈다. */
-const groups: Record<string, Check[]> = {
-  etag: [checkEtag],
-  books: Array.from(
-    { length: LANES },
-    (_, lane) => async (author) => await checkLane(author, lane),
-  ),
-  safety: [checkRefused, checkMaliciousSvg],
-  repeats: [checkDuplicate, checkSuperseded, checkRecalled],
-  abandoned: [checkAbandoned],
-  large: [checkLarge],
-  heavy: [checkHeavy],
+const groups: Record<string, Group> = {
+  etag: { checks: [checkEtag] },
+  books: {
+    checks: Array.from(
+      { length: LANES },
+      (_, lane) => async (author) => await checkLane(author, lane),
+    ),
+  },
+  safety: { checks: [checkRefused, checkMaliciousSvg] },
+  repeats: { checks: [checkDuplicate, checkSuperseded, checkRecalled] },
+  abandoned: { checks: [checkAbandoned], onRequest: true },
+  large: { checks: [checkLarge], onRequest: true },
+  heavy: { checks: [checkHeavy], onRequest: true },
 };
-/** 오래 걸리거나 고급 작업을 많이 써서 이름을 적어야 돈다. */
-const ON_REQUEST: ReadonlySet<string> = new Set(["abandoned", "heavy", "large"]);
 
 async function withAuthor(run: Check): Promise<void> {
   const userId = await createAuthor();
@@ -703,14 +732,17 @@ async function main(): Promise<void> {
     await cleanUp(names[1] ?? "");
     return;
   }
+  if (!Number.isInteger(LARGE_IMAGES)) {
+    throw new Error("VERIFY_IMAGES 는 정수다");
+  }
   const unknown = names.filter((name) => !Object.hasOwn(groups, name));
   if (unknown.length > 0) {
     throw new Error(
       `없는 이름: ${unknown.join(", ")}. ${Object.keys(groups).join(", ")} 가운데 고른다`,
     );
   }
-  for (const [name, checks] of Object.entries(groups)) {
-    if (names.length === 0 ? !ON_REQUEST.has(name) : names.includes(name)) {
+  for (const [name, { checks, onRequest }] of Object.entries(groups)) {
+    if (names.length === 0 ? !onRequest : names.includes(name)) {
       // biome-ignore lint/performance/noAwaitInLoops: 묶음끼리 작업자의 시간을 나눠 쓰지 않는다
       await together(checks.map(withAuthor));
     }

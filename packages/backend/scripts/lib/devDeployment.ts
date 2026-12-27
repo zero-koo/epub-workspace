@@ -16,7 +16,7 @@ import {
   type PaginationResult,
 } from "convex/server";
 import { internal } from "../../convex/_generated/api.js";
-import type { Id } from "../../convex/_generated/dataModel.js";
+import type { Doc, Id, TableNames } from "../../convex/_generated/dataModel.js";
 
 const DEPLOYMENT = "giant-jackal-479";
 export const CONVEX_URL = `https://${DEPLOYMENT}.ap-southeast-2.convex.cloud`;
@@ -80,7 +80,7 @@ export function first<Item>([item]: Item[]): Item {
   return item;
 }
 
-export type Row = Record<string, unknown> & { _id: string };
+type Row = Record<string, unknown> & { _id: string };
 
 export const system = {
   components: makeFunctionReference<"query", Record<string, never>, { id: string; path: string }[]>(
@@ -114,13 +114,17 @@ export const system = {
   >("_system/frontend/deleteDocuments"),
 };
 
+/** 정화가 가장 오래 걸리는 입력(docs/ARCHITECTURE.md §11.1). */
+export const slowestSvg = () =>
+  `<svg xmlns="http://www.w3.org/2000/svg">${"<g>".repeat(248)}${"<g/>t".repeat(198_994)}${"</g>".repeat(248)}</svg>`;
+
 export async function createAuthor(): Promise<Id<"users">> {
   const method = { name: "google" as const, profile: { id: "verify-live", emailVerified: false } };
   return await runInternal(internal.users.create, { method });
 }
 
 /** 토큰은 15분 동안 듣는다. */
-export async function signIn(owner: ConvexHttpClient, userId: Id<"users">): Promise<void> {
+export async function signIn(client: ConvexHttpClient, userId: Id<"users">): Promise<void> {
   const signInRef = makeFunctionReference<
     "mutation",
     Record<string, unknown>,
@@ -139,7 +143,7 @@ export async function signIn(owner: ConvexHttpClient, userId: Id<"users">): Prom
     },
     "auth",
   );
-  owner.setAuth(accessToken);
+  client.setAuth(accessToken);
 }
 
 /** 확인용 작가와 이어진 행. 다른 사람이 만든 행은 남긴다. */
@@ -173,7 +177,7 @@ export async function rowsOf(userId: string) {
   return found.filter(({ row }) => ids.has(row._id));
 }
 
-export async function allRows({
+async function allRows({
   componentId,
   tableName,
 }: {
@@ -195,6 +199,11 @@ export async function allRows({
     ({ continueCursor: cursor, isDone } = page);
   }
   return rows;
+}
+
+/** 앱의 표는 스키마가 행의 모양을 정한다. */
+export async function appRows<Table extends TableNames>(tableName: Table): Promise<Doc<Table>[]> {
+  return (await allRows({ componentId: null, tableName })) as unknown as Doc<Table>[];
 }
 
 async function storedPathnames(): Promise<string[]> {

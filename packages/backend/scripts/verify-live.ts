@@ -41,6 +41,7 @@ import {
   note,
   runInternal,
   signIn,
+  slowestSvg,
   system,
   tally,
   together,
@@ -54,8 +55,6 @@ const MB = 1_000_000;
 const CHAPTERS = 1000;
 const IMAGES = 50;
 const SVGS = 10;
-const NESTED = 248;
-const SLOWEST_MARKUP = 198_994;
 const TIMING_RUNS = 5;
 /** 행 없이 올리는 파일의 앞 글자. 정리할 때 이것으로 찾는다. */
 const PREFIX = "files/verifylive";
@@ -341,12 +340,8 @@ async function checkSvgs(projectId: Id<"projects">): Promise<void> {
   const seconds = ((performance.now() - startedAt) / SECOND).toFixed(1);
   check(`SVG ${SVGS}개를 한 번에 올리고 등록하기`, done === SVGS, `${done}개, ${seconds}초`);
 
-  // §11.1 의 최악의 입력.
-  const slowest = svg(
-    `${"<g>".repeat(NESTED)}${"<g/>t".repeat(SLOWEST_MARKUP)}${"</g>".repeat(NESTED)}`,
-  );
   const slowStartedAt = performance.now();
-  const [slow] = await uploadAssets(projectId, [slowest], "image/svg+xml");
+  const [slow] = await uploadAssets(projectId, [Buffer.from(slowestSvg())], "image/svg+xml");
   const slowSeconds = ((performance.now() - slowStartedAt) / SECOND).toFixed(1);
   check(
     "가장 오래 걸리는 SVG",
