@@ -85,6 +85,7 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 | `opf-writer` | Vercel | 같은 값에 식별자, 고친 시각, 목차 문서의 경로를 더한 것 → OPF3 XML(순수). 시각은 밖에서 받아 같은 입력이면 결과가 같다. 목차 랜드마크가 목차 문서를 가리키므로 그 문서를 스파인 끝에 `linear="no"` 로 넣는다(RSC-011). 다시 읽으면 `opf-reader` 의 `spine` 에도 나오니, `epub-parse` 가 `toc.path` 와 같은 것을 챕터에서 뺀다. 제목이나 언어가 비었으면 깨진 OPF 를 쓰지 않고 `OpfError` 를 던진다. |
 | `nav-writer` | Vercel | 목차 → `nav.xhtml`(랜드마크 포함). 챕터에 없는 `id` 를 가리키는 조각은 부르는 쪽이 뗀다(RSC-012). `epub-build` 는 챕터 단위로만 가리켜 조각을 쓰지 않는다. |
 | `epub-zip` | Vercel | 쓰기는 순서 있는 파일 목록 → `.epub` 바이트 스트림. 파일의 내용도 스트림으로 받아 하나씩 흘린다. `mimetype` 이 첫 항목, STORED, extra field 없음, 나머지는 DEFLATE. 같은 입력이면 바이트까지 같다. 읽기는 `.epub` 바이트 → 경로와 내용의 사전. 상한(§11)을 넘거나 경로가 위험하면 구별되는 `ZipError` 를 던진다. ZIP 배치 불변식을 소유한다. |
+| `svg-sanitize` | Vercel | SVG 바이트 → 정화한 SVG 바이트(순수). `packages/svg-sanitize` 의 `sanitizeSvg`. 가져오기와 편집기 업로드가 함께 쓴다. 정화할 수 없으면 원본을 돌려주지 않고 `SvgError` 를 던진다. 규칙과 상한은 §11 에 있다. |
 | `epub-validate` | 격리 러너 | 고정 버전 epubcheck jar 를 `.epub` 에 돌려 구조화된 이슈를 돌려준다. 자격 증명도 외부 네트워크도 없는 Vercel Sandbox 에서 돈다(ADR-0012, ADR-0025). |
 | `chapter-codec` | 브라우저, Vercel, Convex | ProseMirror JSON ↔ EPUB XHTML(`writeChapter`, `readChapter`). 브라우저 미리보기와 서버 내보내기가 함께 쓴다. 순수하며 `{ parseXML, serializeXML }` 어댑터를 주입받는다. 변환 규칙은 §7.2 에 있다. `packages/chapter` 에 있고, 이 패키지가 문서 타입(§5.4), 왕복 테스트용 정규화기 `normalize(doc)`, 순수 모양 검사 `validateShape(value)`(§9.3)도 내보낸다. Convex 는 모양 검사만 쓴다. |
 | `chapter-migrations` | 브라우저, Vercel, Convex | `docSchemaVersion` v1 → v2 → … 앞으로 가는 이전 사슬(ADR-0015). `packages/chapter` 에 있다. |
@@ -105,7 +106,7 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 
 `epub-parse` 가 내놓고 `epub-build` 가 받는 책의 타입은 `packages/epub` 의 `Book` 이다. `metadata` 는 `projects.metadata` 와 같은 모양이다. 이미지와 폰트는 바이트 대신 바이트를 여는 함수로도 줄 수 있어 책 전체를 메모리에 올리지 않는다.
 
-워크스페이스는 pnpm 모노레포다. Convex 함수는 `packages/backend`, EPUB 모듈은 `packages/epub`, `packages/chapter`, `packages/xml`, `packages/epub-validate`, 편집기는 `apps/editor`, 작업자 함수는 `apps/worker` 에 둔다. 작업자는 배포 키도 Blob 연결도 없는 별도 Vercel 프로젝트이고, 개발과 운영이 나뉜다(ADR-0021). 도메인 타입은 Convex 가 `schema.ts` 에서 만든 `Doc<…>` 과 `Id<…>` 를 쓴다. 따로 관리하는 타입 패키지는 두지 않는다.
+워크스페이스는 pnpm 모노레포다. Convex 함수는 `packages/backend`, EPUB 모듈은 `packages/epub`, `packages/chapter`, `packages/xml`, `packages/svg-sanitize`, `packages/epub-validate`, 편집기는 `apps/editor`, 작업자 함수는 `apps/worker` 에 둔다. 작업자는 배포 키도 Blob 연결도 없는 별도 Vercel 프로젝트이고, 개발과 운영이 나뉜다(ADR-0021). 도메인 타입은 Convex 가 `schema.ts` 에서 만든 `Doc<…>` 과 `Id<…>` 를 쓴다. 따로 관리하는 타입 패키지는 두지 않는다.
 
 Postgres 설계의 뼈대였던 `packages/shared-types`, `packages/project-store`, `packages/asset-store` 는 지웠다. 무엇을 버리고 바꿨는지는 §16 에 있다.
 
@@ -739,8 +740,8 @@ ADR-0011 의 요약.
 | ZIP 폭탄·압축 해제 증폭 | 스트림 압축 해제. 압축 해제 합계 > 200 MB, 또는 1 MB 를 넘게 풀리는 항목의 압축률 > 100배, 또는 항목 > 10 000 이면 거절. 헤더에 적힌 크기가 아니라 실제로 나온 바이트로 세고, 적힌 크기나 CRC 와 다르면 거절한다. 여러 항목이 같은 바이트를 가리켜 압축된 크기의 합이 파일보다 크면 거절한다. 안에 든 ZIP 은 풀지 않는다. 폭탄은 테스트가 메모리에서 만든다. |
 | 글 파일의 메모리 증폭 | XML 트리와 챕터 문서는 원본보다 수백 배 커질 수 있음. 글 파일 하나 3 MB, 본문 합계 1억 자를 넘으면 멈춤(`docs/REQUIREMENTS.md` §7.2). 상한까지 채운 책을 Node 26 의 힙을 1 GB 로 묶고 읽어 메모리 부족 없이 거절하는 것을 확인함(2026-12-26, 로컬) |
 | ZIP 항목 경로 탈출 | 경로에 `..` 나 역슬래시가 있거나 절대 경로면 거절. 정규화한 경로가 겹쳐도 거절. 한글은 NFC 로 맞춰 견준다. |
-| XXE·billion laughs·외부 엔티티 | 모든 XML 을 `xml-adapter` 로 파싱. 파서가 보기 전에 DOCTYPE 을 검사함. 내부 서브셋이 있거나 모르는 DTD 를 가리키면 예외, `<!DOCTYPE html>` 과 XHTML·NCX·OEB 의 공개 DTD 는 읽지 않고 버림(ADR-0026). 어느 경우에도 요청하지 않는 것을 로컬 서버로 테스트함. |
-| SVG 를 통한 XSS | 저장 전 모든 SVG 를 DOMPurify `USE_PROFILES: { svg: true, svgFilters: true }` 로 정화. 편집기 업로드는 작업자가 정화하고 정화본만 에셋이 됨(§8.1). 래스터화는 편집증 모드용 선택지. |
+| XXE·billion laughs·외부 엔티티 | 모든 XML 을 `xml-adapter` 로 파싱. 파서가 보기 전에 DOCTYPE 을 검사함. 내부 서브셋이 있거나 모르는 DTD 를 가리키면 예외, `<!DOCTYPE html>` 과 XHTML·SVG·NCX·OEB 의 공개 DTD 는 읽지 않고 버림(ADR-0026). 어느 경우에도 요청하지 않는 것을 로컬 서버로 테스트함. |
+| SVG 를 통한 XSS | 저장 전 모든 SVG 를 DOMPurify `USE_PROFILES: { svg: true, svgFilters: true }` 를 바탕으로 정화(아래 「SVG 정화」). 편집기 업로드는 작업자가 정화하고 정화본만 에셋이 됨(§8.1). 래스터화는 편집증 모드용 선택지. |
 | 미리보기 iframe XSS | 미리보기는 별도 Vercel 프로젝트, 별도 eTLD+1(`preview.<eTLD+1>`). iframe `sandbox` 에 `allow-scripts` 없음. 편집기의 세션 토큰은 편집기 출처에 있어 미리보기에서 읽을 수 없음. CSP 는 ADR-0013 참고. `img-src`/`font-src` 는 이 배포의 에셋 출처 하나로 좁혀(§8.2) `validateShape` 를 우회한 문서의 추적 픽셀도 막음. |
 | 매니페스트 원격 URL(SSRF) | 가져오기 2단계에서 거절. 서버는 외부 URL 을 가져오지 않음. |
 | DRM 우회 시도 | 난독화가 아닌 알고리즘의 `encryption.xml` 은 거절. DRM 을 파헤치거나(우회 시도) 떼지 않음(ADR-0016). |
@@ -755,7 +756,22 @@ ADR-0011 의 요약.
 | 계정 단위 남용 | 활성 프로젝트, 동시 가져오기, 하루 내보내기, 총 파일 바이트, 하루 epubcheck 실행에 작가 단위 상한(`docs/REQUIREMENTS.md` §7). epubcheck 는 프로젝트별·작가별 상한을 함께 걸어 프로젝트를 많이 만들어 우회할 수 없음. |
 | ProseMirror JSON DoS | §9.3 의 상한과 프로토타입 키 제거. |
 | 로그 주입·원고 개인정보 | 프로젝트 `title`, 챕터 `title`, `metadata.author`, 원래 파일 이름은 구조화 로그 전에 CR/LF 제거. 챕터 `doc` 내용은 민감 개인정보로 분류해 로그, Sentry breadcrumb, 오류 추적 페이로드에 절대 넣지 않음. |
-| 공급망 | `epubcheck.jar`, `@rgrove/parse-xml`, `yauzl`, `yazl`, `DOMPurify`, `@vercel/blob`, `convex`, `@convex-dev/auth`, ProseMirror 패키지는 lockfile 로 고정. Renovate 는 보안 업데이트만 자동 머지, 메이저 업그레이드는 PR 리뷰. `epubcheck` 와 JRE 의 sha256 을 레포에 커밋하고, 받을 때와 돌리기 전, Sandbox 스냅샷을 만들 때 검증(ADR-0025). |
+| 공급망 | `epubcheck.jar`, `@rgrove/parse-xml`, `yauzl`, `yazl`, `DOMPurify`, `jsdom`, `css-tree`, `@vercel/blob`, `convex`, `@convex-dev/auth`, ProseMirror 패키지는 lockfile 로 고정. Renovate 는 보안 업데이트만 자동 머지, 메이저 업그레이드는 PR 리뷰. `epubcheck` 와 JRE 의 sha256 을 레포에 커밋하고, 받을 때와 돌리기 전, Sandbox 스냅샷을 만들 때 검증(ADR-0025). |
+
+### 11.1 SVG 정화
+
+`sanitizeSvg` 의 결과는 UTF-8 로 적은 XML 이고, 다시 정화해도 바이트까지 같다. jsdom 이 만든 문서는 이벤트 루프가 돌아야 메모리에서 풀리므로 비동기 함수이고, 파일마다 루프를 한 번 돌린다.
+
+- **순서.** `xml-adapter` 로 읽고, SVG 이름공간 밖의 것을 뺀 뒤, jsdom 의 DOM 에서 DOMPurify 로 거른다. 그다음 주소와 `id` 와 CSS 를 정리하고 `xml-adapter` 로 쓴다. DOMPurify 는 `https:` 주소와 CSS 를 거르지 않아 뒤의 단계가 필요하다.
+- **DOCTYPE** 은 다른 XML 과 같게 다룬다(ADR-0026). SVG 1.0 과 1.1 의 공개 DTD(potrace 가 적는 `SVG 20010904` 포함)는 버리고 읽는다. 내부 서브셋이 있으면 거절하므로, 자기 엔티티를 정의하는 옛 Illustrator 의 SVG 는 받지 못한다.
+- **스크립트와 움직임.** `<script>`, 이벤트 속성, `<foreignObject>`, SMIL 요소를 모두 뺀다. 그림은 움직이기 전의 모습이 된다. `<foreignObject>` 로 적은 글은 사라지고, `<switch>` 에 다른 그림이 있으면 그것이 보인다.
+- **주소.** 같은 파일 안의 `#id` 만 남긴다. `<image>` 에 바로 넣은 PNG, JPEG, GIF, WebP 는 앞의 바이트를 확인하고 남긴다. `<a>` 는 껍데기만 남긴다. 문서 안을 가리켜도 epubcheck 가 `RSC-011` 오류를 내고, 그림 속의 링크는 눌리지 않는다.
+- **CSS.** `css-tree` 로 읽는다. 파일 밖을 가리키는 `url()` 은 `none` 이 되고, `fill` 과 `stroke` 는 뒤에 적은 색이 있으면 그 색이 된다. @규칙은 조건이 단순한 `@media`, `@supports`, `@keyframes` 만 남긴다. `@import`, `@font-face`, `@layer`, `@container` 와 겹쳐 적은 규칙(`&`), 브라우저는 읽어도 epubcheck 가 오류(`CSS-008`)로 보는 선택자와 선언, EPUB 이 금지한 `direction` 과 `unicode-bidi`(`CSS-001`)는 뺀다. 그래서 바로 넣은 글꼴은 다른 글꼴로 보인다. css-tree 가 쓴 글을 다시 읽으면 다르게 읽히는 일이 있어 바뀌지 않을 때까지 되풀이한다. css-tree 3.2.1 은 앞에서 읽은 글의 토큰이 남아 다음 글에서 영원히 도는 결함이 있어, 읽기 전에 그 자리를 비운다(`css.ts` 의 `clearTokens`).
+- **`id`.** 겹치면 첫 요소만 갖는다. XML 이름이 아니거나 ASCII 가 아니면 `id-1` 처럼 바꾸고 가리키는 곳도 함께 바꾼다. 이름 규칙을 어긴 `id` 는 `RSC-005`, 없는 곳을 가리키는 주소는 `RSC-012` 오류가 된다.
+- **상한.** 정화 전과 뒤에 각각 10 MB, 깊이 256, `<` 와 `=` 를 더해 20만 개, 한 요소의 속성 256개, 속성값 10만 자(`d`, `points`, 바로 넣은 그림은 제외), 읽을 CSS 100만 자와 오류 1 000개, `<use>` 를 모두 펼친 요소 20만 개다.
+- **최악의 입력.** 상한까지 채운 입력에서 가장 오래 걸린 것은 약 8초(깊이 250 안에 요소와 글을 번갈아 20만 개 놓은 1 MB)이고, 다른 일이 도는 컴퓨터에서는 11초였다. 메모리를 가장 많이 쓴 것은 프로세스 전체로 약 1.05 GB(요소와 글을 번갈아 놓은 것)였다. 2026-12-27 에 Apple Silicon 컴퓨터의 Node 24 에서 입력마다 새 프로세스로 쟀다. 1 MB 짜리 12개를 이어서 정화해도 2 GB 힙에서 약 1.4 GB 를 넘지 않았다. 그동안 이벤트 루프가 멈추므로 요청을 받는 프로세스에서 부르지 않는다.
+- **작업자에 묶기.** jsdom 과 css-tree 는 실행할 때 옆의 파일을 `require` 로 찾아서 esbuild 로 한 파일에 묶으면 실행되지 않는다. 묶음 밖에 두고 `node_modules` 로 배포한다. 의존성까지 33개 패키지가 21.6 MB 이고, 우리 코드의 묶음은 69 KB 다. 처음 부를 때 import 에 약 0.2초, 창을 만들고 첫 파일을 정화하는 데 약 0.04초, 메모리는 약 100 MB 가 더 든다(같은 컴퓨터). Vercel 에서는 재지 않았다.
+- **남은 틈.** `<image>` 에 바로 넣은 래스터의 화소 수는 보지 않는다. 겹친 `id` 를 CSS 의 `#id` 로 꾸민 그림은 뒤의 요소가 꾸밈을 잃는다. 겹쳐 쓴 `mask` 나 `pattern` 이 그리는 양을 늘리는 것은 막지 않는다.
 
 ---
 
@@ -767,7 +783,7 @@ ADR-0011 의 요약.
 |---|---|---|
 | 순수 모듈(`epub-parse`, `epub-build`, `chapter-codec`, `chapter-migrations`) | Vitest + `fast-check`(속성) | 왕복 `normalize(parse(build(parse(buf)))) === normalize(parse(buf))`. `normalize()` 자체는 세 법칙으로 테스트. (1) 멱등 `normalize(normalize(x)) === normalize(x)`, (2) 의미 동치와 합동 `eq(a,b) ⇒ normalize(a) === normalize(b)`, (3) 보존 `eq(x, normalize(x))`. §5.4 스키마 위의 fast-check 생성기로 돌림. 법칙이 없으면 "왕복이 의미를 보존한다"는 말이 공허하다. 책의 왕복은 `fixtures/tests/` 가 모든 픽스처와 임의의 책으로 본다. 견주지 않는 것은 `fixtures/src/comparable.ts` 에 이유와 함께 있다. 에셋의 `id`(내보낼 때 파일 이름을 새로 짓는다. 대신 본문과 표지가 가리키는 에셋의 순서를 본다), 없는 목차와 챕터 제목을 늘어놓은 목차의 차이, `Book` 에 없는 식별자와 수정 시각이다. 왕복은 처음 읽을 때 잃은 것을 보지 못하므로, 챕터 수, 제목, 목차, 표지, 경고를 책마다 `fixtures/tests/roundtrip.test.ts` 에 적어 견준다. |
 | 직렬화기 플랫폼 간 일치 | Vitest + jsdom + node | 같은 픽스처를 두 XML 어댑터와 `canonicalizeXHTML()` 에 돌려 바이트 일치. `canonicalizeXHTML()` 은 `(입력 XHTML, 기대 정규 XHTML)` 정답 쌍으로 따로 테스트(속성 순서, NFC 정규화, 자기 닫힘 형태, 엔티티 이스케이프). DOM 동치에서 `parse(canon(serialize(parse(x)))) ≡ parse(x)` 법칙. 정답 쌍이 없으면 두 어댑터가 똑같이 틀려도 통과한다. |
-| 보안 회귀 | Vitest | ZIP 폭탄, 경로 탈출, XXE OPF, billion laughs OPF, DRM EPUB, 80 MB 를 넘는 파일이 각각 기대한 하드 실패를 냄. 악성 SVG 의 정화 출력은 Phase 3. |
+| 보안 회귀 | Vitest | ZIP 폭탄, 경로 탈출, XXE OPF, billion laughs OPF, DRM EPUB, 80 MB 를 넘는 파일이 각각 기대한 하드 실패를 냄. 악성 SVG 는 정화하면 그림만 남고, 그것이 든 책에 epubcheck 오류가 없음. 임의로 섞은 공격에 위험한 것이 남지 않고 다시 정화해도 같음을 `packages/svg-sanitize/tests/laws.test.ts` 가 봄. |
 | Convex 함수 | Vitest + `convex-test` | 함수마다 행위자 `{owner, stranger, 로그인 안 함}` 을 돌린다. `stranger` 는 "없음"과 같은 오류, 로그인 안 함은 예외. 래퍼를 쓰지 않은 함수, 신원을 읽는 두 번째 파일, 매트릭스에 빠진 공개 함수가 있으면 실패. 맨 `query` 는 린트도 잡지만(ADR-0024) 래퍼 안에서 `getOwned` 를 빠뜨린 것은 이 매트릭스만 잡는다. `@vercel/blob` 을 부르는 두 번째 파일이 있어도 실패. 정리 작업은 가짜 시각으로 확인. |
 | 파일 수명주기 | Vitest + `convex-test` + 가짜 `blob-store` | §5.3 의 「도중에 멈춘 경우」 다섯 줄을 하나씩 재현하고 정리 뒤 행과 파일이 모두 없음을 확인. 등록과 정리의 경합(어느 쪽이 먼저든 하나만 이김), 만료 전 지우기 금지, Blob 이 실패를 돌려줄 때의 재시도 간격, 한도가 예약부터 세어지고 지운 뒤 돌아옴. |
 | 플랫폼 한도 | 실제 dev 배포 | `convex-test` 는 크기와 시간 한도를 집행하지 않는다([문서](https://docs.convex.dev/testing/convex-test)). 1 MB 본문 저장과 1 000 챕터 읽기는 실제 배포에서 확인한다. Blob 의 서명, 만료, 크기 상한, 덮어쓰기 금지, 응답 헤더도 개발용 저장소에서 확인한다. `packages/backend/scripts/verify-live.ts` 가 하고, 결과는 ADR-0020 「실제 저장소에서 확인한 것」에 있다. |
@@ -820,7 +836,8 @@ ADR-0011 의 요약.
 
 - `edge/xxe-opf.epub`, `edge/billion-laughs.epub`, `edge/drm.epub`, `edge/oversize-compressed.epub`(80 MB 바로 위) — 하드 실패
 - `edge/polyglot-image.epub`(유효한 HTML 이기도 한 PNG) — 실패가 아니라 `image/png` 로만 읽힌다
-- `edge/malicious-svg.epub`, `edge/svg-with-script.epub` — SVG 정화와 함께 Phase 3 에 만든다. 지금은 `parseEpub` 이 `isUnsanitizedSvg` 만 붙인다. 정화는 파일 밖을 가리키는 주소(`<?xml-stylesheet?>`, `<image href="…">`)도 빼야 한다. 내보내면 끊어져 epubcheck 가 `RSC-007` 오류를 낸다
+- `edge/svg-with-script.epub` — 스크립트가 든 SVG 하나
+- `edge/malicious-svg.epub` — 공격마다 SVG 하나씩 여덟 개(이벤트 속성, `<foreignObject>`, 링크, SMIL, 파일 밖의 주소, CSS, 겹치거나 틀린 `id`, PNG 라고 적은 SVG). `parseEpub` 은 두 책을 읽고 `isUnsanitizedSvg` 를 붙인다. 정화하지 않고 내보내면 epubcheck 오류가 나는 것도 단언한다
 - ZIP 폭탄, 합계와 항목 수의 초과, 경로 탈출은 커밋하지 않는다. `packages/epub` 의 테스트가 실행할 때 메모리에서 만든다.
 
 ---

@@ -553,6 +553,60 @@ const polyglot = () =>
     Buffer.from("<!DOCTYPE html><html><body><script>alert(1)</script></body></html>"),
   ]);
 
+const svg = (body: string, attributes = "") =>
+  `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 9 9"${attributes}>${body}</svg>`;
+
+const SQUARE = '<rect width="9" height="9" fill="green"/>';
+
+const XHTML_NS = 'xmlns="http://www.w3.org/1999/xhtml"';
+
+/** SVG 로 할 수 있는 공격과, 그대로 내보내면 epubcheck 오류가 나는 것. 파일마다 초록 네모가 하나 있다. */
+const MALICIOUS_SVGS: Files = {
+  "event.svg": svg(`<g onclick="alert(1)">${SQUARE}</g>`, ' onload="alert(1)"'),
+  "foreign-object.svg": svg(
+    `<foreignObject width="9" height="9"><body ${XHTML_NS}><iframe src="javascript:alert(1)"/></body></foreignObject>${SQUARE}`,
+  ),
+  "link.svg": svg(
+    `<a xlink:href="javascript:alert(1)">${SQUARE}</a><a href="data:text/html,&lt;script&gt;alert(1)&lt;/script&gt;"/>`,
+  ),
+  "smil.svg": svg(
+    `<a>${SQUARE}<animate attributeName="href" values="javascript:alert(1)"/><set attributeName="xlink:href" to="javascript:alert(1)"/></a>`,
+  ),
+  "external.svg": `<?xml-stylesheet href="https://evil.example/x.css"?>${svg(
+    `<image href="https://evil.example/pixel.png" width="1" height="1"/><use xlink:href="other.svg#a"/>${SQUARE}`,
+  )}`,
+  "css.svg": svg(
+    `<style>@import "https://evil.example/x.css"; text { fill: url(https://evil.example/x.svg#a) }</style><g style="mask: url(other.svg#a)" filter="url(#none)"/>${SQUARE}`,
+  ),
+  "ids.svg": svg(
+    `<linearGradient id="a"><stop/></linearGradient><g id="a"/><g id="1:2"/><use href="#1:2"/>${SQUARE}`,
+  ),
+  // 매니페스트에는 PNG 라고 적는다.
+  "disguised.png": svg(`<script>alert(1)</script>${SQUARE}`),
+};
+
+/** SVG 마다 그것을 보여 주는 문단이 하나 있는 책. */
+const svgBook = (tail: number, title: string, images: Files): Files => {
+  const names = Object.keys(images);
+  return simpleBook(
+    {
+      identifier: uuid(tail),
+      title,
+      spine: {
+        "1.xhtml": page(
+          "1화",
+          names.map((name) => `<p><img src="${name}" alt="${name}"/></p>`).join("\n"),
+        ),
+      },
+      items: names.map((href) => ({
+        href,
+        type: href.endsWith(".png") ? "image/png" : "image/svg+xml",
+      })),
+    },
+    Object.fromEntries(names.map((name) => [`EPUB/${name}`, images[name] ?? ""])),
+  );
+};
+
 /** 압축 업로드의 상한 80 MB(docs/REQUIREMENTS.md §7.2)를 넘는 크기. 압축하지 않으므로 파일도 이만큼 크다. */
 const OVERSIZE_BYTES = 80_000_001;
 
@@ -596,6 +650,15 @@ export const FIXTURES: readonly SyntheticFixture[] = [
         },
         { "EPUB/a.png": polyglot() },
       ),
+  },
+  {
+    name: "edge/svg-with-script.epub",
+    files: () =>
+      svgBook(24, "스크립트가 든 그림", { "a.svg": svg(`<script>alert(1)</script>${SQUARE}`) }),
+  },
+  {
+    name: "edge/malicious-svg.epub",
+    files: () => svgBook(25, "나쁜 그림", MALICIOUS_SVGS),
   },
   {
     name: "edge/oversize-compressed.epub",
