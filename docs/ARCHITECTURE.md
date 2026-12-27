@@ -42,7 +42,8 @@
 
 | 영역 | 선택 |
 |---|---|
-| 프론트엔드 | TanStack Start on Vercel |
+| 프론트엔드 | TanStack Start on Vercel. SPA 모드의 정적 파일(ADR-0027) |
+| 화면 부품과 스타일 | Base UI, Tailwind CSS 4, 우리 색 토큰(ADR-0027, `docs/SCREENS.md` §2) |
 | 백엔드·데이터베이스 | Convex |
 | 파일 | 비공개 Vercel Blob, 싱가포르(ADR-0020) |
 | 로그인 | Convex Auth v2, Google(ADR-0022) |
@@ -50,7 +51,7 @@
 | 예약 작업 | Convex cron 과 scheduler(ADR-0023) |
 | 편집기 | TipTap (ProseMirror) |
 | 스키마 | Convex `schema.ts` 하나(ADR-0018) |
-| 테스트 | Vitest, `convex-test`, `fast-check`, Playwright, axe-core, epubcheck CLI |
+| 테스트 | Vitest, `convex-test`, `fast-check`, Playwright(시각 회귀 포함), axe-core, epubcheck CLI |
 
 설계에 영향을 준 플랫폼 한도와 출처는 ADR-0018(문서·트랜잭션), ADR-0020(파일), ADR-0021(실행 시간·메모리)에 있다. 2026-12-26 기준이며 구현할 때 다시 확인한다.
 
@@ -443,10 +444,13 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 
 ## 6. 편집기 화면 구조
 
-화면 요구사항은 `docs/REQUIREMENTS.md` §5.1 에 있다. 구조상 중요한 것만 적는다.
+배치, 상태, 문구는 `docs/SCREENS.md` 에, 요구사항은 `docs/REQUIREMENTS.md` §5.1 에 있다. 구조상 중요한 것만 적는다.
 
+- 편집기는 정적 파일이다. 서버에서 그리지 않고 서버 함수도 없다. 데이터는 브라우저가 Convex 에서 바로 구독한다(ADR-0027). 빌드는 `apps/editor/dist/client` 에 나오고, 파일이 아닌 주소는 `/_shell.html` 로 보낸다.
 - 메타데이터와 내보내기는 모달이나 드로어로 열고 자기 라우트를 갖지 않는다. 챕터 맥락이 사라지지 않는다.
-- 미리보기 창은 현재 챕터를 `chapter-codec` + `browser-xml-adapter` 로 렌더해 샌드박스 iframe 에 넣는다. iframe 은 별도 출처(`preview.<eTLD+1>`, 별도 Vercel 프로젝트)에서 서빙하고 `allow-scripts` 없는 `sandbox` 를 쓴다. 미리보기 출처의 CSP 는 모든 스크립트를 막는다(ADR-0013, §11).
+- 미리보기 창은 현재 챕터를 `chapter-codec` + `browser-xml-adapter` 로 XHTML 로 만들어 `postMessage` 로 iframe 에 보낸다. iframe 은 다른 사이트인 별도 Vercel 프로젝트(`apps/preview`)이고, 받은 XHTML 의 노드를 본문에 바꿔 넣는 우리 스크립트 하나만 있다. `sandbox="allow-scripts"` 라 출처가 `null` 이고, CSP 는 우리 파일 말고 모든 스크립트와 요청을 막는다. 편집기의 CSP 는 `frame-src` 로 프레임이 다른 사이트로 옮겨 가지 못하게 한다(ADR-0013, §11).
+- 기본 스타일(`@epub/epub/default-style`)과 리더 앱을 흉내 내는 스타일은 `apps/preview` 가 빌드할 때 담는다. 두 프로젝트는 같은 커밋에서 함께 배포한다. 순서가 어긋난 잠깐 동안은 스타일만 옛것이다.
+- 편집기의 TipTap 스키마는 §5.4 의 이름을 그대로 쓴다. 저장하는 문서가 `validateShape` 를 통과하는지 속성 테스트로 본다.
 
 ---
 
@@ -501,9 +505,10 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 - **잡았는지 모르는 채 난 오류**에는 실패를 적지 않는다. 같은 요청을 받은 다른 쪽이 일하고 있을 수 있다. 아무도 잡지 못했으면 마감에 끝난다.
 
 - **마감은 시작하고 15분 뒤다.** 한 번에 닿은 작업에는 Vercel Pro 의 800초에 호출 두 번(60초)을 더한 것보다 길고, 진행 중인 내보내기가 읽는 버전을 지키는 1시간보다 짧다(ADR-0023). 넘기면 `deadline-exceeded` 로 끝난다.
-- **올리기가 실패하면** 화면이 `imports.cancel` 을 부른다. `awaiting-upload` 인 가져오기를 `failed` 로, 파일을 `deleting` 으로 바꾼다. 부르지 못하고 탭이 닫히면 버려진 업로드 정리가 약 2시간 안에 같은 일을 한다.
+- **올리기가 실패하면** 화면이 먼저 `imports.begin` 으로 파일이 올라갔는지 묻고, `file-not-uploaded` 일 때만 다시 올린다. 그래도 안 되면 `imports.cancel` 을 부른다. `awaiting-upload` 인 가져오기를 `failed` 로, 파일을 `deleting` 으로 바꾼다. 부르지 못하고 탭이 닫히면 버려진 업로드 정리가 약 2시간 안에 같은 일을 한다.
 - **`imports.begin` 의 확인이 실패하면** 같은 길로 끝낸다. 파일이 아직 없을 때만 `awaiting-upload` 로 두고 다시 올리라고 답한다.
 - **화면이 받는 답.** `imports.requestUpload` 는 `{ importId, uploadUrl }` 이고, 이미 시작한 요청 키면 `uploadUrl` 이 `null` 이다. `imports.begin` 과 `imports.cancel` 은 지금 상태를 준다. 시작한 가져오기는 취소되지 않고 그 상태를 그대로 돌려준다. 아직 올리지 않았으면 `begin` 이 `file-not-uploaded` 예외다. 빈 파일과 80 MB 를 넘는 파일은 `failed`(`file-empty`, `file-too-large`)로 끝난다.
+- **새로고침한 뒤 다시 찾기(Phase 4).** 새 `imports.list` 가 소유자의 진행 중인 가져오기를 모두, `done` 과 `failed` 를 최근 5건씩 준다. `by_owner_and_status` 인덱스로 읽고 `duplicate` 와 프로젝트가 활성이 아닌 `done` 은 뺀다. 답의 모양은 `docs/SCREENS.md` §7 에 있다. 지난 시간으로 거르는 일은 화면이 한다. query 는 시계를 읽지 않는다. 새 `imports.ofProject` 는 프로젝트를 만든 가져오기의 id 나 `null` 을 준다(`docs/SCREENS.md` §7, §8).
 - **진행 조회**는 `imports.get` 이다. `{ progress, warnings, omittedWarnings }` 를 준다. 토큰 해시와 마감은 빼고, `projectId` 는 `done` 일 때만 준다.
 - **시작할 때의 오류 코드**는 `import-limit-reached`(동시 3), `project-limit-reached`(20), `file-quota-exceeded`(5 GB), `file-too-large`(80 MB), `invalid-file-size`, `invalid-request-key`(빈 값이거나 100자 초과)다.
 - **프로젝트 수 한도**는 활성 프로젝트와 진행 중인 가져오기를 더해 센다. 새로 만들기, 되살리기, 가져오기 시작이 같은 도우미로 센다. 그래서 드러낼 때 한도를 넘지 않는다.
@@ -515,7 +520,7 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 | # | 단계 | 동작 | 실패 모드 |
 |---|---|---|---|
 | 1 | **아카이브 스트림 열기** | 원본을 서명 주소로 읽으며 sha256 을 계산하고, ETag 가 등록한 값과 같은지 보고, 해시를 `jobMutation` 으로 적는다(§7.4). 그 다음 스트림으로 압축을 풀며 세 상한 집행. 압축 해제 합계 ≤ 200 MB, 항목별 압축률 ≤ 100배(1 MB 이하로 풀리는 항목은 보지 않음), 항목 수 ≤ 10 000. 정규화한 경로가 아카이브 루트를 벗어나는 항목 거절. `mimetype` 항목과 `container.xml` 검사. | 하드 실패(ETag 불일치, ZIP 폭탄, 경로 탈출, 잘못된 container). |
-| 2 | **패키지 읽기** | OPF 를 `node-xml-adapter` 로 파싱. `META-INF/encryption.xml` 에 난독화가 아닌 알고리즘이 있으면 "DRM-protected, cannot import" 하드 실패(ADR-0016). `remote-resources` 속성을 가진 매니페스트 항목 거절. 세로쓰기 거절. EPUB 2 → 3 변환(§7.3). | 하드 실패. |
+| 2 | **패키지 읽기** | OPF 를 `node-xml-adapter` 로 파싱. `META-INF/encryption.xml` 에 난독화가 아닌 알고리즘이 있으면 `drm-protected` 하드 실패(ADR-0016). `remote-resources` 속성을 가진 매니페스트 항목 거절. 세로쓰기 거절. EPUB 2 → 3 변환(§7.3). | 하드 실패. |
 | 3 | **챕터 변환** | 스파인의 XHTML 마다 `chapter-codec`(`node-xml-adapter`)으로 ProseMirror JSON 변환. 손실 노드는 `paragraph` 로 낮추고 경고. 미디어 오버레이, 고정 레이아웃 메타데이터, 스크립트 내용은 경고와 함께 제거. 변환 뒤 챕터마다 `validateShape(doc)`. | 챕터별 소프트 실패. |
 | 4 | **에셋 저장** | 프로젝트를 `importing` 으로 만든다. `encryption.xml` 이 선언하면 IDPF·Adobe 폰트 난독화 해제. SVG 는 DOMPurify `USE_PROFILES: { svg: true, svgFilters: true }` 로 정화. `jobAction` 에서 한 번에 50개까지 올리기 주소를 받아 Blob 에 올린다. 등록도 `jobAction` 이다. `head()` 로 확인한 뒤 mutation 이 파일을 `stored` 로 바꾸며 `assets` 행을 만든다. 지원하지 않는 MIME 은 건너뛰고 경고. | 에셋별 소프트 실패. |
 | 5 | **챕터 저장** | 챕터를 여러 `jobMutation` 으로 나눠 쓴다. 한 번에 약 2 MB 까지. 버전의 출처는 `import` 다. mutation 마다 `validateShape` 와 `validateReferences` 를 다시 돌고, 현재 본문과 `import` 버전 두 곳의 이미지 참조를 함께 적는다. | 하드 실패. |
@@ -694,8 +699,9 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 - `Cross-Origin-Resource-Policy` 는 오지 않는다. 편집기나 미리보기에 `Cross-Origin-Embedder-Policy: require-corp` 를 붙이면 `<img>` 에 `crossorigin` 이 있어야 한다.
 - 파일의 형식은 Blob 이 경로의 확장자로 정한다. 올리는 쪽이 `Content-Type` 을 다르게 말해도 바뀌지 않는다. 바이트가 그 형식인지는 등록할 때 우리가 본다(§8.1).
 - 이미지 50개의 주소를 받는 데 1초쯤 걸린다. 그 대부분은 주소마다 Blob 에 서명 재료를 묻는 시간이다.
-- 미리보기 CSP 의 `img-src` 와 `font-src` 에는 `assets.<eTLD+1>` 대신 이 저장소의 출처 하나만 적는다. `*.blob.vercel-storage.com` 으로 넓히지 않는다.
-- 내려받는 파일 이름은 경로에서 나와 책 제목이 아니다. 제목을 경로에 넣지 않는다. 주소와 로그에 원고 정보가 남기 때문이다. 화면이 이름을 붙이는 방법은 Phase 4 에서 정한다.
+- 편집기와 미리보기 CSP 의 `img-src` 에는 이 저장소의 출처 하나만 적는다. 미리보기가 폰트를 쓰게 되면(§14 D21) `font-src` 에도 같은 것을 적는다. `*.blob.vercel-storage.com` 으로 넓히지 않는다.
+- 내려받는 파일 이름은 경로에서 나와 책 제목이 아니다. 제목을 경로에 넣지 않는다. 주소와 로그에 원고 정보가 남기 때문이다. 화면이 서명 주소의 내용을 `fetch` 로 읽어 `<a download>` 로 이름을 붙인다. `Access-Control-Allow-Origin: *` 가 있어 된다. 실패하면 주소를 바로 연다(`docs/SCREENS.md` §13.2).
+- 책의 이미지를 나열하는 `assets.list` 는 Phase 4 에서 더한다. `by_project_and_kind` 인덱스로 쪽을 나눠 `{ assetId, contentType, orphanedAt }` 을 준다(`docs/SCREENS.md` §14).
 
 ---
 
@@ -717,7 +723,7 @@ ProseMirror 변경 → 로컬 대기 문서 → 디바운스 800 ms 또는 마�
                        chapterVersions INSERT(version+1, source='autosave', bodyId)
                        이미지 참조 색인 갱신, projectVersion +1
                                           ↓
-                       툴바 표시 "Saved · 2 s ago"
+                       상단 바 표시 「저장됨 · 2초 전」
 ```
 
 챕터마다 따로 저장한다. 한 챕터의 실패가 다른 챕터를 막지 않는다. 메타데이터와 표지는 `project.save` 로 따로 저장한다.
@@ -726,18 +732,19 @@ ProseMirror 변경 → 로컬 대기 문서 → 디바운스 800 ms 또는 마�
 
 ### 9.2 동시성과 복구 제안
 
-- **낙관적 동시성**은 챕터마다 단조 증가하는 `chapterVersions.version` 으로 한다(ADR-0010). 클라이언트는 불러온 값을 보내고, 서버는 현재 값과 같을 때만 새 버전을 더한다. 다르면 쓰지 않고 오래된 저장이라고 답한다. 두 저장이 동시에 와도 mutation 트랜잭션이 하나만 통과시킨다. UI 는 파괴적이지 않은 배너를 띄운다. "This chapter changed in another tab. Reload to continue or keep editing locally and merge." 시각은 동시성 토큰으로 쓰지 않는다.
-- **IndexedDB 복구 버퍼.** 대기 문서를 ProseMirror 트랜잭션(편집)마다 기반 `version` 과 함께 IndexedDB 에 비춘다. 다시 열 때 로컬 `version` 과 서버 `version` 이 다르면 "Restore unsaved changes from 14:32?" 를 묻는다. 판단은 순수 함수 `shouldOfferRestore({ localDoc, localVersion, localTs, serverDoc, serverVersion }) → boolean` 이 하며 아래 결정표가 그대로 테스트 케이스가 된다.
+- **낙관적 동시성**은 챕터마다 단조 증가하는 `chapterVersions.version` 으로 한다(ADR-0010). 클라이언트는 불러온 값을 보내고, 서버는 현재 값과 같을 때만 새 버전을 더한다. 다르면 쓰지 않고 오래된 저장이라고 답한다. 두 저장이 동시에 와도 mutation 트랜잭션이 하나만 통과시킨다. UI 는 자동 저장을 멈추고 파괴적이지 않은 배너를 띄운다. 「내 글로 저장」은 최신 버전 번호로 `chapters.saveManual` 을 부르고, 「내 글은 새 챕터로 두고 불러오기」는 `chapters.create` 에 본문과 초안 표시를 함께 주어 만든 뒤 서버의 본문을 불러온다(`docs/SCREENS.md` §9.5). 시각은 동시성 토큰으로 쓰지 않는다.
+- **IndexedDB 복구 버퍼.** 대기 문서를 ProseMirror 트랜잭션(편집)마다 기반 `version` 과 함께 IndexedDB 에 비춘다. 기록은 작가, 챕터, 탭마다 하나이고 챕터 제목도 담는다. 서버가 같은 글을 받으면 지우고, 로그아웃하거나 30일이 지나도 지운다. 살아 있는 다른 탭의 기록은 Web Locks 로 가려 묻지 않는다. 챕터를 다시 열 때와 서재에서 남은 기록을 되살릴지 묻는다(문구는 `docs/SCREENS.md` §9.6). 판단은 순수 함수 `shouldOfferRestore({ localDoc, localVersion, localTs, serverDoc, serverVersion }) → boolean` 이 하며 아래 결정표가 그대로 테스트 케이스가 된다.
 
 | localDoc | localVersion | serverDoc | serverVersion | 판단 |
 |---|---|---|---|---|
 | null | — | — | — | `false`(복원할 것 없음) |
+| 있음 | 아무 값 | 로컬 문서와 `normalize` 한 결과가 같음 | 아무 값 | `false`(이미 저장된 글). 아래 어느 줄보다 먼저 본다. 탭을 닫을 때 저장은 되고 답만 잃으면 서버가 V+1 이고 글은 같다. 물으면 내 저장을 남의 저장으로 알리게 된다 |
 | 있음 | null | 있음 | 아무 값 | `true`(한 번도 저장되지 않은 편집, 가장 강한 경우) |
 | 있음 | V | 있음 | V | `false`(동기화됨, 저장 안 된 편집 없음) |
 | 있음 | V | 있음 | V(값은 같지만 로컬 문서가 서버 문서와 다름) | `true`(마지막 저장 이후 저장 안 된 편집) |
-| 있음 | V | 있음 | V+k(서버가 앞섬) | `true` + "다른 탭·기기가 더 새 변경을 저장했다" 알림. 복원은 `source='manual'` 버전을 새로 남겨 로컬 작업을 잃지 않게 한다 |
+| 있음 | V | 있음 | V+k(서버가 앞섬) | `true` + 다른 탭이나 기기에서 저장한 글도 있다는 알림. 복원은 `source='manual'` 버전을 새로 남기고, 밀려난 자동 저장도 같은 mutation 에서 `manual` 로 바꾼다(`chapters.saveManual` 의 새 인자 `keepsReplaced`). 그러지 않으면 밀려난 글이 한 시간 뒤부터 지워질 수 있다(§9.4) |
 | 있음 | V | 있음 | V−k(단조 증가에서는 불가능) | `true` + 구조화된 이상 로그. UX 는 V+k 와 같게 |
-| 있음 | V | null(서버 행 없음) | — | `true` + "다른 기기에서 프로젝트가 삭제되었다. 새 프로젝트로 복원할까?" |
+| 있음 | V | null(서버 행 없음) | — | `true` + 새 챕터로 되살릴지 묻는다. 프로젝트도 없으면 새 프로젝트로 되살릴지 묻는다 |
 
 ### 9.3 서버 측 문서 검사
 
@@ -881,7 +888,9 @@ ADR-0011 의 요약.
 | ZIP 항목 경로 탈출 | 경로에 `..` 나 역슬래시가 있거나 절대 경로면 거절. 정규화한 경로가 겹쳐도 거절. 한글은 NFC 로 맞춰 견준다. |
 | XXE·billion laughs·외부 엔티티 | 모든 XML 을 `xml-adapter` 로 파싱. 파서가 보기 전에 DOCTYPE 을 검사함. 내부 서브셋이 있거나 모르는 DTD 를 가리키면 예외, `<!DOCTYPE html>` 과 XHTML·SVG·NCX·OEB 의 공개 DTD 는 읽지 않고 버림(ADR-0026). 어느 경우에도 요청하지 않는 것을 로컬 서버로 테스트함. |
 | SVG 를 통한 XSS | 저장 전 모든 SVG 를 DOMPurify `USE_PROFILES: { svg: true, svgFilters: true }` 를 바탕으로 정화(아래 「SVG 정화」). 편집기 업로드는 작업자가 정화하고 정화본만 에셋이 됨(§8.1). 래스터화는 편집증 모드용 선택지. |
-| 미리보기 iframe XSS | 미리보기는 별도 Vercel 프로젝트, 별도 eTLD+1(`preview.<eTLD+1>`). iframe `sandbox` 에 `allow-scripts` 없음. 편집기의 세션 토큰은 편집기 출처에 있어 미리보기에서 읽을 수 없음. CSP 는 ADR-0013 참고. `img-src`/`font-src` 는 이 배포의 에셋 출처 하나로 좁혀(§8.2) `validateShape` 를 우회한 문서의 추적 픽셀도 막음. |
+| 미리보기 iframe XSS | 미리보기는 다른 사이트인 별도 Vercel 프로젝트. iframe 은 `sandbox="allow-scripts"` 이고 `allow-same-origin` 이 없어 출처가 `null` 이다. 도는 스크립트는 우리 파일 하나뿐이고(`script-src 'self'`) 요청을 보낼 수 없다(`connect-src 'none'`). 편집기의 세션 토큰은 편집기 출처에 있어 미리보기에서 읽을 수 없음. CSP 는 ADR-0013 참고. `img-src` 는 이 배포의 에셋 출처 하나로 좁혀(§8.2) `validateShape` 를 우회한 문서의 추적 픽셀도 막음. |
+| 미리보기가 다른 사이트로 옮겨 가 원고를 받음 | 편집기의 `frame-src` 가 미리보기 출처 하나만 허용하고, 프레임의 스크립트가 링크를 막음. 막지 않으면 옮겨 간 사이트가 다음 원고를 받는 것을 확인함(ADR-0013). |
+| 편집기 출처의 XSS | 토큰이 `localStorage` 에 있어 편집기에서 도는 스크립트는 세션을 읽는다. 편집기의 `script-src` 는 우리 파일과 셸 스크립트의 해시만, `connect-src` 는 Convex 와 Blob 만 허용한다. 지시어 전체는 ADR-0027 에 있다. 원고는 TipTap 의 스키마를 거쳐서만 화면에 들어간다. |
 | 매니페스트 원격 URL(SSRF) | 가져오기 2단계에서 거절. 서버는 외부 URL 을 가져오지 않음. |
 | DRM 우회 시도 | 난독화가 아닌 알고리즘의 `encryption.xml` 은 거절. DRM 을 파헤치거나(우회 시도) 떼지 않음(ADR-0016). |
 | 다중 테넌트 격리 | 모든 공개 함수가 소유자 래퍼와 `getOwned` 를 거침(§5.2, ADR-0019). 데이터베이스가 대신 막아 주지 않으므로 감사 테스트와 함수별 거부 테스트가 필수(§12.1). |
@@ -932,11 +941,11 @@ ADR-0011 의 요약.
 | 플랫폼 한도 | 실제 dev 배포 | `convex-test` 는 크기와 시간 한도를 집행하지 않는다([문서](https://docs.convex.dev/testing/convex-test)). 1 MB 본문 저장과 1 000 챕터 읽기는 실제 배포에서 확인한다. Blob 의 서명, 만료, 크기 상한, 덮어쓰기 금지, 응답 헤더도 개발용 저장소에서 확인한다. `packages/backend/scripts/verify-live.ts` 가 하고, 결과는 ADR-0020 「실제 저장소에서 확인한 것」에 있다. |
 | 가져오기·내보내기 작업 | Vitest + `convex-test` + 작업자 함수 직접 호출 | 부분 실패 복구를 포함한 전체 파이프라인. 단계 전환은 모두 작업 행의 갱신이므로 그 행을 테스트 이음새로 쓴다. 두 탭 경합(두 번째 저장은 오래된 저장), 내보내기 밀어내기 경합(`supplantedBy` 사슬, 밀려난 쪽에 `assets` 행 없음), 저장 중 내보내기의 스냅샷, 마감을 넘긴 작업의 실패 처리, 끝난 작업 토큰 거부, 다섯 한도 각각의 바로 아래·바로 위, 실패한 가져오기가 프로젝트와 파일을 남기지 않음. |
 | 종단 간 | Playwright(chromium + webkit) | (1) 빈 프로젝트 → 타이핑 → 내보내기가 Calibre 에서 열림. (2) 가져오기 → 편집 → 다시 내보내기 왕복. (3) 편집 중 탭 닫기(`context.close({force:true})`) → 다시 열기 → 복구 제안. Playwright 는 제안 배선만 보고 판단 로직은 `shouldOfferRestore` Vitest 단위 테스트가 본다(§9.2 결정표). |
-| 시각 회귀(미리보기 iframe) | Playwright + Chromatic/Percy | 픽스처 챕터마다 미리보기 렌더 스냅샷. HTML diff 로 못 잡는 직렬화기·스타일 표류를 잡음. |
-| 접근성 | 편집기와 미리보기 iframe 안의 axe-core | **편집기 화면**: CI 의 WCAG 2.1 AA 게이트(AA 위반이면 빌드 실패). `axe-allowlist.json` 항목은 PR 에 근거 필요. **미리보기 iframe**: AA 문서 규칙만(제목 순서, 이미지 alt 유무, 루비 `<rt>`/`<rb>` 의미, 언어 속성). 미리보기는 작가 내용을 렌더하므로 편집기 크롬은 범위 밖. |
+| 시각 회귀(미리보기 iframe과 화면) | Playwright 의 `toHaveScreenshot()` | 픽스처 챕터마다 미리보기를 그려 기준 그림과 견줌. HTML diff 로 못 잡는 직렬화기·스타일 표류를 잡음. 집필 화면은 밝은 것과 어두운 것을 한 장씩 봄. |
+| 접근성 | 편집기와 미리보기 iframe 안의 axe-core | **편집기 화면**: CI 의 WCAG 2.1 AA 게이트(AA 위반이면 빌드 실패). 밝은 화면과 어두운 화면을 모두 봄. axe 가 보지 못하는 키보드 동작(`docs/SCREENS.md` §3.5)은 화면마다 테스트로 적음. `axe-allowlist.json` 항목은 PR 에 근거 필요. **미리보기 iframe**: AA 문서 규칙만(제목 순서, 이미지 alt 유무, 루비 `<rt>`/`<rb>` 의미, 언어 속성). 미리보기는 작가 내용을 렌더하므로 편집기 크롬은 범위 밖. |
 | 유효성(외부) | epubcheck CLI(고정 버전) | 버전과 sha256 은 `packages/epub-validate/src/toolchain.ts` 에 고정하고, 파일은 공식 배포처에서 받아 확인한다(ADR-0025). JRE 도 같다. 설치하지 않으면 테스트가 실패하며 설치 명령을 알려 준다. 모든 내보내기 테스트가 오류 0 을 단언. 테스트는 `checkFixture()`(`@epub/epub-validate/testing`)로 부르며, 여기서만 JVM 의 최적화 컴파일러를 끈다(`-XX:TieredStopAtLevel=1`). 한 번에 드는 CPU 시간이 8~11초에서 3초쯤으로 준다. 운영은 켠 채로 둔다(ADR-0025). 기대 경고는 `KNOWN_WARNINGS.md` 에 `{rule_id, fixture, reason}` 으로 둠. 추가하려면 PR 근거 필요, epubcheck 업그레이드는 의도된 변경으로 결정 기록. 호출당 60 s 시간 제한. 시간을 넘기거나 보고서가 망가지면 이슈가 아니라 실행 실패다. |
-| 성능 예산 | Vitest 성능 하니스 + 전용 셀프호스트 러너 | `docs/REQUIREMENTS.md` §8 의 세 p95 목표. N ≥ 30회, 가운데 80% 절사 평균 보고, 기준선은 `main` 의 7일 이동 중앙값. 게이트는 **두 조건**. `p95 > 절대 예산` **그리고** `중앙값 > 기준선의 1.2배`. 한 조건만 넘으면 CI 를 실패시키지 않음(잡음 깜빡임 방지). 걸리면 PR 에 `perf-regression` 라벨을 달고 소유자 확인이 붙을 때까지 머지 차단. |
-| 소프트 삭제 수명주기 | Vitest + `convex-test` | (a) 소프트 삭제된 프로젝트는 라이브러리 목록과 모든 함수에서 숨음. (b) 휴지통 목록에서 보임. (c) 복원하면 챕터까지 그대로 돌아옴. (d) 30일 뒤 정리 작업이 모든 행과 파일을 지움(목록 대조 검사). Blob 이 실패하는 동안에는 프로젝트 행이 남고, 되살아나면 끝까지 지움. (e) 도중에 멈춘 영구 삭제가 다음 실행에서 끝남. |
+| 성능 예산 | Playwright(타이핑, 미리보기), Vitest(내보내기). GitHub 이 주는 러너 | `docs/REQUIREMENTS.md` §8 의 세 p95 목표. N ≥ 30회, 가운데 80% 절사 평균 보고, 기준선은 같은 러너에서 번갈아 잰 PR 의 base 다. 러너마다 빠르기가 달라 다른 날의 값과 견주지 않는다. 레포가 공개라 셀프호스트 러너는 쓰지 않는다. 남이 올린 PR 의 코드가 우리 기계에서 돌 수 있다. 게이트는 **두 조건**. `p95 > 절대 예산` **그리고** `중앙값 > 기준선의 1.2배`. 한 조건만 넘으면 CI 를 실패시키지 않음(잡음 깜빡임 방지). 걸리면 PR 에 `perf-regression` 라벨을 달고 소유자 확인이 붙을 때까지 머지 차단. |
+| 소프트 삭제 수명주기 | Vitest + `convex-test` | (a) 소프트 삭제된 프로젝트는 서재 목록과 모든 함수에서 숨음. (b) 휴지통 목록에서 보임. (c) 복원하면 챕터까지 그대로 돌아옴. (d) 30일 뒤 정리 작업이 모든 행과 파일을 지움(목록 대조 검사). Blob 이 실패하는 동안에는 프로젝트 행이 남고, 되살아나면 끝까지 지움. (e) 도중에 멈춘 영구 삭제가 다음 실행에서 끝남. |
 | 리더 앱 스모크 | 릴리스 때 수동 | 샘플 내보내기가 Apple Books, Calibre, Google Play Books 에서 깨끗이 열림. 릴리스 체크리스트로 추적. |
 
 ### 12.2 픽스처 EPUB
@@ -973,7 +982,7 @@ ADR-0011 의 요약.
 
 **합성 생성기 재현성.** `fixtures/synthetic/` 의 모든 픽스처는 `fixtures/scripts/build-fixtures.ts` 가 고정 시드(`FIXTURE_SEED = 0xe90b`. 원 스펙의 `0xEPUB` 은 16진수가 아니다)와 생성기 버전 상수(`FIXTURE_GENERATOR_VERSION = 1`)로 만든다. 같은 시드와 버전이면 바이트까지 같다(CI 가 `SHA256SUMS` 와 커밋된 파일로 단언). 버전은 책마다 패키지 문서에 적힌다. 버전을 올리려면 달라진 이유를 커밋에 적고 픽스처 기반 스냅샷을 모두 다시 본다.
 
-**시각 회귀 예산.** Chromatic/Percy 스냅샷은 `{정상 경로 픽스처} × {모바일, 데스크톱} × {첫, 가운데, 마지막 챕터}` 로 묶는다. 약 3 × 2 × 3 = 빌드당 18장. 스냅샷 diff 는 PR 에서 CODEOWNERS 승인이 필요하고, `docs/runbooks/visual-regression.md` 런북이 분류와 기준선 재생성 절차를 다룬다.
+**시각 회귀 예산.** 미리보기는 `{정상 경로 픽스처 셋} × {밝은, 어두운} × {첫, 가운데, 마지막 챕터}` 로 18장, 화면은 10장 안쪽으로 묶는다. Playwright 의 스크린샷 비교를 쓰고 기준 그림을 레포에 커밋한다. Chromatic 과 Percy 는 무료 한도를 넘으면 돈이 들어 쓰지 않는다. 글자의 모양은 운영체제와 글꼴에 따라 달라지므로 버전을 고정한 Playwright 컨테이너의 chromium 에서만 찍고 견준다. 그림이 바뀌면 PR 의 diff 에 보인다. 다시 찍는 절차는 `docs/runbooks/visual-regression.md` 에 적는다.
 
 **보안 회귀(합성)**
 
@@ -1028,7 +1037,7 @@ ADR-0011 의 요약.
 
 ### 13.2 뒤로 미룬 것
 
-- **편집기 카운터(Phase 4).** `chapter.save.stale_rate`(작가별), `autosave.queue_depth`, `idb_recovery_prompt.shown`.
+- **편집기 카운터(Phase 4).** 로그 세 가지로 남긴다. 저장 충돌은 저장 함수가 `chapter.save_stale` 로 스스로 적는다. 밀린 저장(`editor.saves_delayed`)과 복구 제안(`editor.restore_offered`)은 화면이 새 `editorEvents.record` 를 불러 적는다. 정해진 이벤트와 숫자, 참거짓만 받고 데이터베이스에 쓰지 않는다. 비율 대신 횟수를 남기는 이유와 필드는 `docs/SCREENS.md` §15 에 있다.
 - **`docSchemaVersion` 분포.** 버전이 둘이 되는 첫 스키마 상승 때 넣는다(D14). 지금은 모두 같은 값이다.
 - **모든 프로젝트의 저장량.** 지금은 가장 큰 하나만 남긴다. 한도는 작가마다이고 `ownerUsage` 가 센다.
 - **Convex 와 Blob 의 사용량**(데이터베이스 I/O, 저장량, 고급 작업 수). 우리 코드가 알 수 없다. 두 서비스의 대시보드에서 본다.
@@ -1101,7 +1110,7 @@ MVP 가 안고 가는 부채다. 어느 것도 MVP 를 막지 않지만 출시 �
 | 24 | `validation_results` 서버 내부 전용 | ADR-0012 |
 | 25 | `project_version` 멱등 + 밀어내기 | ADR-0011 |
 | 26 | epubcheck 격리 함수 | ADR-0012 → ADR-0025(Sandbox) |
-| 27 | 미리보기 = 별도 Vercel 프로젝트, 별도 eTLD+1 | ADR-0013 |
+| 27 | 미리보기 = 별도 Vercel 프로젝트, 별도 eTLD+1 → 주소는 `vercel.app`, 우리 스크립트 하나를 허용 | ADR-0013 |
 | 28 | 계정 단위 한도 | REQUIREMENTS §7, ADR-0012 |
 | 29 | 공유 `canonicalizeXHTML()`, 정규형 일치 | ADR-0004, §12.1 |
 | 30 | 스위퍼 불변식 | ADR-0007 → ADR-0023, §5.7 |
@@ -1150,6 +1159,6 @@ MVP 가 안고 가는 부채다. 어느 것도 MVP 를 막지 않지만 출시 �
 | `pnpm-lock.yaml` | 다시 만듦 | 의존성이 바뀐다 |
 | `.env.example` | 바꿈 | `DATABASE_URL_*`, `BLOB_READ_WRITE_TOKEN`, `TEST_NEON_*` 을 모두 빼고 Convex 변수 이름을 넣는다. Convex 함수가 읽는 변수는 `convex.config.ts` 에 선택으로 적고 `env` 로 읽는다(ADR-0024). Blob 토큰은 로컬 파일이 아니라 Convex 배포의 환경 변수에 둔다 |
 | `.gitignore` | 바꿈 | 로컬 Convex 백엔드가 쓰는 `.convex/` 를 더한다 |
-| `vercel.ts` | 바꿈 | 프로덕션 빌드 명령이 `convex deploy` 를 거치게 한다. Vercel 에 배포 키가 있어야 빌드가 되므로 뼈대 티켓이 아니라 Phase 1 마무리(epub-workspace#12)에서 키와 함께 한다. 분기는 `packages/backend/scripts/vercel-build.sh` 에 있다. `vercel.ts` 의 값은 모두 리터럴로 적는다. GitHub 연동 배포는 템플릿 문자열이나 상수가 있으면 빌드 전에 실패한다. 출력 폴더가 비어 있어도 실패하므로 편집기 앱이 생길 때까지 스크립트가 `robots.txt` 하나를 넣는다. `outputDirectory` 는 Phase 4 에서 확인한다 |
+| `vercel.ts` | 바꿈 | 프로덕션 빌드 명령이 `convex deploy` 를 거치게 한다. Vercel 에 배포 키가 있어야 빌드가 되므로 뼈대 티켓이 아니라 Phase 1 마무리(epub-workspace#12)에서 키와 함께 한다. 분기는 `packages/backend/scripts/vercel-build.sh` 에 있다. `vercel.ts` 의 값은 모두 리터럴로 적는다. GitHub 연동 배포는 템플릿 문자열이나 상수가 있으면 빌드 전에 실패한다. 출력 폴더가 비어 있어도 실패하므로 편집기 앱이 생길 때까지 스크립트가 `robots.txt` 하나를 넣는다. `outputDirectory` 는 Phase 4 의 첫 티켓이 `apps/editor/dist/client` 로 바꾸고 rewrite 를 더한다(ADR-0027) |
 | `README.md` | 바꿈 | 설치 순서와 패키지 설명 |
 | `tsconfig.base.json`, `pnpm-workspace.yaml`, `.nvmrc`, `apps/editor/.gitkeep` | 그대로 | 저장소와 무관하다 |
