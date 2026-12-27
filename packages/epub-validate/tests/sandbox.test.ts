@@ -197,6 +197,16 @@ describe("validateInSandbox", () => {
     20_000,
   );
 
+  it("부른 쪽이 중단하면 기다리지 않고 Sandbox 를 멈춘다", async () => {
+    const caller = new AbortController();
+    fake.faults = { stall: { call: "wait", onStall: () => caller.abort() } };
+    const { signal } = caller;
+    const outcome = await validateInSandbox(() => createReadStream(good), {
+      ...{ snapshotId, waitUntil, signal },
+    });
+    expect(outcome).toEqual({ status: "timed-out" });
+  });
+
   it("도중에 멈춘 Sandbox 를 다시 켜지 않는다", async () => {
     fake.faults = { diesAfterUpdate: true };
     const outcome = await validate(() => createReadStream(good));

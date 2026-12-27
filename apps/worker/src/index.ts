@@ -1,10 +1,12 @@
 // biome-ignore-all lint/correctness/noNodejsModules: 작업자는 Node 에서 돈다(ADR-0021).
 import process from "node:process";
+import { validateInSandbox } from "@epub/epub-validate/sandbox";
 import { waitUntil } from "@vercel/functions";
+import { createExporter } from "./export.js";
 import { createWorker } from "./worker.js";
 
 /** 없으면 함수가 뜨지 않는다. 비밀 없이 모두 받는 것보다 낫다. */
-function required(name: "CONVEX_URL" | "WORKER_SECRET"): string {
+function required(name: "CONVEX_URL" | "EPUBCHECK_SNAPSHOT_ID" | "WORKER_SECRET"): string {
   // biome-ignore lint/style/noProcessEnv: Vercel 은 설정을 환경 변수로만 준다. 읽는 곳은 여기 하나다
   const value = process.env[name];
   if (!value) {
@@ -13,14 +15,18 @@ function required(name: "CONVEX_URL" | "WORKER_SECRET"): string {
   return value;
 }
 
+const snapshotId = required("EPUBCHECK_SNAPSHOT_ID");
+
 const fetch = createWorker({
   convexUrl: required("CONVEX_URL"),
   secret: required("WORKER_SECRET"),
   waitUntil,
-  // 가져오기와 내보내기 티켓이 채운다.
   handlers: {
+    // 가져오기 티켓(epub-workspace#38)이 채운다.
     import: () => Promise.resolve(),
-    export: () => Promise.resolve(),
+    export: createExporter({
+      validate: (epub, signal) => validateInSandbox(epub, { snapshotId, waitUntil, signal }),
+    }),
   },
 });
 

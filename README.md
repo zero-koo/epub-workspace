@@ -60,12 +60,15 @@ npx vercel deploy --prod -p epub-worker-dev --scope zerokoos-projects
 
 `--prod` is correct here. It is the production environment of the development project.
 
-Each project has two variables, in its **Production** environment only:
+Each project has three variables, in its **Production** environment only:
 
 | Variable | What it is |
 |---|---|
 | `WORKER_SECRET` | Shared secret with Convex. Mark it as sensitive. Use a different value in each project |
 | `CONVEX_URL` | Cloud URL of the Convex deployment that this worker serves. The worker rejects jobs from any other |
+| `EPUBCHECK_SNAPSHOT_ID` | ID of the Vercel Sandbox snapshot that holds epubcheck. Each project has its own snapshot. ADR-0025 describes how to make one |
+
+The worker does not start if one of them is missing.
 
 The matching Convex deployment has the same `WORKER_SECRET`, and `WORKER_URL` with the address of the worker. To replace the secret, set the new value in both places and deploy the worker again, because a deployment keeps the values it was built with. For production, run `npx vercel redeploy epub-worker.vercel.app --scope zerokoos-projects`. Jobs that start in between fail.
 
