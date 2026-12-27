@@ -26,6 +26,9 @@ function hex(name: string, screen: Screen): string {
   return token[screen];
 }
 
+const tableOf = (header: string) =>
+  tableIn("SCREENS.md", header).map((row) => row.map((cell) => cell.replaceAll("`", "")));
+
 /** https://www.w3.org/TR/WCAG21/#dfn-relative-luminance */
 function luminance(color: string): number {
   const [red = 0, green = 0, blue = 0] = [1, 3, 5].map((at) => {
@@ -43,7 +46,7 @@ function contrast(over: string, under: string, screen: Screen): number {
 
 /** §2.2 의 앞의 두 표를 한 칸씩 편다. */
 function pairsOf(screen: Screen, header: string) {
-  const [head = [], ...rows] = tableIn("SCREENS.md", header);
+  const [head = [], ...rows] = tableOf(header);
   return rows.flatMap(([over = "", ...ratios]) =>
     ratios.map((ratio, at) => ({ screen, over, under: head[at + 1] ?? "", ratio: Number(ratio) })),
   );
@@ -62,7 +65,7 @@ const OTHER_PAIRS: Record<string, [over: string, under: string]> = {
 
 describe("색 토큰", () => {
   it("값이 docs/SCREENS.md §2.1 의 표와 같다", () => {
-    const documented = tableIn("SCREENS.md", "이름")
+    const documented = tableOf("이름")
       .slice(1)
       .flatMap(([names = "", , light = "", dark = ""]) =>
         names.split(" / ").map((name, at) => [
@@ -84,7 +87,7 @@ describe("색 토큰", () => {
   });
 
   it("그 밖의 짝도 §2.2 의 값과 같고 4.5 를 넘는다", () => {
-    const rows = tableIn("SCREENS.md", "그 밖의 짝").slice(1);
+    const rows = tableOf("그 밖의 짝").slice(1);
     expect(rows.map(([name]) => name)).toEqual(Object.keys(OTHER_PAIRS));
 
     for (const [name = "", light, dark] of rows) {

@@ -6,7 +6,8 @@
     "jsx": "react-jsx",
     "emitDeclarationOnly": true,
     "allowImportingTsExtensions": true,
+    "rootDir": "../..",
     "outDir": "dist/types"
   },
-  "include": ["src/**/*", "e2e/**/*", "scripts/**/*", "tests/**/*", "*.ts"]
+  "include": ["src/**/*", "e2e/**/*", "scripts/**/*", "tests/**/*", "*.ts", "../../vercel.ts"]
 }

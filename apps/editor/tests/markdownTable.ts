@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 
 const DOCS = resolve(import.meta.dirname, "../../../docs");
 
-/** 문서에서 첫 칸이 `header` 인 첫 표의 줄. 첫 줄은 제목 줄이다. 칸의 백틱은 뗀다. */
+/** 문서에서 첫 칸이 `header` 인 첫 표의 줄. 첫 줄은 제목 줄이다. */
 export function tableIn(file: string, header: string): string[][] {
   const lines = readFileSync(resolve(DOCS, file), "utf8")
     .split("\n")
@@ -22,6 +22,6 @@ export function tableIn(file: string, header: string): string[][] {
       line
         .slice(1, -1)
         .split("|")
-        .map((cell) => cell.replaceAll("`", "").trim()),
+        .map((cell) => cell.trim()),
     );
 }

@@ -6,7 +6,6 @@ import {
   chmodSync,
   cpSync,
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -19,16 +18,15 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 const SCRIPT = resolve(import.meta.dirname, "../scripts/vercel-build.sh");
 const HIDDEN = "hidden-part";
 const PROD_KEY = `prod:happy-animal-123|${HIDDEN}`;
-const DEPLOY = "exec convex deploy --cmd pnpm -w run build";
+/** Convex 가 배포한 주소를 이 이름으로 앱 빌드에 넘긴다. */
+const DEPLOY = "exec convex deploy --cmd pnpm -w run build --cmd-url-env-var-name VITE_CONVEX_URL";
 const BUILD = "-w run build";
 
-/** 스크립트가 출력 폴더에 쓰므로 레포가 아니라 이 폴더에서 돌린다. */
 let root: string;
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "vercel-build-"));
   cpSync(SCRIPT, join(root, "packages/backend/scripts/vercel-build.sh"));
-  mkdirSync(join(root, "apps/editor"), { recursive: true });
   writeFileSync(join(root, "pnpm"), '#!/bin/sh\necho "$*" >> "$CALLS"\nexit $PNPM_STATUS\n');
   chmodSync(join(root, "pnpm"), 0o755);
 });
@@ -47,7 +45,6 @@ function build(env: Record<string, string>) {
   return {
     isDone: status === 0,
     said: stdout + stderr,
-    hasOutput: existsSync(join(root, "apps/editor/.output/robots.txt")),
     ran: existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : [],
   };
 }
@@ -60,25 +57,23 @@ it("Production 은 앱 빌드를 거쳐 운영에 배포한다", () => {
 });
 
 it.each(["production", "preview"])("%s 에서 pnpm 이 실패하면 빌드도 실패한다", (name) => {
-  const { isDone, hasOutput } = build({
+  const { isDone } = build({
     VERCEL_ENV: name,
     CONVEX_DEPLOY_KEY: PROD_KEY,
     PNPM_STATUS: "1",
   });
   expect(isDone).toBe(false);
-  expect(hasOutput).toBe(false);
 });
 
-it.each(["production", "preview"])("%s 는 앱이 없어도 출력 폴더를 비워 두지 않는다", (name) => {
-  const { hasOutput } = build({ VERCEL_ENV: name, CONVEX_DEPLOY_KEY: PROD_KEY });
-  expect(hasOutput).toBe(true);
-});
-
-it("앱이 생기면 출력 폴더에 손대지 않는다", () => {
-  writeFileSync(join(root, "apps/editor/package.json"), "{}");
-  const { isDone, hasOutput } = build({ VERCEL_ENV: "preview" });
-  expect(isDone).toBe(true);
-  expect(hasOutput).toBe(false);
+it("Vercel 은 편집기의 빌드 결과를 주고, 파일이 아닌 주소를 셸로 보내며, main 만 배포한다", async () => {
+  // 이 패키지의 타입 검사가 보지 않는 파일이다.
+  const { config } = await import(resolve(import.meta.dirname, "../../../vercel.ts"));
+  expect(config).toMatchObject({
+    buildCommand: "sh packages/backend/scripts/vercel-build.sh",
+    outputDirectory: "apps/editor/dist/client",
+    rewrites: [{ destination: "/_shell.html" }],
+    git: { deploymentEnabled: { "**": false, main: true } },
+  });
 });
 
 it.each([
