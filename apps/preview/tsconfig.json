@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "emitDeclarationOnly": true,
+    "outDir": "dist-types"
+  },
+  "include": ["*.ts", "e2e/**/*", "src/**/*", "tests/**/*"]
+}

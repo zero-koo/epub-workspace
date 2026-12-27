@@ -1,0 +1,86 @@
+import { DEFAULT_STYLE } from "@epub/epub/default-style";
+import type { FrameMessage, RenderMessage } from "./messages.js";
+import { READER_STYLE } from "./readerStyle.js";
+
+const send = (message: FrameMessage) => parent.postMessage(message, "*");
+
+/**
+ * 같은 주소의 이미지는 이미 불러온 요소를 다시 쓴다. 새 요소로 바꾸면 불러올 때까지 높이가 0 이라 밀어 둔 자리가 움직인다.
+ *
+ * 다른 문서로 옮긴 `<img>` 는 다시 불러오므로, 새 본문을 넣은 뒤에 제자리에 놓는다.
+ */
+function replaceBody(fresh: HTMLElement): void {
+  const shown = [...document.images];
+  const kept: [slot: Element, image: HTMLImageElement][] = [];
+  for (const image of fresh.querySelectorAll("img")) {
+    const at = shown.findIndex(({ src }) => src === image.src);
+    const [same] = at === -1 ? [] : shown.splice(at, 1);
+    if (same) {
+      same.alt = image.alt;
+      const slot = document.createElement("span");
+      image.replaceWith(slot);
+      kept.push([slot, same]);
+    }
+  }
+  document.body.replaceChildren(...fresh.childNodes);
+  for (const [slot, image] of kept) {
+    slot.replaceWith(image);
+  }
+}
+
+function render({ xhtml, theme }: RenderMessage): void {
+  const chapter = new DOMParser().parseFromString(xhtml, "application/xhtml+xml");
+  // CSP 가 보지 않는 둘이다. `<meta http-equiv="refresh">` 는 프레임을 옮기고 `<link rel="preconnect">` 는 밖에 연결한다.
+  for (const element of chapter.body.querySelectorAll("meta, link")) {
+    element.remove();
+  }
+  for (const link of chapter.body.querySelectorAll<HTMLElement>('a:not([href^="#"])')) {
+    link.tabIndex = -1;
+  }
+  document.documentElement.lang = chapter.documentElement.lang;
+  document.documentElement.dataset.theme = theme;
+  replaceBody(chapter.body);
+}
+
+/** 각주로 간다. 주소의 `#` 를 바꾸면 편집기의 뒤로 가기에 끼어들어 직접 민다. */
+function goTo(id: string): void {
+  const target = document.querySelector<HTMLElement>(`#${CSS.escape(id)}`);
+  if (target) {
+    // 키보드로 왔으면 다음 `Tab` 이 각주에서 이어진다.
+    target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView();
+  }
+}
+
+function followOnlyFootnotes(event: MouseEvent): void {
+  event.preventDefault();
+  const link = event.target instanceof Element ? event.target.closest("a") : null;
+  const href = link?.getAttribute("href");
+  if (href?.startsWith("#")) {
+    goTo(href.slice(1));
+  }
+}
+
+const style = document.createElement("style");
+style.textContent = DEFAULT_STYLE + READER_STYLE;
+document.head.append(style);
+
+document.addEventListener("click", followOnlyFootnotes);
+document.addEventListener("auxclick", (event) => event.preventDefault());
+// `error` 는 거품이 일지 않는다.
+document.addEventListener(
+  "error",
+  ({ target }) => {
+    if (target instanceof HTMLImageElement) {
+      send({ type: "image-error", src: target.getAttribute("src") ?? "" });
+    }
+  },
+  true,
+);
+addEventListener("message", ({ source, data }: MessageEvent<RenderMessage>) => {
+  if (source === parent && data.type === "render") {
+    render(data);
+  }
+});
+send({ type: "ready" });

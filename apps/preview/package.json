@@ -1,0 +1,27 @@
+{
+  "name": "@epub/preview",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite build && vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:browser": "vite build && playwright test",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@epub/chapter": "workspace:*",
+    "@epub/epub": "workspace:*",
+    "@epub/fixtures": "workspace:*",
+    "@epub/xml": "workspace:*",
+    "@playwright/test": "1.66.1",
+    "@types/node": "24.0.0",
+    "@vercel/config": "^0.5.1",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "vitest": "4.1.12"
+  }
+}
