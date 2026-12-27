@@ -19,6 +19,7 @@ import {
   reserveFiles,
 } from "./files.js";
 import { bumpProjectVersion } from "./lib/projectRevision.js";
+import { type SanitizeResult, sanitizeRemotely } from "./lib/sanitizeRemotely.js";
 import type { Sniffed } from "./lib/sniffImage.js";
 import {
   getOwned,
@@ -41,6 +42,11 @@ const MAX_URLS = 100;
  */
 const MAX_UPLOADS = 50;
 const MAX_PIXELS = 50_000_000;
+const SVG = "image/svg+xml";
+/** 등록 한 번이 SVG 를 정화하는 데 쓰는 시간. 넘기면 남은 SVG 는 올린 채로 두고 다시 부르게 한다. */
+const SANITIZE_BUDGET_MS = 5 * MINUTE;
+/** 정화본은 XML 선언이 붙어 원본보다 조금 클 수 있다. 실제 SVG 1 085개는 많아야 39바이트 늘었다. */
+const SANITIZED_ROOM = { ratio: 2, bytes: 10_000 };
 
 export const uploadKindValidator = literals("image", "cover", "font");
 type UploadKind = Infer<typeof uploadKindValidator>;
@@ -51,7 +57,7 @@ export const UPLOAD_RULES: Record<
   { contentTypes: readonly Infer<typeof fileContentTypeValidator>[]; maxBytes: number }
 > = {
   image: {
-    contentTypes: ["image/png", "image/jpeg", "image/webp", "image/gif"],
+    contentTypes: ["image/png", "image/jpeg", "image/webp", "image/gif", SVG],
     maxBytes: 10_000_000,
   },
   cover: { contentTypes: ["image/png", "image/jpeg", "image/webp"], maxBytes: 10_000_000 },
@@ -125,9 +131,7 @@ function allowedUpload({
   const { contentTypes, maxBytes } = UPLOAD_RULES[kind];
   const allowed = contentTypes.find((type) => type === contentType);
   if (allowed === undefined) {
-    // 본문의 SVG 는 정화할 작업자가 생기면 받는다. 화면이 다른 말로 알릴 수 있게 구별한다.
-    const isPlanned = kind === "image" && contentType === "image/svg+xml";
-    throw new ConvexError({ code: isPlanned ? "svg-not-supported-yet" : "file-type-not-allowed" });
+    throw new ConvexError({ code: "file-type-not-allowed" });
   }
   if (byteSize > maxBytes) {
     throw new ConvexError({ code: "file-too-large" });
@@ -141,9 +145,16 @@ const rejectionValidator = literals(
   "file-type-mismatch",
   "image-size-unknown",
   "image-too-many-pixels",
+  "svg-rejected",
+  "svg-sanitize-failed",
 );
 
-const unavailableValidator = literals("file-not-uploaded", "file-not-reserved");
+const unavailableValidator = literals(
+  "file-not-uploaded",
+  "file-not-reserved",
+  "file-quota-exceeded",
+  "svg-sanitizer-busy",
+);
 
 const registrationValidator = v.union(
   v.object({ assetId: v.id("assets") }),
@@ -166,6 +177,8 @@ type Checked = Infer<typeof checkedValidator>;
 export const checkedFileValidator = v.object({
   fileId: v.id("files"),
   checked: checkedValidator,
+  /** 편집기에서 올린 SVG 의 정화본. 올린 파일 대신 이것이 에셋이 된다. `head` 도 이 파일의 것이다. */
+  sanitizedFileId: v.optional(v.id("files")),
 });
 type CheckedFile = Infer<typeof checkedFileValidator>;
 
@@ -175,7 +188,10 @@ const uploadedFields = { projectId: v.id("projects"), fileIds: v.array(v.id("fil
  * 올린 파일을 확인해 에셋으로 만들고, 파일마다 에셋의 id 나 실패한 이유를 받은 순서대로 준다. 이미 등록한 파일은 만들어
  * 둔 에셋의 id 를 준다.
  *
- * 하나가 실패해도 나머지는 등록한다. 확인에 걸린 파일은 지운다. 아직 올라오지 않은 파일은 예약을 남겨 다시 부를 수 있다.
+ * SVG 는 작업자가 정화한 새 파일이 에셋이 되고, 올린 파일은 성공하든 실패하든 지운다.
+ *
+ * 하나가 실패해도 나머지는 등록한다. 확인에 걸린 파일은 지운다. 아직 올라오지 않았거나 차례가 오지 않은 파일은 예약을
+ * 남겨 다시 부를 수 있다.
  * 하나라도 없거나 자기 것이 아닌 파일, 두 번 적은 파일이 있거나 Blob 이 답하지 않으면 아무것도 바꾸지 않고 예외를
  * 던진다.
  */
@@ -185,8 +201,114 @@ export const register = ownerAction({
   handler: async (ctx, { projectId, fileIds }): Promise<Registration[]> => {
     assertDistinctFiles(fileIds);
     const uploads = await ctx.runQuery(internal.assets.uploadsToRegister, { projectId, fileIds });
-    const files = await checkUploads(ctx, uploads);
+    const svgs = uploads.flatMap((upload) =>
+      upload.state === "reserved" && upload.file.contentType === SVG ? [upload.file] : [],
+    );
+    const svgIds = new Set(svgs.map(({ _id }) => _id));
+    const [others, sanitized] = await Promise.all([
+      checkUploads(
+        ctx,
+        uploads.filter(({ fileId }) => !svgIds.has(fileId)),
+      ),
+      sanitizeUploads(ctx, projectId, svgs),
+    ]);
+    const byId = new Map([...others, ...sanitized].map((file) => [file.fileId, file]));
+    const files = fileIds.flatMap((fileId) => byId.get(fileId) ?? []);
     return await ctx.runMutation(internal.assets.finishRegister, { projectId, files });
+  },
+});
+
+/** 올라온 SVG 를 작업자에게 맡겨 정화본을 만들고 확인한다. 원본의 주소는 작업자에게만 준다. */
+async function sanitizeUploads(
+  ctx: Pick<ActionCtx, "runAction" | "runMutation">,
+  projectId: Id<"projects">,
+  svgs: readonly Doc<"files">[],
+): Promise<CheckedFile[]> {
+  const { checked, sized } = await checkSizes(ctx, svgs);
+  const settled = [...checked].map(([fileId, result]) => ({ fileId, checked: result }));
+  if (sized.length === 0) {
+    return settled;
+  }
+  const until = Date.now() + SANITIZE_BUDGET_MS;
+  // 마지막 순서의 요청이 끝날 때까지 들어야 한다.
+  const expiresAt = until + MINUTE;
+  const originals = sized.map(({ file }) => file);
+  const copies = await ctx.runMutation(internal.assets.reserveSanitized, {
+    projectId,
+    byteSizes: sized.map(({ head }) => head.byteSize),
+    expiresAt,
+  });
+  if (copies === null) {
+    const isFull = { state: "unavailable", error: "file-quota-exceeded" } as const;
+    return [...settled, ...originals.map(({ _id }) => ({ fileId: _id, checked: isFull }))];
+  }
+  const [sourceUrls, uploadUrls] = await Promise.all([
+    ctx.runAction(internal.blobStore.signGets, {
+      pathnames: originals.map(({ pathname }) => pathname),
+      expiresAt,
+    }),
+    ctx.runAction(internal.blobStore.signPuts, { puts: copies.map(({ put }) => put) }),
+  ]);
+  const links = paired(sourceUrls, uploadUrls).map(({ item: sourceUrl, answer: uploadUrl }) => ({
+    sourceUrl,
+    uploadUrl,
+  }));
+  const results = paired(copies, await sanitizeRemotely(links, until));
+  // 작업자의 말을 믿지 않고 올라온 정화본을 다른 파일처럼 확인한다.
+  const checkedCopies = await checkFiles(
+    ctx,
+    results.flatMap(({ item: { fileId, put }, answer }) =>
+      answer === "sanitized" ? [{ ...put, _id: fileId, byteSize: put.maxBytes }] : [],
+    ),
+  );
+  return [
+    ...settled,
+    ...paired(originals, results).map(({ item: { _id }, answer: { item: copy, answer } }) => ({
+      fileId: _id,
+      sanitizedFileId: copy.fileId,
+      checked: checkSanitized(answer, checkedCopies.get(copy.fileId)),
+    })),
+  ];
+}
+
+function checkSanitized(result: SanitizeResult, copy: Checked | undefined): Checked {
+  if (result === "busy") {
+    return { state: "unavailable", error: "svg-sanitizer-busy" };
+  }
+  if (result === "rejected") {
+    return { state: "rejected", error: "svg-rejected" };
+  }
+  return copy?.state === "passed" ? copy : { state: "rejected", error: "svg-sanitize-failed" };
+}
+
+/** 정화본을 둘 파일을 예약한다. 저장 한도를 넘으면 `null` 이다. 함께 올린 다른 파일은 등록할 수 있어 예외가 아니다. */
+export const reserveSanitized = internalOwnerMutation({
+  args: {
+    projectId: v.id("projects"),
+    byteSizes: v.array(v.number()),
+    expiresAt: v.number(),
+  },
+  handler: async (ctx, { projectId, byteSizes, expiresAt }): Promise<ReservedFile[] | null> => {
+    await getOwned(ctx, "projects", projectId);
+    try {
+      return await reserveFiles(
+        ctx,
+        { ownerId: ctx.owner._id, projectId, uploadExpiresAt: expiresAt },
+        byteSizes.map((byteSize) => ({
+          kind: "image",
+          contentType: SVG,
+          byteSize: Math.min(
+            byteSize * SANITIZED_ROOM.ratio + SANITIZED_ROOM.bytes,
+            UPLOAD_RULES.image.maxBytes,
+          ),
+        })),
+      );
+    } catch (error) {
+      if (error instanceof ConvexError && error.data.code === "file-quota-exceeded") {
+        return null;
+      }
+      throw error;
+    }
   },
 });
 
@@ -215,16 +337,19 @@ export async function checkUploads(
   });
 }
 
-/** 크기를 먼저 보고, 크기가 맞는 파일만 앞부분을 읽는다. */
-async function checkFiles(
+/** Blob 에서 확인할 파일. `byteSize` 는 신고한 크기다. */
+type UploadedFile = Pick<Doc<"files">, "_id" | "pathname" | "byteSize"> & { contentType: string };
+
+/** 크기를 본다. `checked` 는 여기서 걸린 파일, `sized` 는 크기가 맞는 파일이다. */
+async function checkSizes<File extends UploadedFile>(
   ctx: Pick<ActionCtx, "runAction">,
-  files: readonly Doc<"files">[],
-): Promise<Map<Id<"files">, Checked>> {
+  files: readonly File[],
+): Promise<{ checked: Map<Id<"files">, Checked>; sized: { file: File; head: FileHead }[] }> {
   const checked = new Map<Id<"files">, Checked>();
+  const sized: { file: File; head: FileHead }[] = [];
   const heads = await ctx.runAction(internal.blobStore.heads, {
     pathnames: files.map(({ pathname }) => pathname),
   });
-  const sized: { file: Doc<"files">; head: FileHead }[] = [];
   for (const { item: file, answer: head } of paired(files, heads)) {
     if (head === null) {
       checked.set(file._id, { state: "unavailable", error: "file-not-uploaded" });
@@ -236,6 +361,15 @@ async function checkFiles(
       sized.push({ file, head });
     }
   }
+  return { checked, sized };
+}
+
+/** 크기를 먼저 보고, 크기가 맞는 파일만 앞부분을 읽는다. */
+async function checkFiles(
+  ctx: Pick<ActionCtx, "runAction">,
+  files: readonly UploadedFile[],
+): Promise<Map<Id<"files">, Checked>> {
+  const { checked, sized } = await checkSizes(ctx, files);
   const sniffs = await ctx.runAction(internal.blobStore.sniff, {
     pathnames: sized.map(({ file }) => file.pathname),
   });
@@ -246,7 +380,7 @@ async function checkFiles(
 }
 
 function checkContent(
-  { file, head }: { file: Doc<"files">; head: FileHead },
+  { file, head }: { file: UploadedFile; head: FileHead },
   answer: { sniffed: Sniffed | null } | null,
 ): Checked {
   if (answer === null) {
@@ -347,19 +481,19 @@ export async function settleUploads(
   getFile: GetFile,
 ): Promise<Registration[]> {
   const decisions = await Promise.all(
-    files.map(async ({ fileId, checked }) =>
-      decide(await getUpload(ctx, { projectId, fileId }, getFile), checked),
+    files.map(async (checked) =>
+      decide(await getUpload(ctx, { projectId, fileId: checked.fileId }, getFile), checked),
     ),
   );
   await registerFiles(
     ctx,
     decisions.flatMap((decision) =>
-      decision.next === "register" ? [{ fileId: decision.file._id, head: decision.head }] : [],
+      decision.next === "register" ? [{ fileId: decision.storedId, head: decision.head }] : [],
     ),
   );
   await deleteFiles(
     ctx,
-    decisions.flatMap((decision) => (decision.next === "discard" ? [decision.fileId] : [])),
+    decisions.flatMap(({ discarded }) => discarded),
   );
   // 내보낸 책에 폰트 파일이 들어간다. 이미지와 표지는 본문이나 프로젝트를 저장할 때 오른다.
   if (decisions.some((decision) => decision.next === "register" && decision.file.kind === "font")) {
@@ -367,15 +501,15 @@ export async function settleUploads(
   }
   return await Promise.all(
     decisions.map(async (decision): Promise<Registration> => {
-      if (decision.next !== "register") {
+      if (decision.next === "answer") {
         return decision.answer;
       }
-      const { _id: fileId, kind, contentType } = decision.file;
+      const { _id: uploadFileId, kind, contentType } = decision.file;
       const assetId = await ctx.db.insert("assets", {
         projectId,
         kind,
-        fileId,
-        uploadFileId: fileId,
+        fileId: decision.storedId,
+        uploadFileId,
         contentType,
         // 폰트는 참조를 세지 않는다. 작가가 지울 때까지 남는다.
         ...(kind !== "font" && { orphanedAt: Date.now() }),
@@ -385,28 +519,37 @@ export async function settleUploads(
   );
 }
 
-type Decision =
-  | { next: "register"; file: Doc<"files">; head: FileHead }
-  | { next: "discard"; fileId: Id<"files">; answer: Registration }
-  | { next: "nothing"; answer: Registration };
+/** `discarded` 는 어느 쪽이든 함께 지울 파일이다. */
+type Decision = { discarded: Id<"files">[] } & (
+  | { next: "register"; file: Doc<"files">; storedId: Id<"files">; head: FileHead }
+  | { next: "answer"; answer: Registration }
+);
 
 /** 확인하는 사이에 같은 파일의 다른 등록이나 정리가 먼저 끝났을 수 있어 지금 상태를 함께 본다. */
-function decide(upload: Upload, checked: Checked): Decision {
+function decide(upload: Upload, { checked, sanitizedFileId }: CheckedFile): Decision {
+  const { fileId } = upload;
+  const copies = sanitizedFileId === undefined ? [] : [sanitizedFileId];
   if (upload.state === "settled") {
     if (upload.checked.state === "registered") {
-      return { next: "nothing", answer: { assetId: upload.checked.assetId } };
+      const { assetId } = upload.checked;
+      return { next: "answer", answer: { assetId }, discarded: copies };
     }
     // 겹친 등록이 먼저 지웠으면 둘 다 같은 이유를 받는다.
     const { error } = checked.state === "rejected" ? checked : upload.checked;
-    return { next: "nothing", answer: { error } };
+    return { next: "answer", answer: { error }, discarded: copies };
   }
   switch (checked.state) {
-    case "passed":
-      return { next: "register", file: upload.file, head: checked.head };
+    case "passed": {
+      const { file } = upload;
+      const { head } = checked;
+      return sanitizedFileId === undefined
+        ? { next: "register", file, storedId: fileId, head, discarded: [] }
+        : { next: "register", file, storedId: sanitizedFileId, head, discarded: [fileId] };
+    }
     case "rejected":
-      return { next: "discard", fileId: upload.fileId, answer: { error: checked.error } };
+      return { next: "answer", answer: { error: checked.error }, discarded: [fileId, ...copies] };
     case "unavailable":
-      return { next: "nothing", answer: { error: checked.error } };
+      return { next: "answer", answer: { error: checked.error }, discarded: copies };
     default:
       throw new Error("등록한 파일이 예약으로 돌아갔다");
   }

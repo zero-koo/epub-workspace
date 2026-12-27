@@ -49,6 +49,9 @@ const DELETE_ROUNDS = 5;
 const DAY_SECONDS = 24 * 60 * 60;
 const CHAPTERS = 1000;
 const IMAGES = 50;
+const SVGS = 10;
+const NESTED = 248;
+const SLOWEST_MARKUP = 198_994;
 const TIMING_RUNS = 5;
 /** 행 없이 올리는 파일의 앞 글자. 정리할 때 이것으로 찾는다. */
 const PREFIX = "files/verifylive";
@@ -283,12 +286,16 @@ async function codeThrownBy(call: Promise<unknown>): Promise<string> {
   }
 }
 
-async function uploadAssets(projectId: Id<"projects">, images: Buffer<ArrayBuffer>[]) {
+async function uploadAssets(
+  projectId: Id<"projects">,
+  images: Buffer<ArrayBuffer>[],
+  contentType = "image/png",
+) {
   const reserved = await owner.action(api.assets.requestUploads, {
     projectId,
     uploads: images.map((bytes) => ({
       kind: "image" as const,
-      contentType: "image/png",
+      contentType,
       byteSize: bytes.length,
     })),
   });
@@ -346,6 +353,51 @@ async function checkImages(projectId: Id<"projects">): Promise<void> {
   await reportTime(
     `이미지 ${IMAGES}개의 주소`,
     async () => await owner.action(api.assets.getUrls, { assetIds }),
+  );
+}
+
+const svg = (body: string) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg">${body}</svg>`);
+
+/** 등록이 배포된 작업자에게 정화를 맡긴다. 개발용 작업자가 먼저 배포되어 있어야 한다. */
+async function checkSvgs(projectId: Id<"projects">): Promise<void> {
+  const malicious = svg('<script>alert(1)</script><path d="M0 0h1" onclick="alert(2)"/>');
+  const [clean, broken] = await uploadAssets(
+    projectId,
+    [malicious, Buffer.from("<html/>")],
+    "image/svg+xml",
+  );
+  const assetIds = clean !== undefined && "assetId" in clean ? [clean.assetId] : [];
+  const [url = ""] = await owner.action(api.assets.getUrls, { assetIds });
+  const body = url === "" ? "" : await (await fetch(url)).text();
+  check(
+    "스크립트가 든 SVG 는 정화본만 에셋이 된다",
+    body.includes('d="M0 0h1"') && !(body.includes("alert") || body.includes("script")),
+    `${body.length}바이트`,
+  );
+  const reason = broken !== undefined && "error" in broken ? broken.error : "거절되지 않음";
+  check("SVG 라고 신고한 HTML", reason === "svg-rejected", reason);
+
+  const startedAt = performance.now();
+  const many = await uploadAssets(
+    projectId,
+    Array.from({ length: SVGS }, () => malicious),
+    "image/svg+xml",
+  );
+  const done = many.filter((result) => "assetId" in result).length;
+  const seconds = ((performance.now() - startedAt) / SECOND).toFixed(1);
+  check(`SVG ${SVGS}개를 한 번에 올리고 등록하기`, done === SVGS, `${done}개, ${seconds}초`);
+
+  // §11.1 의 최악의 입력.
+  const slowest = svg(
+    `${"<g>".repeat(NESTED)}${"<g/>t".repeat(SLOWEST_MARKUP)}${"</g>".repeat(NESTED)}`,
+  );
+  const slowStartedAt = performance.now();
+  const [slow] = await uploadAssets(projectId, [slowest], "image/svg+xml");
+  const slowSeconds = ((performance.now() - slowStartedAt) / SECOND).toFixed(1);
+  check(
+    "가장 오래 걸리는 SVG",
+    slow !== undefined && "assetId" in slow,
+    `${slow !== undefined && "error" in slow ? slow.error : "등록됨"}, ${slowSeconds}초`,
   );
 }
 
@@ -814,6 +866,7 @@ function checkFailed(error: unknown): void {
 /** 적은 순서대로 하나씩 돈다. 한 묶음 안의 확인은 함께 돈다. */
 const groups: Record<string, (projectId: Id<"projects">) => Promise<void>[]> = {
   images: (projectId) => [checkImages(projectId)],
+  svg: (projectId) => [checkSvgs(projectId)],
   saving: (projectId) => [checkSavingLimits(projectId)],
   links: () => [
     ...rejectedPuts(),
