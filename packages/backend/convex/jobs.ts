@@ -1,6 +1,6 @@
 /** 작업의 시작, 잡기, 마감, 실패(docs/ARCHITECTURE.md §7.1, ADR-0021). 가져오기와 내보내기가 함께 쓴다. */
 
-import { type Infer, v } from "convex/values";
+import { type Infer, type ObjectType, v } from "convex/values";
 import { literals } from "convex-helpers/validators";
 import { internal } from "./_generated/api.js";
 import type { Id } from "./_generated/dataModel.js";
@@ -25,13 +25,19 @@ const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 
 /**
- * 작업자가 쓸 수 있는 가장 긴 시간(Vercel Pro 의 800초)에 호출 두 번을 더한 860초보다 길다. 진행 중인 내보내기가 읽는
- * 버전을 지우지 않으려면 1시간보다 짧아야 한다(ADR-0023 결정 7).
+ * 작업자가 쓸 수 있는 가장 긴 시간(Vercel Pro 의 800초)에 호출 두 번을 더한 860초보다 길다. 사라져서 다시 부른 작업은
+ * 그만큼 짧게 쓴다. 진행 중인 내보내기가 읽는 버전을 지우지 않으려면 1시간보다 짧아야 한다(ADR-0023 결정 7).
  */
 export const JOB_TIME_LIMIT_MS = 15 * MINUTE;
 
 const CALL_TIMEOUT_MS = 30 * SECOND;
 const CALL_ATTEMPTS = 2;
+/** `callWorker` 가 해시를 적기까지 기다리는 시간. 지나면 작업자에게 닿지 않은 것으로 본다. */
+const STORE_WAIT_MS = 20 * SECOND;
+/** 해시를 적은 뒤 작업자가 잡기까지 기다리는 시간. 두 번 부르는 60초보다 길어야 도는 호출의 토큰을 바꾸지 않는다. */
+const CLAIM_WAIT_MS = 75 * SECOND;
+/** `callWorker` 를 예약하는 횟수. 처음 부른 것도 센다. */
+const CALL_ROUNDS = 4;
 const ACCEPTED = 202;
 const TOKEN_BYTES = 32;
 const TRAILING_SLASHES = /\/+$/u;
@@ -41,6 +47,7 @@ export type JobError =
   | ReportedError
   | "deadline-exceeded"
   | "project-trashed"
+  | "worker-never-claimed"
   | "worker-not-configured"
   | "worker-unreachable"
   | Infer<typeof exportErrorValidator>;
@@ -75,7 +82,7 @@ export async function startJob(ctx: MutationCtx, jobId: JobId): Promise<void> {
   }
   const deadlineAt = Date.now() + JOB_TIME_LIMIT_MS;
   await setPending(ctx, jobId, { deadlineAt });
-  await ctx.scheduler.runAfter(0, internal.jobs.callWorker, { jobId });
+  await scheduleCall(ctx, { jobId, round: 1 });
   await ctx.scheduler.runAt(deadlineAt, internal.jobs.expire, { jobId });
 }
 
@@ -141,10 +148,46 @@ export const claim = jobMutation({
   },
 });
 
+/** `tokenHash` 는 예약할 때 행에 있던 값이다. 그 뒤에 바뀌었으면 다른 호출이 이어받은 것이라 아무것도 하지 않는다. */
+const callFields = {
+  jobId: jobIdValidator,
+  round: v.number(),
+  tokenHash: v.optional(v.string()),
+};
+
+async function scheduleCall(
+  { scheduler }: MutationCtx,
+  call: ObjectType<typeof callFields>,
+): Promise<void> {
+  await scheduler.runAfter(0, internal.jobs.callWorker, call);
+  await scheduler.runAfter(STORE_WAIT_MS, internal.jobs.recallIfLost, call);
+}
+
+/**
+ * action 은 도중에 죽어도 다시 돌지 않으므로 mutation 이 지켜본다. 해시가 그대로인 `pending` 이면 그 호출은 사라진
+ * 것이다.
+ */
+export const recallIfLost = internalMutation({
+  args: callFields,
+  handler: async (ctx, call): Promise<null> => {
+    const { jobId, round, tokenHash } = call;
+    const job = await findRunningJob(ctx, jobId);
+    if (job?.row.progress.status !== "pending" || job.row.progress.tokenHash !== tokenHash) {
+      return null;
+    }
+    record("error", "jobs.worker_call_lost", { round });
+    await (round < CALL_ROUNDS
+      ? scheduleCall(ctx, { ...call, round: round + 1 })
+      : failJob(ctx, job, "worker-never-claimed"));
+    return null;
+  },
+});
+
 /** 토큰을 만들어 해시만 행에 적고 원문은 작업자에게만 보낸다. 예약 인자는 Convex 가 보관하므로 토큰을 담지 않는다. */
 export const callWorker = internalAction({
-  args: { jobId: jobIdValidator },
-  handler: async (ctx, { jobId }): Promise<null> => {
+  args: callFields,
+  handler: async (ctx, call): Promise<null> => {
+    const { jobId } = call;
     const { WORKER_URL: url = "", WORKER_SECRET: secret = "" } = env;
     if (url === "" || secret === "") {
       record("error", "jobs.worker_not_configured", { jobs: 1 });
@@ -152,9 +195,10 @@ export const callWorker = internalAction({
       return null;
     }
     const token = newToken();
+    const tokenHash = await hashToken(token);
     const job = await ctx.runMutation(internal.jobs.storeTokenHash, {
-      jobId,
-      tokenHash: await hashToken(token),
+      ...call,
+      newHash: tokenHash,
     });
     if (job === null) {
       return null;
@@ -166,7 +210,11 @@ export const callWorker = internalAction({
       convexUrl: env.CONVEX_CLOUD_URL,
     });
     if (!isAccepted) {
-      await ctx.runMutation(internal.jobs.failUnclaimed, { jobId, error: "worker-unreachable" });
+      await ctx.runMutation(internal.jobs.failUnclaimed, {
+        jobId,
+        tokenHash,
+        error: "worker-unreachable",
+      });
     }
     return null;
   },
@@ -211,24 +259,39 @@ async function post(url: string, secret: string, body: JobRequest): Promise<bool
 }
 
 export const storeTokenHash = internalMutation({
-  args: { jobId: jobIdValidator, tokenHash: v.string() },
-  handler: async (ctx, { jobId, tokenHash }) => {
+  args: { ...callFields, newHash: v.string() },
+  handler: async (ctx, { jobId, round, tokenHash, newHash }) => {
     const job = await findRunningJob(ctx, jobId);
-    if (job?.row.progress.status !== "pending") {
+    if (job?.row.progress.status !== "pending" || job.row.progress.tokenHash !== tokenHash) {
       return null;
     }
     const { deadlineAt } = job.row.progress;
-    await setPending(ctx, jobId, { deadlineAt, tokenHash });
+    await setPending(ctx, jobId, { deadlineAt, tokenHash: newHash });
+    await ctx.scheduler.runAfter(CLAIM_WAIT_MS, internal.jobs.recallIfLost, {
+      jobId,
+      round,
+      tokenHash: newHash,
+    });
     return { kind: job.kind, deadlineAt };
   },
 });
 
-/** 답만 잃고 요청은 닿았을 수 있다. 작업자가 이미 잡은 작업은 그대로 둔다. */
+/**
+ * 답만 잃고 요청은 닿았을 수 있다. 작업자가 이미 잡은 작업은 그대로 둔다. `tokenHash` 를 주면 그 뒤에 새로 부른 작업도
+ * 그대로 둔다.
+ */
 export const failUnclaimed = internalMutation({
-  args: { jobId: jobIdValidator, error: callErrorValidator },
-  handler: async (ctx, { jobId, error }): Promise<null> => {
+  args: {
+    jobId: jobIdValidator,
+    tokenHash: v.optional(v.string()),
+    error: callErrorValidator,
+  },
+  handler: async (ctx, { jobId, tokenHash, error }): Promise<null> => {
     const job = await findRunningJob(ctx, jobId);
-    if (job?.row.progress.status === "pending") {
+    if (job?.row.progress.status !== "pending") {
+      return null;
+    }
+    if (tokenHash === undefined || job.row.progress.tokenHash === tokenHash) {
       await failJob(ctx, job, error);
     }
     return null;
