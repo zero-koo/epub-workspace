@@ -13,6 +13,8 @@ import { atEachWidth } from "./support/widths.js";
 const PUTS = /\/api\/blob\//u;
 const FILES = /\/files\/[0-9a-z]+\.png/u;
 const MINUTE = 60_000;
+/** 쓰는 것이 이어지면 저장은 8초까지 미뤄진다(docs/ARCHITECTURE.md §7). */
+const SAVED = { timeout: 10_000 };
 
 interface TestFile {
   name: string;
@@ -24,8 +26,24 @@ const file = (name: string, mimeType = "image/png"): TestFile => ({ name, mimeTy
 const image = (src: string, alt = "") => ({ type: "image", attrs: { src, alt } }) as const;
 const manuscript = (page: Page) => page.getByRole("textbox", { name: "원고" });
 const pictures = (page: Page) => manuscript(page).locator("figure img");
-const drawer = (page: Page) => page.getByRole("dialog", { name: "이미지" });
+const drawer = (page: Page) => page.getByRole("dialog", { name: "이미지", exact: true });
 const alerts = (page: Page) => manuscript(page).getByRole("alert");
+
+/** `text` 문단의 처음이나 끝에 커서를 둔다. 그 일을 하는 키는 운영 체제마다 다르다. */
+async function putCursor(page: Page, text: string, edge: "end" | "start") {
+  await manuscript(page).focus();
+  await manuscript(page)
+    .getByText(text, { exact: true })
+    .evaluate((paragraph, isEnd) => {
+      const selection = getSelection();
+      selection?.selectAllChildren(paragraph);
+      if (isEnd) {
+        selection?.collapseToEnd();
+      } else {
+        selection?.collapseToStart();
+      }
+    }, edge === "end");
+}
 
 async function openChapter(page: Page, author: Author, doc: ChapterDoc = paragraphs("하나", "둘")) {
   const { projectId, chapterIds } = await seedBook(author, { chapters: [{ title: "1화" }] });
@@ -168,12 +186,11 @@ test("고르기, 끌어 놓기, 붙여 넣기로 넣은 이미지가 새로고�
   await give(text.getByText("하나"), "drop", [file("끌기.png")]);
   await expect(pictures(page)).toHaveCount(1);
 
-  await text.getByText("둘").click();
-  await page.keyboard.press("End");
+  await putCursor(page, "둘", "end");
   await give(text, "paste", [file("붙이기.png")]);
   await expect(pictures(page)).toHaveCount(2);
 
-  await page.getByRole("button", { name: "이미지", exact: true }).click();
+  await page.getByRole("button", { name: "이미지", exact: true }).press("Enter");
   const [chooser] = await Promise.all([
     page.waitForEvent("filechooser"),
     drawer(page).getByRole("button", { name: "올리기" }).press("Enter"),
@@ -186,7 +203,7 @@ test("고르기, 끌어 놓기, 붙여 넣기로 넣은 이미지가 새로고�
   await expect(pictures(page)).toHaveCount(3);
 
   await expect
-    .poll(() => outline(author, chapterId))
+    .poll(() => outline(author, chapterId), SAVED)
     .toEqual(["하나", "그림", "둘", "그림", "그림"]);
   await page.reload();
   await expect(pictures(page)).toHaveCount(3);
@@ -210,14 +227,15 @@ test("올리는 동안 저장한 본문에는 이미지가 없고, 앞의 글을
   await give(text.getByText("하나"), "drop", [file("가.png")]);
   await expect(text.getByRole("progressbar")).toBeVisible();
 
-  await text.getByText("하나").click();
-  await page.keyboard.press("Home");
+  await putCursor(page, "하나", "start");
   await page.keyboard.type("앞에 쓴 글");
   await page.keyboard.press("Enter");
-  await expect.poll(() => outline(author, chapterId)).toEqual(["앞에 쓴 글", "하나", "둘"]);
+  await expect.poll(() => outline(author, chapterId), SAVED).toEqual(["앞에 쓴 글", "하나", "둘"]);
 
   gate.resolve();
-  await expect.poll(() => outline(author, chapterId)).toEqual(["앞에 쓴 글", "하나", "그림", "둘"]);
+  await expect
+    .poll(() => outline(author, chapterId), SAVED)
+    .toEqual(["앞에 쓴 글", "하나", "그림", "둘"]);
   await expect(text.getByRole("progressbar")).toHaveCount(0);
 });
 
@@ -252,7 +270,9 @@ test("거절된 한 장만 까닭이 남고, 다시 시도는 실패한 것만 �
   await expect(alerts(page)).toHaveCount(1);
   await text.getByRole("button", { name: "빼기" }).press("Enter");
   await expect(alerts(page)).toHaveCount(0);
-  await expect.poll(() => outline(author, chapterId)).toEqual(["하나", "그림", "그림", "둘"]);
+  await expect
+    .poll(() => outline(author, chapterId), SAVED)
+    .toEqual(["하나", "그림", "그림", "둘"]);
 });
 
 test("마우스 없이 서랍에서 넣고, 이미지를 골라 설명과 굵은 캡션을 쓴다", async ({
@@ -298,7 +318,7 @@ test("마우스 없이 서랍에서 넣고, 이미지를 골라 설명과 굵은
   await page.keyboard.type("이어 쓴 글");
 
   await expect
-    .poll(() => savedBlocks(author, chapterId))
+    .poll(() => savedBlocks(author, chapterId), SAVED)
     .toMatchObject([
       {
         type: "image",
@@ -328,7 +348,16 @@ test("주소가 죽으면 새 주소를 한 번 받아 다시 보인다", async 
   await page.route(FILES, async (route) => {
     const url = route.request().url();
     asked.push(url);
-    await (url === dead ? route.fulfill({ status: 403 }) : route.continue());
+    if (url === dead) {
+      await route.fulfill({ status: 403 });
+      return;
+    }
+    // WebKit 은 한 번 그린 이미지를 묻지 않고 다시 그린다. 남기지 못하게 해야 죽은 주소를 다시 연다.
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      headers: { ...response.headers(), "cache-control": "no-store" },
+    });
   });
 
   await page.goto(`/books/${projectId}/chapters/${chapterId}`);
@@ -365,11 +394,10 @@ test("서랍은 50장씩 받고, 쓰지 않는 이미지에만 남은 날이 보
   await expect.poll(() => isLoaded(tiles.first().locator("img"))).toBe(true);
 
   await page.keyboard.press("Escape");
-  await manuscript(page).getByText("둘").click();
-  await page.keyboard.press("End");
+  await putCursor(page, "둘", "end");
   await page.getByRole("button", { name: "이미지", exact: true }).press("Enter");
   await tiles.first().getByRole("button").press("Enter");
-  await expect.poll(() => outline(author, chapterId)).toEqual(["하나", "둘", "그림"]);
+  await expect.poll(() => outline(author, chapterId), SAVED).toEqual(["하나", "둘", "그림"]);
   await page.getByRole("button", { name: "이미지", exact: true }).press("Enter");
   await expect(tiles.first()).not.toContainText("지워짐");
   await expect(tiles.nth(1)).toContainText("30일 뒤 지워짐");
@@ -449,7 +477,7 @@ test("지워진 이미지가 든 본문은 그 이미지를 빼면 저장된다"
     })
     .toBe("없음");
 
-  await manuscript(page).getByText("하나").click();
+  await putCursor(page, "하나", "end");
   await manuscript(page).evaluate((element, src) => {
     const clipboardData = new DataTransfer();
     clipboardData.setData(
@@ -462,7 +490,7 @@ test("지워진 이미지가 든 본문은 그 이미지를 빼면 저장된다"
   }, goneId);
   await expect(page.getByText("이미지 1장이 지워져 저장할 수 없습니다.")).toBeVisible();
   await page.getByRole("button", { name: "그 이미지 빼기" }).press("Enter");
-  await expect.poll(() => outline(author, chapterId)).toContain("남을 캡션");
+  await expect.poll(() => outline(author, chapterId), SAVED).toContain("남을 캡션");
   expect(await outline(author, chapterId)).not.toContain("그림");
 });
 
@@ -470,6 +498,8 @@ test("이미지가 든 원고와 서랍에 접근성 위반이 없고 가로로 
   page,
   author,
 }) => {
+  // 창이 열리는 동안의 옅은 글을 대비가 모자란 것으로 보지 않게 한다.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   const { projectId, chapterId } = await openChapter(page, author);
   const assetId = await seedImage(author, projectId);
   await author.convex.mutation(api.chapters.save, {
@@ -482,7 +512,9 @@ test("이미지가 든 원고와 서랍에 접근성 위반이 없고 가로로 
   const fits = () =>
     page.evaluate(() => document.documentElement.scrollWidth <= globalThis.innerWidth);
 
-  await pictures(page).click();
+  // WebKit 에서 `click()` 은 `html` 이 가린다고 보고 기다린다. 자리를 바로 누른다.
+  const { x, y } = (await pictures(page).boundingBox()) ?? { x: 0, y: 0 };
+  await page.mouse.click(x + 1, y + 1);
   const menu = page.getByRole("group", { name: "고른 이미지" });
   await atEachWidth(page, async () => {
     await expect(menu).toBeVisible();

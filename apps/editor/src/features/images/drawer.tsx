@@ -1,7 +1,8 @@
 import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import type { BodyImage } from "@epub/backend/convex/assets.js";
-import { usePaginatedQuery_experimental as usePaginatedQuery } from "convex/react";
+import { CatchBoundary, type ErrorComponentProps } from "@tanstack/react-router";
+import { useConvexAuth, usePaginatedQuery } from "convex/react";
 import { ImagePlus } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { PanelProps } from "../../contracts.js";
@@ -32,7 +33,7 @@ export interface ImageDrawerProps extends PanelProps {
 export function ImageDrawer({ open, onClose, projectId, shelf, onInsert }: ImageDrawerProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
-  const [attempt, setAttempt] = useState(0);
+  const { isAuthenticated } = useConvexAuth();
   return (
     <Drawer
       footer={
@@ -61,13 +62,10 @@ export function ImageDrawer({ open, onClose, projectId, shelf, onInsert }: Image
       />
       <div className="flex flex-col gap-4">
         <UploadList focusRef={buttonRef} uploads={shelf.uploads} />
-        <ImageGrid
-          key={attempt}
-          onInsert={onInsert}
-          onRetry={() => setAttempt((count) => count + 1)}
-          projectId={projectId}
-          urls={shelf.urls}
-        />
+        {/* 여기서 받지 않으면 로그인이 풀렸을 때 옆의 창까지 함께 사라진다. */}
+        <CatchBoundary errorComponent={NotLoaded} getResetKey={() => String(isAuthenticated)}>
+          <ImageGrid onInsert={onInsert} projectId={projectId} urls={shelf.urls} />
+        </CatchBoundary>
       </div>
     </Drawer>
   );
@@ -127,23 +125,20 @@ function Progress({ upload: { state, fileName } }: { upload: Upload }) {
 
 interface ImageGridProps extends Pick<ImageDrawerProps, "onInsert" | "projectId"> {
   urls: ImageUrls;
-  onRetry: () => void;
 }
 
-function ImageGrid({ projectId, urls, onInsert, onRetry }: ImageGridProps) {
+function NotLoaded({ reset }: ErrorComponentProps) {
+  return <Failure message="이미지를 불러오지 못했습니다. 글은 그대로 있습니다." onRetry={reset} />;
+}
+
+function ImageGrid({ projectId, urls, onInsert }: ImageGridProps) {
   const [now] = useState(() => Date.now());
-  // 던지지 않는 모양을 쓴다. 던지면 로그인이 풀렸을 때 옆의 창까지 함께 사라진다.
-  const { data, status, canLoadMore, loadMore } = usePaginatedQuery({
-    query: api.assets.list,
-    args: { projectId },
-    initialNumItems: PAGE,
-  });
-  if (status === "error") {
-    return (
-      <Failure message="이미지를 불러오지 못했습니다. 글은 그대로 있습니다." onRetry={onRetry} />
-    );
-  }
-  if (data === undefined || (status === "pending" && data.length === 0)) {
+  const {
+    results: images,
+    status,
+    loadMore,
+  } = usePaginatedQuery(api.assets.list, { projectId }, { initialNumItems: PAGE });
+  if (status === "LoadingFirstPage") {
     return (
       <Loading label="이미지를 불러오는 중">
         <div className={GRID}>
@@ -154,7 +149,7 @@ function ImageGrid({ projectId, urls, onInsert, onRetry }: ImageGridProps) {
       </Loading>
     );
   }
-  if (data.length === 0) {
+  if (images.length === 0) {
     return (
       <Empty
         hint="PNG, JPEG, WebP, GIF, SVG를 한 번에 50장까지 올릴 수 있습니다."
@@ -170,15 +165,15 @@ function ImageGrid({ projectId, urls, onInsert, onRetry }: ImageGridProps) {
           : "누르면 원고의 커서 자리에 들어갑니다."}
       </p>
       <ul className={GRID}>
-        {data.map((image, index) => (
+        {images.map((image, index) => (
           <li key={image.assetId}>
             <Tile image={image} now={now} number={index + 1} onInsert={onInsert} urls={urls} />
           </li>
         ))}
       </ul>
-      {(canLoadMore || status === "pending") && (
+      {status !== "Exhausted" && (
         <div className="flex justify-center">
-          <Button isPending={status === "pending"} onClick={() => loadMore(PAGE)}>
+          <Button isPending={status === "LoadingMore"} onClick={() => loadMore(PAGE)}>
             더 보기
           </Button>
         </div>

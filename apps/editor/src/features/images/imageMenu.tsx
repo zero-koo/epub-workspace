@@ -23,11 +23,12 @@ export function ImageMenu({ editor }: { editor: Editor }) {
     };
   }, [editor]);
 
-  const onKeyDown = (event: KeyboardEvent) => {
-    const isDone =
-      event.key === "Escape" || (event.key === "Enter" && event.target === altRef.current);
-    if (isDone && !isComposing(event)) {
-      event.preventDefault();
+  // TipTap 이 주는 이벤트에서 `key` 를 읽으면 던진다. 원래 이벤트를 읽는다.
+  const onKeyDown = ({ nativeEvent }: KeyboardEvent) => {
+    const { key, target } = nativeEvent;
+    const isDone = key === "Escape" || (key === "Enter" && target === altRef.current);
+    if (isDone && !isComposing(nativeEvent)) {
+      nativeEvent.preventDefault();
       editor.commands.focus();
     }
   };
