@@ -53,4 +53,7 @@ test("챕터를 연다", async ({ page, author }) => {
 
 테스트마다 작가가 다르므로 나란히 돌아도 섞이지 않는다. 로그인은 `packages/backend/scripts/verify-live.ts` 처럼 관리자 키로 세션을 만드는 것이고, 배포되는 함수에는 테스트용 로그인이 없다.
 
+- **`expectAccessible` 은 Base UI 의 초점 지킴이(`[data-base-ui-focus-guard]`)를 뺀다.** Safari 의 VoiceOver 커서를 창 안에 두려고 webkit 에서 이름 없는 `role="button"` 을 일부러 붙인 빈 칸이라, 창이나 메뉴를 연 채 재면 `aria-command-name` 에 걸린다. 규칙은 켜 두고 이 요소만 빼며, 비어 있지 않으면 실패한다.
+- **Mac 의 Playwright webkit 에서 `click()` 이 시간을 넘길 수 있다.** 그때는 `press("Enter")` 를 쓰거나 CI 의 컨테이너에서 본다.
+
 도우미는 `support/` 에만 둔다.

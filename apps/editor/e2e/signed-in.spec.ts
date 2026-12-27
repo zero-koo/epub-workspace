@@ -150,3 +150,20 @@ test("두 화면색과 폭 세 가지에서 접근성 위반이 없다", async (
   await expect(page.getByRole("heading", { name: "서재" })).toBeVisible();
   await atEachWidth(page, async () => await expectAccessible(page));
 });
+
+test("접근성 검사는 빈 초점 지킴이만 뺀다", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "서재" })).toBeVisible();
+  const add = async (html: string) =>
+    await page.evaluate((added) => document.body.insertAdjacentHTML("beforeend", added), html);
+
+  await add('<span data-base-ui-focus-guard role="button" tabindex="0"></span>');
+  await expectAccessible(page);
+
+  await add('<span id="nameless" role="button" tabindex="0"></span>');
+  await expect(expectAccessible(page)).rejects.toThrow("aria-command-name");
+  await page.locator("#nameless").evaluate((element) => element.remove());
+
+  await page.locator("[data-base-ui-focus-guard]").evaluate((guard) => guard.append("글"));
+  await expect(expectAccessible(page)).rejects.toThrow("비어 있어야 한다");
+});
