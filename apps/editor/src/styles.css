@@ -25,7 +25,6 @@
   --color-success: light-dark(#15703f, #6ccb95);
   --color-found: light-dark(#fde68a, #5a4a12);
   --color-found-current: light-dark(#f5b840, #f2b866);
-  /* `found-current` 위의 글은 두 화면에서 모두 어둡다(docs/SCREENS.md §2.2). */
   --color-on-found-current: light-dark(#18181b, #17181a);
 
   --font-*: initial;
@@ -75,6 +74,13 @@
     font-family: var(--font-sans);
     font-size: var(--text-ui);
     line-height: var(--text-ui--line-height);
+  }
+
+  /* 집필 화면은 창을 꼭 채운다. 위에 「로그인이 풀렸습니다」 배너가 뜨면 그만큼 줄어 아래의 상태 줄이 밀려나지 않는다. */
+  body:has(> [data-fills-window]) {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
   }
 
   :focus-visible {

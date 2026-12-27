@@ -15,6 +15,9 @@ import { ImportProgress } from "../features/imports/index.js";
 import styles from "../styles.css?url";
 import { THEME_SCRIPT } from "../theme.js";
 import { Notices } from "../ui/notices.js";
+import { SkipLinks } from "../ui/skipLinks.js";
+
+const SKIP_TO_MAIN = [{ id: "main", label: "본문으로 건너뛰기" }];
 
 export const Route = createRootRoute({
   head: () => ({
@@ -56,6 +59,7 @@ function Root() {
   }
   return (
     <AuthProvider>
+      <SkipLinks isDefault={true} links={SKIP_TO_MAIN} />
       {isPublic ? (
         <Outlet />
       ) : (

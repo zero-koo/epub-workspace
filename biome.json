@@ -130,6 +130,17 @@
         },
         "noJsxLiterals": "off",
         "noMagicNumbers": "off",
+        "noRestrictedImports": {
+          "level": "error",
+          "options": {
+            "patterns": [
+              {
+                "group": ["@base-ui/react", "@base-ui/react/**"],
+                "message": "Base UI 는 apps/editor/src/ui/ 에서만 부른다. 화면은 우리 부품을 쓴다(ADR-0027)."
+              }
+            ]
+          }
+        },
         "noTernary": "off",
         "useComponentExportOnlyModules": "off",
         "useConsistentTestIt": {
@@ -204,6 +215,16 @@
         "rules": {
           "style": {
             "noHexColors": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["apps/editor/src/ui/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": "off"
           }
         }
       }
