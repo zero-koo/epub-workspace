@@ -237,6 +237,21 @@ describe("루비", () => {
     expect(contentOf(`<p>${body}</p>`)).toStrictEqual([paragraph(...content)]);
   });
 
+  it("빈 루비가 앞뒤의 글자를 가르지 않는다", () => {
+    expect(
+      contentOf('<p style="white-space: pre-wrap">가<ruby style="font-style: italic"/>나</p>'),
+    ).toStrictEqual([paragraph(text("가나"))]);
+  });
+
+  it("읽기 안의 루비는 글자 뒤에 읽기를 한 번 적는다", () => {
+    const inner = "<ruby><b>가</b>나<rt>다</rt></ruby>";
+    expect(
+      contentOf(
+        `<p><ruby>漢<rt>${inner}라</rt></ruby><ruby>字<rtc><p>${inner}</p></rtc></ruby></p>`,
+      ),
+    ).toStrictEqual([paragraph(text("漢", ruby("가나다라")), text("字", ruby("가나다")))]);
+  });
+
   it("읽기가 같은 루비가 맞붙으면 글자와 읽기를 함께 잇는다", () => {
     const each = "<ruby>各<rt>각</rt></ruby>";
     expect(contentOf(`<p>${each}${each}</p>`)).toStrictEqual([
@@ -251,6 +266,13 @@ describe("루비", () => {
     expect(
       contentOf("<p><ruby><rt>한</rt></ruby><ruby>漢<rt/></ruby><ruby><rb/><rt>자</rt></ruby></p>"),
     ).toStrictEqual([paragraph(text("한漢자"))]);
+  });
+
+  it.each([
+    '<ruby style="white-space: pre-wrap"><div> </div><rtc>한</rtc></ruby>',
+    '<div><ruby style="white-space: pre-wrap"> <rt>한</rt></ruby></div>',
+  ])("지키는 공백에만 붙은 읽기를 잃지 않는다: %s", (body) => {
+    expect(contentOf(body)).toStrictEqual([paragraph(text(" ", ruby("한")))]);
   });
 });
 
@@ -496,6 +518,10 @@ describe("실패", () => {
     [
       "body-too-large",
       `<p><ruby>${"가<b>나</b>".repeat(3000)}<rt>${"a".repeat(100_000)}</rt></ruby></p>`,
+    ],
+    [
+      "body-too-large",
+      `${"<ruby><p>가</p><p>나</p><rt>".repeat(60)}다${"</rt></ruby>".repeat(60)}`,
     ],
     ["body-too-large", `<figure>${"<p/>".repeat(130_000)}</figure>`],
     ["body-too-large", `<ul><li/><div>${"<p/>".repeat(130_000)}</div></ul>`],
