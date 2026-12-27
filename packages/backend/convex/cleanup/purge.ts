@@ -104,6 +104,15 @@ const emptyTable: Record<
     await dropRefs(ctx, refs);
     return refs.length;
   },
+  exportParts: async (ctx, projectId) =>
+    await deleteRows(
+      ctx,
+      "exportParts",
+      await ctx.db
+        .query("exportParts")
+        .withIndex("by_project", (q) => q.eq("projectId", projectId))
+        .take(LARGE_BATCH),
+    ),
   exports: async (ctx, projectId) =>
     await deleteRows(
       ctx,

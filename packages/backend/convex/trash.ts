@@ -4,6 +4,7 @@ import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel.js";
 import { writeAudit } from "./audit.js";
 import { startPurge } from "./cleanup/purge.js";
+import { stopExports } from "./exports.js";
 import { assertBelowProjectLimit } from "./lib/projectLimit.js";
 import { getOwned, getOwnedTrashedProject, ownerMutation, ownerQuery } from "./owner.js";
 
@@ -19,6 +20,7 @@ export const move = ownerMutation({
     await ctx.db.patch("projects", projectId, {
       lifecycle: { state: "trashed", deletedAt: Date.now() },
     });
+    await stopExports(ctx, projectId);
     await writeAudit(ctx, {
       actor: "user",
       action: "soft-delete",

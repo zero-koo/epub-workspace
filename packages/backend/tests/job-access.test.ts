@@ -288,6 +288,14 @@ type Book = Awaited<ReturnType<typeof seedBook>>;
  */
 const extraArgs: Record<string, (book: Book) => Record<string, unknown>> = {
   "jobs:claim": () => ({}),
+  "exportJob:readBook": () => ({}),
+  "exportJob:readChapters": () => ({ from: 0 }),
+  "exportJob:getAssetUrls": ({ assets }) => ({ assetIds: [assets] }),
+  "exportJob:startValidation": () => ({ sha256: "해시" }),
+  "exportJob:saveValidation": () => ({ issues: [], omittedIssues: 0 }),
+  "exportJob:requestUpload": () => ({ byteSize: 1 }),
+  "exportJob:finish": ({ files }) => ({ fileId: files }),
+  "exportJob:fail": () => ({ error: "worker-failed" }),
 };
 /** 매트릭스가 다른 책의 id 를 정말로 넣는지 보려고 두는 줄. */
 const probeArgs: typeof extraArgs = {

@@ -450,13 +450,15 @@ describe("멈춘 작업 정리", () => {
       });
       jobIds.push(...ids);
     }
-    for (const status of ["pending", "packaging", "validating"] as const) {
+    for (const progress of [
+      { status: "pending", ...at },
+      { status: "packaging", ...at },
+      { status: "validating", ...at, sha256: "해시" },
+    ] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: 행을 차례로 만든다. 한 묶음보다 많다
       const ids = await Promise.all(Array.from({ length: 6 }, addExport));
       await t.run(async ({ db }) => {
-        await Promise.all(
-          ids.map(({ exports }) => db.patch("exports", exports, { progress: { status, ...at } })),
-        );
+        await Promise.all(ids.map(({ exports }) => db.patch("exports", exports, { progress })));
       });
       jobIds.push(...ids.map(({ exports }) => exports));
     }

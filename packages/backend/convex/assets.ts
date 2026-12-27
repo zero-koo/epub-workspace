@@ -17,6 +17,7 @@ import {
   registerFiles,
   reserveFiles,
 } from "./files.js";
+import { bumpProjectVersion } from "./lib/projectRevision.js";
 import type { Sniffed } from "./lib/sniffImage.js";
 import {
   getOwned,
@@ -320,6 +321,12 @@ export const finishRegister = internalOwnerMutation({
       ctx,
       decisions.flatMap((decision) => (decision.next === "discard" ? [decision.fileId] : [])),
     );
+    // 내보낸 책에 폰트 파일이 들어간다. 이미지와 표지는 본문이나 프로젝트를 저장할 때 오른다.
+    if (
+      decisions.some((decision) => decision.next === "register" && decision.file.kind === "font")
+    ) {
+      await bumpProjectVersion(ctx, projectId);
+    }
     return await Promise.all(
       decisions.map(async (decision): Promise<Registration> => {
         if (decision.next !== "register") {
@@ -400,12 +407,13 @@ export const removeFont = ownerMutation({
   args: { assetId: v.id("assets") },
   returns: v.null(),
   handler: async (ctx, { assetId }): Promise<null> => {
-    const { kind, fileId } = await getOwned(ctx, "assets", assetId);
+    const { kind, fileId, projectId } = await getOwned(ctx, "assets", assetId);
     if (kind !== "font") {
       throw new ConvexError({ code: "not-a-font" });
     }
     await ctx.db.delete("assets", assetId);
     await deleteFiles(ctx, [fileId], { notBefore: Date.now() + FONT_DELETION_DELAY_MS });
+    await bumpProjectVersion(ctx, projectId);
     return null;
   },
 });
