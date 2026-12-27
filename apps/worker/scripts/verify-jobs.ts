@@ -124,6 +124,20 @@ async function put(url: string, body: Uint8Array): Promise<void> {
   }
 }
 
+/** 배포 전체의 초당 쓰기 한도에 걸린 호출은 아무것도 쓰지 않았다. 쉬었다가 다시 부르고 걸린 것을 알린다. */
+async function untilWritable<Value>(call: () => Promise<Value>, attempts = 8): Promise<Value> {
+  try {
+    return await call();
+  } catch (error) {
+    if (attempts === 1 || !(error instanceof Error && error.message.includes("Too many writes"))) {
+      throw error;
+    }
+    note("쓰기 한도", "4 MiB/초에 걸려 다시 부른다");
+    await sleep(SECOND);
+    return await untilWritable(call, attempts - 1);
+  }
+}
+
 async function uploadSource({ client }: Author, epub: Uint8Array): Promise<Id<"imports">> {
   const { importId, uploadUrl } = await client.action(api.imports.requestUpload, {
     byteSize: epub.length,
@@ -134,7 +148,7 @@ async function uploadSource({ client }: Author, epub: Uint8Array): Promise<Id<"i
 }
 
 async function beginImport({ client }: Author, importId: Id<"imports">): Promise<void> {
-  await client.action(api.imports.begin, { importId });
+  await untilWritable(async () => await client.action(api.imports.begin, { importId }));
   await handOver("import", importId);
 }
 
@@ -204,7 +218,9 @@ async function beginExport(
   validate = true,
 ): Promise<Id<"exports">> {
   const options = { includeDrafts: false, validate };
-  const exportId = await client.mutation(api.exports.begin, { projectId, options });
+  const exportId = await untilWritable(
+    async () => await client.mutation(api.exports.begin, { projectId, options }),
+  );
   await handOver("export", exportId);
   return exportId;
 }
@@ -256,7 +272,7 @@ async function checkRoundTrip(
   const { book } = await parseEpub(original);
   const expected = await comparable(inExportOrder(await sanitized(book)));
   const isSame = async (epub: Uint8Array) =>
-    isDeepStrictEqual(await comparable((await parseEpub(epub)).book), expected);
+    isDeepStrictEqual(await comparable(await sanitized((await parseEpub(epub)).book)), expected);
 
   const imported = await importedProject(author, original);
   const exported = await exportBook(author, imported.projectId);

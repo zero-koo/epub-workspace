@@ -26,9 +26,9 @@ const STORE_HOST = "nwwbmfuleprtrcb1.private.blob.vercel-storage.com";
 const MINUTE = 60_000;
 const DELETE_BATCH = 100;
 const DELETE_ROUNDS = 5;
-/** 한 트랜잭션은 16 MiB 까지 읽는다. */
+/** 한 트랜잭션은 16 MiB 까지 읽고, 배포는 1초에 4 MiB 까지 쓴다. */
 const DELETE_ROWS = 500;
-const DELETE_BYTES = 4_000_000;
+const DELETE_BYTES = 2_000_000;
 const DAY_SECONDS = 24 * 60 * 60;
 const NO_SPACES = /^\S+$/u;
 
