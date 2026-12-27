@@ -28,6 +28,9 @@ const chaptersOf = ({ db }: Pick<QueryCtx, "db">, projectId: Id<"projects">) => 
       ),
 });
 
+/** 빈 책을 채울 때 `number` 번째(0 부터) 챕터의 자리. */
+export const positionOf = (number: number): number => (number + 1) * POSITION_GAP;
+
 /** 책의 맨 끝 자리. */
 export async function lastPosition(
   ctx: Pick<QueryCtx, "db">,

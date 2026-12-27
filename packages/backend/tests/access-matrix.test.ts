@@ -119,6 +119,11 @@ const matrix: readonly Row[] = [
   row(api.exports.get, ({ exported }) => ({ exportId: exported })),
   row(api.exports.getDownloadUrl, ({ exported }) => ({ exportId: exported })),
 
+  row(api.imports.requestUpload, () => ({ byteSize: 1, requestKey: "새 파일" })),
+  row(api.imports.begin, ({ imports }) => ({ importId: imports })),
+  row(api.imports.cancel, ({ imports }) => ({ importId: imports })),
+  row(api.imports.get, ({ imports }) => ({ importId: imports })),
+
   row(api.audit.listMine, () => ({ paginationOpts: { numItems: 10, cursor: null } })),
 
   row(api.trash.list, () => ({})),
