@@ -1,5 +1,5 @@
 /**
- * 가져온 책의 목차(docs/ARCHITECTURE.md §5.1). `tocs` 를 다루는 곳은 여기 하나다.
+ * 가져온 책의 목차(docs/ARCHITECTURE.md §5.1). 영구 삭제 말고 `tocs` 를 다루는 곳은 여기 하나다.
  *
  * 항목을 읽는 순서대로 늘어놓고 깊이를 적는다. 어떤 항목의 하위 항목은 바로 뒤에 이어지는, 더 깊은 항목들이다.
  */
@@ -25,7 +25,10 @@ type Writer = Pick<MutationCtx, "db">;
 
 /** Convex 배열이 담는 가장 많은 수. */
 const MAX_ENTRIES = 8192;
-/** 문서 한도(1 MiB)의 절반. 남은 절반에 나중에 만드는 챕터의 항목이 `MAX_ENTRIES` 개까지 들어간다. */
+/**
+ * 문서 한도(1 MiB)의 절반. 남은 절반에 나중에 만드는 챕터의 항목이 `MAX_ENTRIES` 개까지 들어간다. 지운 챕터의 제목이
+ * 묶는 제목으로 남는 만큼은 세지 않았다. 300자 제목으로 수백 번 남아야 넘친다.
+ */
 const MAX_SAVED_BYTES = 512 * 1024;
 /** `buildEpub` 이 100단계까지 받는다. */
 const MAX_DEPTH = 99;
@@ -147,18 +150,22 @@ export async function addToToc(ctx: Writer, chapter: PlacedChapter): Promise<voi
 }
 
 /**
- * 옮긴 챕터의 항목을 새 자리의 앞 챕터 뒤로 옮긴다. 다른 챕터를 묶는 항목은 그 묶음의 자리라 그대로 둔다. `projectVersion` 은
- * 부르는 쪽이 올린다.
+ * 옮긴 챕터의 항목을 새 자리로 옮긴다. 다른 챕터를 묶는 챕터의 항목은 그 묶음의 자리라 그대로 둔다. `projectVersion` 은 부르는
+ * 쪽이 올린다.
  */
 export async function moveInToc(ctx: Writer, chapter: PlacedChapter): Promise<void> {
   const toc = await getToc(ctx, chapter.projectId);
   if (toc === null) {
     return;
   }
-  const parts = split(toc.entries, chapter._id);
-  if (parts.own.length > 0) {
-    await place(ctx, toc, chapter, parts);
+  const [first, ...others] = groupsOf(toc.entries, chapter._id);
+  if (first === undefined || [first, ...others].some(({ isWhole }) => !isWhole)) {
+    return;
   }
+  await place(ctx, toc, chapter, {
+    ...split(toc.entries, chapter._id),
+    parent: parentAt(toc.entries, first.start, first.depth),
+  });
 }
 
 /** 지운 챕터의 항목을 뺀다. 다른 챕터를 묶던 항목은 묶는 제목으로 남는다. `projectVersion` 은 부르는 쪽이 올린다. */
@@ -176,12 +183,16 @@ export async function removeFromToc(
   await write(ctx, projectId, toc, entries);
 }
 
-/** `own` 을 `rest` 에서 `chapter` 바로 앞 챕터의 항목 뒤에 넣는다. 앞 챕터에 항목이 없으면 그 앞의 것을 찾는다. */
+/**
+ * `own` 을 `rest` 에서 `chapter` 바로 앞 챕터의 항목 뒤에 넣는다. 앞 챕터에 항목이 없으면 그 앞의 것을 찾는다.
+ *
+ * 그 자리가 원래 묶음(`parent`) 밖이고 바로 다음 챕터가 그 묶음에 있으면 다음 챕터 앞에 넣어 묶음에 남긴다.
+ */
 async function place(
   ctx: Writer,
   { _id, projectId }: Doc<"tocs">,
   { position }: PlacedChapter,
-  { own, rest }: ReturnType<typeof split>,
+  { own, rest, parent }: ReturnType<typeof split> & { parent?: StoredTocEntry | undefined },
 ): Promise<void> {
   const listed = new Set(rest.map(chapterIdOf));
   const preceding = ctx.db
@@ -190,24 +201,44 @@ async function place(
       q.eq("projectId", projectId).lt("position", position),
     )
     .order("desc");
-  let after = { end: 0, depth: 0 };
+  let spot = { index: 0, depth: 0 };
   for await (const chapter of preceding) {
     if (listed.has(chapter._id)) {
-      after = placeAfter(rest, chapter._id);
+      spot = placeAfter(rest, chapter._id);
       break;
     }
   }
+  const next = rest.findIndex((entry, index) => index >= spot.index && "chapterId" in entry);
+  const nextDepth = rest[next]?.depth ?? 0;
+  if (
+    parent !== undefined &&
+    parentAt(rest, spot.index, spot.depth) !== parent &&
+    parentAt(rest, next, nextDepth) === parent
+  ) {
+    spot = { index: next, depth: nextDepth };
+  }
   const moved = own.map((entry) => ({
     ...entry,
-    depth: Math.min(entry.depth + after.depth, MAX_DEPTH),
+    depth: Math.min(entry.depth + spot.depth, MAX_DEPTH),
   }));
-  await ctx.db.patch("tocs", _id, { entries: rest.toSpliced(after.end, 0, ...moved) });
+  await ctx.db.patch("tocs", _id, { entries: rest.toSpliced(spot.index, 0, ...moved) });
 }
 
-/** 챕터의 마지막 항목 바로 뒤의 자리와 깊이. 그 항목이 다른 챕터를 묶으면 첫 하위 항목의 자리다. */
+/** `index` 자리에 `depth` 로 놓인 항목을 묶는 항목. 맨 위면 없다. */
+const parentAt = (entries: readonly StoredTocEntry[], index: number, depth: number) =>
+  entries.slice(0, Math.max(index, 0)).findLast((entry) => entry.depth < depth);
+
+/** 챕터의 항목 바로 뒤의 자리와 깊이. 그 항목이 다른 챕터를 묶으면 첫 하위 항목의 자리다. */
 function placeAfter(entries: readonly StoredTocEntry[], chapterId: Id<"chapters">) {
-  const { end = 0, depth = 0, isWhole = true } = groupsOf(entries, chapterId).at(-1) ?? {};
-  return { end, depth: isWhole ? depth : depth + 1 };
+  let spot = { index: 0, depth: 0 };
+  for (const [order, { start, end, depth, isWhole }] of groupsOf(entries, chapterId).entries()) {
+    // 멀리서 다시 가리킨 항목은 챕터의 자리가 아니다. 바로 이어지는 절만 함께 본다.
+    if (order > 0 && start !== spot.index) {
+      break;
+    }
+    spot = { index: end, depth: isWhole ? depth : depth + 1 };
+  }
+  return spot;
 }
 
 /** 챕터만의 항목(`own`, 깊이는 0 부터)과 나머지. 다른 챕터를 묶는 항목은 나머지에 남는다. */

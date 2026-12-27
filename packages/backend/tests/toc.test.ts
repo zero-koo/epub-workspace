@@ -212,6 +212,46 @@ describe("챕터를 고친 뒤의 목차", () => {
     expect(await bookToc()).toEqual([link("1부", 2, link("2화", 0), link("1화", 1))]);
   });
 
+  it("묶음 안에서 맨 앞으로 옮긴 챕터는 그 묶음에 남는다", async () => {
+    const { ids, move, bookToc } = await setUp(
+      ["가", "나", "다", "라"],
+      [heading("1부", link("가", 0), link("나", 1)), heading("2부", link("다", 2), link("라", 3))],
+    );
+
+    await move(ids[3]!, ids[1]!);
+    await move(ids[1]!, null);
+
+    expect(await bookToc()).toEqual([
+      heading("1부", link("나", 0), link("가", 1)),
+      heading("2부", link("라", 2), link("다", 3)),
+    ]);
+  });
+
+  it("묶는 챕터를 옮기면 그 챕터의 절도 묶음에 남는다", async () => {
+    const toc = (first: number, second: number, third: number) => [
+      link("1장", first, link("1.1", first), link("1.2", second)),
+      link("끝", third),
+    ];
+    const { ids, move, bookToc } = await setUp(["1장", "1.2", "끝"], toc(0, 1, 2));
+
+    await move(ids[0]!, ids[2]!);
+
+    expect(await bookToc()).toEqual(toc(2, 0, 1));
+  });
+
+  it("목차가 두 번 가리킨 챕터 뒤로 옮기면 처음 가리킨 항목 뒤로 간다", async () => {
+    const { ids, move, bookToc } = await setUp(
+      ["가", "나", "다"],
+      [link("가", 0), link("가의 절", 0), link("나", 1), link("다", 2), link("가 다시", 0)],
+    );
+
+    await move(ids[2]!, ids[0]!);
+
+    expect(await bookToc()).toEqual([
+      ...[link("가", 0), link("가의 절", 0), link("다", 1), link("나", 2), link("가 다시", 0)],
+    ]);
+  });
+
   it("깊은 곳으로 옮겨도 100단계를 넘지 않는다", async () => {
     let deep = [link("바닥", 0)];
     for (let level = 1; level < 100; level += 1) {

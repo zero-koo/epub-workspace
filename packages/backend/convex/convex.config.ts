@@ -20,6 +20,8 @@ const app = defineApp({
     BLOB_READ_WRITE_TOKEN: v.optional(v.string()),
     FILE_DELETION_PAUSED: v.optional(v.string()),
     SITE_URL: v.optional(v.string()),
+    WORKER_SECRET: v.optional(v.string()),
+    WORKER_URL: v.optional(v.string()),
   },
 });
 

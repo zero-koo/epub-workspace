@@ -26,6 +26,8 @@ import type * as cleanup_trash from "../cleanup/trash.js";
 import type * as cleanup_validation from "../cleanup/validation.js";
 import type * as crons from "../crons.js";
 import type * as files from "../files.js";
+import type * as jobAccess from "../jobAccess.js";
+import type * as jobs from "../jobs.js";
 import type * as lib_assetRefs from "../lib/assetRefs.js";
 import type * as lib_bookFields from "../lib/bookFields.js";
 import type * as lib_chapterBody from "../lib/chapterBody.js";
@@ -66,6 +68,8 @@ declare const fullApi: ApiFromModules<{
   "cleanup/validation": typeof cleanup_validation;
   crons: typeof crons;
   files: typeof files;
+  jobAccess: typeof jobAccess;
+  jobs: typeof jobs;
   "lib/assetRefs": typeof lib_assetRefs;
   "lib/bookFields": typeof lib_bookFields;
   "lib/chapterBody": typeof lib_chapterBody;
