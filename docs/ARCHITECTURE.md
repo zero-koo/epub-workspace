@@ -100,13 +100,15 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 | `export-job` | Convex | 작업자가 부르는 내보내기 함수(§10.2). 파일은 `exportJob.ts` 다. 최근 5개만 남기는 일도 여기서 한다. |
 | `export-snapshot` | Convex | 시작한 시점의 책을 `exportParts` 에 적고 읽는 유일한 곳. 파일은 `lib/exportSnapshot.ts` 다. |
 | `chapter-ops` | Convex | 간격을 둔 위치로 순서 바꾸기, 초안 표시, 버전 기록 목록과 미리보기, 현재로 복원과 새 챕터로 복원, 분할 시 각주 무결성, `assets` 를 조회하는 `validateReferences(doc, projectId)`. 순서 바꾸기, 버전 기록, 복원은 `chapterOps.ts` 에, 만들기, 저장, 초안 표시, 지우기는 `chapters.ts` 에 있다. |
+| `job-access` | Convex | 작업 토큰 확인. `jobQuery`, `jobMutation`, `jobAction`, 작업의 프로젝트에 있는 문서만 주는 `getInJob`, 그리고 `jobAction` 이 부르는 단계를 선언하는 `internalJobMutation`(ADR-0021). 작업 토큰을 확인하는 유일한 곳. |
 | `toc` | Convex | 가져온 책의 목차(§5.1). 영구 삭제 말고 `tocs` 를 다루는 유일한 곳이고 파일은 `lib/toc.ts` 다. 가져오기는 `saveToc`, 내보내기는 `getToc` 와 `toFlatToc` 를 부른다. |
+| `worker` | Vercel | `apps/worker`. Convex 가 부르는 주소(§7.1). 비밀, 경로, 메서드, 본문을 차례로 확인하고 202 로 답한 뒤 `import` 나 `export` 처리기를 돌린다. 처리기가 던진 예외는 여기서 끝난다. |
 | `audit` | Convex | 감사 로그(`auditLog`)에 쓰는 유일한 곳(epub-workspace#9). |
 | `crons` | Convex | 정리 작업(§5.7). |
 
 `epub-parse` 가 내놓고 `epub-build` 가 받는 책의 타입은 `packages/epub` 의 `Book` 이다. `metadata` 는 `projects.metadata` 와 같은 모양이다. 이미지와 폰트는 바이트 대신 바이트를 여는 함수로도 줄 수 있어 책 전체를 메모리에 올리지 않는다.
 
-워크스페이스는 pnpm 모노레포다. Convex 함수는 `packages/backend`, EPUB 모듈은 `packages/epub`, `packages/chapter`, `packages/xml`, `packages/epub-validate`, 편집기는 `apps/editor`, 작업자 함수는 `apps/worker` 에 둔다. 작업자는 배포 키도 Blob 연결도 없는 별도 Vercel 프로젝트다(ADR-0021). 도메인 타입은 Convex 가 `schema.ts` 에서 만든 `Doc<…>` 과 `Id<…>` 를 쓴다. 따로 관리하는 타입 패키지는 두지 않는다.
+워크스페이스는 pnpm 모노레포다. Convex 함수는 `packages/backend`, EPUB 모듈은 `packages/epub`, `packages/chapter`, `packages/xml`, `packages/epub-validate`, 편집기는 `apps/editor`, 작업자 함수는 `apps/worker` 에 둔다. 작업자는 배포 키도 Blob 연결도 없는 별도 Vercel 프로젝트이고, 개발과 운영이 나뉜다(ADR-0021). 도메인 타입은 Convex 가 `schema.ts` 에서 만든 `Doc<…>` 과 `Id<…>` 를 쓴다. 따로 관리하는 타입 패키지는 두지 않는다.
 
 Postgres 설계의 뼈대였던 `packages/shared-types`, `packages/project-store`, `packages/asset-store` 는 지웠다. 무엇을 버리고 바꿨는지는 §16 에 있다.
 
@@ -467,6 +469,17 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 
 호출 action 이 작업 토큰을 만들어 해시를 적고, 원문을 작업자에게 보낸다. 요청은 `POST {WORKER_URL}/jobs/{import|export}`, `Authorization: Bearer {WORKER_SECRET}`, 본문은 `{ jobId, token, deadlineAt, convexUrl }` 이고 202 만 받은 것으로 본다. 30초 안에 답이 없거나 리다이렉트로 답해도 실패다. 원본 EPUB 의 읽기 주소는 본문에 없고, 작업자가 작업을 잡은 뒤 `jobAction` 으로 받는다. 두 환경 변수 가운데 하나라도 없으면 부르지 않고 `worker-not-configured` 로 끝낸다. `import.begin` 을 다시 부르면 `awaiting-upload` 가 아닌 가져오기는 지금 상태를 그대로 돌려준다. 호출이 실패하면 action 이 같은 토큰으로 한 번 더 부르고, 그래도 안 되면 `failed`(`worker-unreachable`)로 바꾼다. 답만 잃고 작업자가 이미 잡은 작업은 그대로 둔다. 작업자는 먼저 `jobMutation` 하나로 작업을 잡는다. `pending` 을 `parsing` 으로(내보내기는 `packaging` 으로) 바꾼 쪽만 일하고, 나머지는 "끝남"이라는 답을 받고 멈춘다. 그래서 두 번 불려도 하나만 일한다.
 
+작업자는 이렇게 답한다.
+
+| 답 | 언제 |
+|---|---|
+| 202 | 받았다. 이것만 성공이다 |
+| 401 | 비밀이 없거나 틀리다. 경로와 상관없이 가장 먼저 본다 |
+| 404, 405 | 다른 경로, `POST` 가 아닌 메서드 |
+| 400 | 본문이 약속과 다르거나 `convexUrl` 이 이 배포의 `CONVEX_URL` 과 다르다 |
+
+401, 404, 405 는 본문을 읽지 않고 답한다. 작업자는 같은 요청이 두 번 온 것을 스스로 가리지 않고 작업을 잡는 mutation 에 맡긴다.
+
 - **마감은 시작하고 15분 뒤다.** Vercel Pro 의 800초에 호출 두 번(60초)을 더한 것보다 길고, 진행 중인 내보내기가 읽는 버전을 지키는 1시간보다 짧다(ADR-0023). 넘기면 `deadline-exceeded` 로 끝난다.
 - **올리기가 실패하면** 화면이 `import.cancel` 을 부른다. `awaiting-upload` 인 가져오기를 `failed` 로, 파일을 `deleting` 으로 바꾼다. 부르지 못하고 탭이 닫히면 버려진 업로드 정리가 약 2시간 안에 같은 일을 한다.
 - **`import.begin` 의 확인이 실패하면** 같은 길로 끝낸다. 파일이 아직 없을 때만 `awaiting-upload` 로 두고 다시 올리라고 답한다.
@@ -703,7 +716,7 @@ Convex 에 저장하는 모든 본문은 두 단계를 통과한다. 모양 검�
 | 2 | **챕터 직렬화** | `chapter-codec`(`node-xml-adapter`). 먼저 `chapter-migrations` 가 오래된 문서를 이전 | 미리보기와 같은 코드 경로. |
 | 3 | **패키징** | `epub-build` | `container.xml`, OPF3(매니페스트, 스파인, Dublin Core), `nav.xhtml`(목차, 랜드마크) 합성. 이미지·폰트는 `jobAction` 이 준 읽기 주소로 Blob 에서 하나씩 흘려 읽는다. 초안 챕터는 옵션이 꺼져 있으면 스파인·목차에서 뺀다. |
 | 4 | **압축** | `epub-zip` | `mimetype` 이 첫 항목, STORED(무압축, extra field 없음), 나머지는 DEFLATE. |
-| 5 | **검증** | `epub-validate` | 결과물의 sha256 으로 `validationResults` 캐시 조회(작업자만 볼 수 있고 작가는 자기 내보내기로만 결과를 본다). 없으면 프로젝트별·작가별 하루 상한 안에서 epubcheck 실행. 상한에 걸리면 `'skipped-rate-limited'`, 옵션이 꺼져 있으면 `'skipped-by-user'`, 러너가 죽거나 시간을 넘기면 한 번 더 시도한 뒤 `'failed-to-run'`. 어느 경우든 내보내기는 끝난다. |
+| 5 | **검증** | `epub-validate` | 결과물의 sha256 으로 `validationResults` 캐시 조회(작업자만 볼 수 있고 작가는 자기 내보내기로만 결과를 본다). 없으면 프로젝트별·작가별 하루 상한 안에서 epubcheck 실행. 상한에 걸리면 `'skipped-rate-limited'`, 옵션이 꺼져 있으면 `'skipped-by-user'`, 러너가 죽거나 시간을 넘기면 한 번 더 시도한 뒤 `'failed-to-run'`. 러너는 `@epub/epub-validate/sandbox` 의 `validateInSandbox` 다. 실행 실패를 이슈와 구별되는 결과로 주고, `.epub` 스트림을 열거나 읽다 난 오류만 던진다. 스트림은 여는 함수로 받아 보낼 준비가 끝난 뒤에 연다. 응답한 뒤 Sandbox 를 멈추는 일은 `waitUntil` 로 맡긴다. 스냅샷 id 는 환경 변수 `EPUBCHECK_SNAPSHOT_ID` 에 있다. 어느 경우든 내보내기는 끝난다. |
 | 6 | **저장** | `jobMutation` | `jobAction` 에서 결과물 크기만큼의 올리기 주소를 받아 PUT 한 번으로 Blob 에 올린다. 크기에 상관없이 나눠 올리지 않는다(ADR-0020). `jobAction` 이 `head()` 로 확인한 뒤 mutation 하나가 밀려났는지 확인하고, 파일을 `stored` 로 바꾸고, `assets` 행을 만들고, `status='done'` 으로 바꾼다. |
 
 **작업자가 부르는 함수**(`exportJob.ts`). 모두 `{ jobId, token }` 을 함께 보낸다. 어느 답이든 `{ ended: true }` 면 멈춘다. 나머지 답은 `{ ended: false, value }` 의 `value` 다.
@@ -738,7 +751,7 @@ Convex 에 저장하는 모든 본문은 두 단계를 통과한다. 모양 검�
 - **고쳐 쓰는 것.** 제목, 메타데이터, 목차에서 XML 이 받지 않는 제어 문자를 뺀다(§9.3 과 같은 규칙). 짝이 없는 서로게이트는 저장할 때 거절하지만 여기서는 함께 뺀다. 언어 태그의 `_` 는 `-` 로 바꾼다(`ko_KR` 은 RSC-005 오류다).
 - **기본 스타일**은 `@epub/epub/default-style` 의 글자 하나다. import 가 없어 브라우저의 미리보기도 같은 것을 쓴다(ADR-0004).
 - **폰트**는 매니페스트에 넣어 파일을 보존하지만 스타일이 가리키지 않는다(§14 D21).
-- **잰 값**(2026-12-26, Apple silicon, Node 26, 별도 프로세스). 챕터 100개와 1 MB 이미지 150장인 책의 최대 RSS 는 136~152 MB(3번)이고 이미지가 없으면 100 MB 다. 한 화에 80문단, 본문 JSON 이 모두 17.8M 글자인 1 000 챕터 책은 만드는 데 0.83~1.01초(8번), 최대 RSS 약 250 MB, epubcheck 3.2~3.4초(3번)다. 챕터를 XHTML 로 쓰는 데는 0.2초가 안 들고 나머지는 압축해 파일로 쓰는 시간이다. Sandbox 의 검증 약 16초(ADR-0025)를 더해도 30초 예산에 약 13초가 남는다. 본문 읽기와 올리기, Vercel 함수에서의 속도는 재지 않았다.
+- **잰 값**(2026-12-26, Apple silicon, Node 26, 별도 프로세스). 챕터 100개와 1 MB 이미지 150장인 책의 최대 RSS 는 136~152 MB(3번)이고 이미지가 없으면 100 MB 다. 한 화에 80문단, 본문 JSON 이 모두 17.8M 글자인 1 000 챕터 책은 만드는 데 0.83~1.01초(8번), 최대 RSS 약 250 MB, epubcheck 3.2~3.4초(3번)다. 챕터를 XHTML 로 쓰는 데는 0.2초가 안 들고 나머지는 압축해 파일로 쓰는 시간이다. Sandbox 의 검증 15.8초(ADR-0025)를 더해도 30초 예산에 약 13초가 남는다. 본문 읽기와 올리기, Vercel 함수에서의 속도는 재지 않았다.
 
 ### 10.3 동시성과 멱등성
 
@@ -853,7 +866,7 @@ ADR-0011 의 요약.
 
 ## 13. 관측
 
-- **구조화 로그.** 작업자 함수와 Convex 함수가 작업 id, project id, user id, 소요 시간, 결과를 남긴다. Vercel 은 로그 드레인, Convex 는 로그 스트림(Pro 요금제)으로 앞으로 고를 관측 스택에 보낸다. 사용자 입력 필드(`title`, 챕터 `title`, 파일 이름)는 로그 전에 CR/LF 를 지운다. 챕터 `doc` 내용은 로그·breadcrumb 에 들어가지 않는다.
+- **구조화 로그.** 작업자 함수와 Convex 함수가 작업 id, project id, user id, 소요 시간, 결과를 남긴다. Vercel 은 로그 드레인, Convex 는 로그 스트림(Pro 요금제)으로 앞으로 고를 관측 스택에 보낸다. 작업자는 `apps/worker/src/log.ts` 에서만 로그를 남기고, 오류는 이름만 적는다. 메시지에는 원고나 서명 주소가 들어 있을 수 있다. 사용자 입력 필드(`title`, 챕터 `title`, 파일 이름)는 로그 전에 CR/LF 를 지운다. 챕터 `doc` 내용은 로그·breadcrumb 에 들어가지 않는다.
 - **카운터와 타이머.**
   - 파이프라인: `import.duration`, `export.duration`, `epubcheck.duration`, `epubcheck.cache_hit_ratio`, `cleanup.deletions`(작업별), `files.delete_retries`, `files.delete_stuck`(10번 넘게 실패), `files.drift`(어긋남 점검)
   - 편집기: `chapter.save.stale_rate`(작가별), `autosave.queue_depth`, `idb_recovery_prompt.shown`

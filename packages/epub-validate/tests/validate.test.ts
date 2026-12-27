@@ -85,6 +85,15 @@ describe("validateEpub", () => {
     });
   });
 
+  it("컴퓨터의 언어가 영어여도 문구는 한국어다", async () => {
+    const path = join(folder, "korean.epub");
+    await writeEpub(path, '<p><img src="none.png" alt=""/></p>');
+    const english = ["-Duser.language=en", "-Duser.country=US"];
+    expect(await validateEpub(toolchain, path, english)).toMatchObject({
+      issues: [{ code: "RSC-007", message: expect.stringMatching(/[가-힣]/u) }],
+    });
+  });
+
   it("id 에 밑줄이 든 규칙도 이슈로 준다", async () => {
     // UTF-16 으로 적은 챕터는 HTM_058 이다.
     const outcome = await validate("utf16.epub", Buffer.from("\uFEFF<html/>", "utf16le"));

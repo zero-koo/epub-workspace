@@ -43,9 +43,10 @@ export async function validateEpub(
       "--json",
       report,
       "--quiet",
-      // 작가가 읽는다. 번역이 없는 문구는 영어로 나온다.
+      // 작가가 읽는다. 번역은 `ko-KR` 로만 있어, `ko` 로 적으면 컴퓨터의 언어가 한국어일 때만 한국어로 나온다.
+      // 번역이 없는 문구는 영어로 나온다.
       "--locale",
-      "ko",
+      "ko-KR",
     ];
     // 환경 변수의 비밀 값은 넘기지 않고, 원고가 섞인 출력은 버린다. 로캘이 없으면 Linux 의 JVM 은 한글 경로를 읽지 못한다.
     const child = spawn(java, args, { cwd: work, env: { LC_ALL: "C.UTF-8" }, stdio: "ignore" });
