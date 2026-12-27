@@ -2,8 +2,9 @@ import { type ApiFromModules, anyApi } from "convex/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api.js";
 import type { Doc, Id } from "../convex/_generated/dataModel.js";
+import { internalMutation } from "../convex/_generated/server.js";
 import { hashToken, type JobId } from "../convex/jobAccess.js";
-import { JOB_TIME_LIMIT_MS } from "../convex/jobs.js";
+import { failUnclaimed, JOB_TIME_LIMIT_MS, storeTokenHash } from "../convex/jobs.js";
 import schema from "../convex/schema.js";
 import { seedBook, twoAuthors } from "./fixtures.js";
 import { memoryBlob } from "./memoryBlob.js";
@@ -50,6 +51,21 @@ function fakeWorker(...replies: (Error | number)[]) {
   return sent;
 }
 
+/** 정한 횟수만큼 예외로 끝난 뒤부터 제대로 도는 mutation. 배포의 초당 쓰기 한도에 걸린 것과 같다. */
+function failing(original: typeof failUnclaimed | typeof storeTokenHash, times: number) {
+  const { _handler: run } = original as unknown as {
+    _handler: (ctx: unknown, args: unknown) => Promise<unknown>;
+  };
+  let left = times;
+  return internalMutation(async (ctx, args) => {
+    left -= 1;
+    if (left >= 0) {
+      throw new Error("Too many writes per second");
+    }
+    return await run(ctx, args);
+  });
+}
+
 const logs: string[] = [];
 
 beforeEach(() => {
@@ -71,17 +87,29 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function setUp() {
+async function setUp(replaced: Record<string, unknown> = {}) {
   const blob = memoryBlob();
   const { t, author } = await twoAuthors({
     "../convex/blobStore.ts": async () => blob.module,
     "../convex/jobProbe.ts": async () => await import("./jobProbe.js"),
+    "../convex/jobs.ts": async () => ({
+      ...(await import("../convex/jobs.js")),
+      ...replaced,
+    }),
   });
 
   /** 지금 할 때가 된 예약만 돌린다. */
   const settle = async () => {
     vi.advanceTimersByTime(1);
     await t.finishInProgressScheduledFunctions();
+  };
+  /** 1초씩 보내며 그동안 때가 된 예약을 돌린다. */
+  const pass = async (seconds: number) => {
+    for (let second = 0; second < seconds; second += 1) {
+      vi.advanceTimersByTime(1000);
+      // biome-ignore lint/performance/noAwaitInLoops: 앞의 예약이 끝나야 다음 예약이 생긴다
+      await t.finishInProgressScheduledFunctions();
+    }
   };
   const start = async (jobId: JobId) => {
     await t.run(async ({ db }) => {
@@ -135,7 +163,7 @@ async function setUp() {
       ]),
     );
 
-  return { t, author, settle, start, progressOf, addImport, addExport, everything };
+  return { t, author, settle, pass, start, progressOf, addImport, addExport, everything };
 }
 
 describe("작업자 부르기", () => {
@@ -290,6 +318,226 @@ describe("작업자 부르기", () => {
   });
 });
 
+describe("사라진 호출", () => {
+  const neverClaimed = {
+    status: "failed",
+    finishedAt: expect.any(Number),
+    error: "worker-never-claimed",
+  };
+
+  it.each([
+    ["import", "parsing"],
+    ["export", "packaging"],
+  ] as const)(
+    "해시를 적다가 예외로 끝난 %s 작업을 1분 안에 다시 불러 이어 간다",
+    async (kind, status) => {
+      const { t, start, pass, progressOf, addImport, addExport } = await setUp({
+        storeTokenHash: failing(storeTokenHash, 1),
+      });
+      const sent = fakeWorker(202);
+      const jobId = kind === "import" ? (await addImport()).imports : (await addExport()).exports;
+
+      await start(jobId);
+      expect(sent).toHaveLength(0);
+      expect(await progressOf(jobId)).toEqual({ status: "pending", deadlineAt });
+      await pass(59);
+
+      expect(sent).toHaveLength(1);
+      const { token } = sent[0]!.body;
+      expect(await t.mutation(api.jobs.claim, { jobId, token })).toEqual({
+        ended: false,
+        value: null,
+      });
+      // 다시 불러도 마감은 그대로다.
+      expect(await progressOf(jobId)).toEqual({
+        status,
+        deadlineAt,
+        tokenHash: await hashToken(token),
+      });
+    },
+  );
+
+  it("action 이 해시를 적기 전에 사라져도 다시 부른다", async () => {
+    const { start, pass, addExport } = await setUp();
+    const sent = fakeWorker(202);
+    vi.spyOn(crypto, "getRandomValues").mockImplementationOnce(() => {
+      throw new Error("action 이 사라졌다");
+    });
+
+    await start((await addExport()).exports);
+    expect(sent).toHaveLength(0);
+    await pass(59);
+
+    expect(sent).toHaveLength(1);
+  });
+
+  it("action 이 해시를 적은 뒤에 사라지면 새 토큰으로 다시 부르고 앞의 토큰은 듣지 않는다", async () => {
+    const { t, start, pass, progressOf, addExport } = await setUp({
+      failUnclaimed: failing(failUnclaimed, 1),
+    });
+    const sent = fakeWorker(503, 503, 202);
+    const { exports: jobId } = await addExport();
+
+    await start(jobId);
+    expect(await progressOf(jobId)).toMatchObject({ status: "pending" });
+    // 앞의 호출이 아직 돌고 있을 수 있는 동안에는 부르지 않는다.
+    await pass(60);
+    expect(sent).toHaveLength(2);
+    await pass(60);
+
+    expect(sent).toHaveLength(3);
+    const [lost, , current] = sent.map(({ body }) => body.token);
+    await expect(t.mutation(api.jobs.claim, { jobId, token: lost! })).rejects.toThrow(
+      "invalid-job-token",
+    );
+    expect(await t.mutation(api.jobs.claim, { jobId, token: current! })).toMatchObject({
+      ended: false,
+    });
+  });
+
+  it("작업자가 받기만 하고 잡지 않은 작업도 다시 부른다", async () => {
+    const { start, pass, addExport } = await setUp();
+    const sent = fakeWorker(202, 202);
+
+    await start((await addExport()).exports);
+    await pass(120);
+
+    expect(sent).toHaveLength(2);
+  });
+
+  it("해시를 끝내 적지 못하면 네 번까지 부르고 구별되는 이유로 실패한다", async () => {
+    const store = { storeTokenHash: failing(storeTokenHash, Number.POSITIVE_INFINITY) };
+    const { t, start, pass, progressOf, addExport } = await setUp(store);
+    const sent = fakeWorker();
+    const { exports: jobId } = await addExport();
+
+    await start(jobId);
+    await pass(5 * 60);
+
+    expect(sent).toHaveLength(0);
+    expect(await progressOf(jobId)).toEqual(neverClaimed);
+    const calls = await t.run(async ({ db }) =>
+      (await db.system.query("_scheduled_functions").take(1000)).filter(({ name }) =>
+        name.includes("callWorker"),
+      ),
+    );
+    expect(calls).toHaveLength(4);
+    expect(logs.join("\n")).toContain("jobs.worker_call_lost");
+  });
+
+  it("작업자가 끝내 잡지 않으면 마감보다 먼저 같은 이유로 실패한다", async () => {
+    const { t, start, pass, progressOf, addExport } = await setUp();
+    const sent = fakeWorker(202, 202, 202, 202);
+    const { exports: jobId } = await addExport();
+
+    await start(jobId);
+    await pass(10 * 60);
+
+    expect(sent).toHaveLength(4);
+    expect(new Set(sent.map(({ body }) => body.token)).size).toBe(4);
+    expect(await progressOf(jobId)).toEqual(neverClaimed);
+    expect(await t.mutation(api.jobs.claim, { jobId, token: sent[3]!.body.token })).toEqual({
+      ended: true,
+    });
+  });
+
+  it("이미 잡은 작업은 마감까지 다시 부르지 않고 토큰도 그대로다", async () => {
+    const { t, start, pass, progressOf, addExport } = await setUp();
+    const sent = fakeWorker(202);
+    const { exports: jobId } = await addExport();
+    await start(jobId);
+    await t.mutation(api.jobs.claim, { jobId, token: sent[0]!.body.token });
+    const claimed = await progressOf(jobId);
+
+    await pass(14 * 60);
+
+    expect(sent).toHaveLength(1);
+    expect(await progressOf(jobId)).toEqual(claimed);
+  });
+
+  it("다시 부르기로 한 뒤 새 해시를 적기 전에 잡으면, 잡은 쪽만 일한다", async () => {
+    const { t, start, progressOf, addExport } = await setUp();
+    const sent = fakeWorker(202);
+    const { exports: jobId } = await addExport();
+    await start(jobId);
+    const { token } = sent[0]!.body;
+    const tokenHash = await hashToken(token);
+
+    await t.mutation(internal.jobs.recallIfLost, { jobId, round: 1, tokenHash });
+    await t.mutation(api.jobs.claim, { jobId, token });
+    const claimed = await progressOf(jobId);
+    vi.advanceTimersByTime(1);
+    await t.finishInProgressScheduledFunctions();
+
+    expect(sent).toHaveLength(1);
+    expect(await progressOf(jobId)).toEqual(claimed);
+  });
+
+  it("다시 부르기와 잡기가 동시에 와도 하나만 작업을 잡는다", async () => {
+    const { t, start, settle, progressOf, addExport } = await setUp();
+    const sent = fakeWorker(202);
+    const { exports: jobId } = await addExport();
+    await start(jobId);
+    const { token } = sent[0]!.body;
+    const tokenHash = await hashToken(token);
+
+    await Promise.all([
+      t.mutation(internal.jobs.recallIfLost, { jobId, round: 1, tokenHash }),
+      t.mutation(api.jobs.claim, { jobId, token }),
+    ]);
+    await settle();
+
+    expect(sent).toHaveLength(1);
+    expect(await progressOf(jobId)).toEqual({ status: "packaging", deadlineAt, tokenHash });
+  });
+
+  it("늦게 실패한 앞의 호출은 새로 부른 작업을 실패로 바꾸지 않는다", async () => {
+    const { t, start, settle, progressOf, addExport } = await setUp();
+    const { exports: jobId } = await addExport();
+    const tokens: string[] = [];
+    vi.stubGlobal("fetch", async (_url: string, { body }: { body: string }) => {
+      const { token } = JSON.parse(body);
+      tokens.push(token);
+      if (tokens.length > 1) {
+        return new Response(null, { status: token === tokens[0] ? 503 : 202 });
+      }
+      // 앞의 호출이 답을 기다리는 동안 새 호출이 해시를 바꾼다.
+      const tokenHash = await hashToken("새 토큰");
+      await t.mutation(internal.jobs.storeTokenHash, { jobId, round: 2, tokenHash });
+      return new Response(null, { status: 503 });
+    });
+
+    await start(jobId);
+    await settle();
+
+    expect(tokens).toHaveLength(2);
+    expect(await progressOf(jobId)).toEqual({
+      status: "pending",
+      deadlineAt,
+      tokenHash: await hashToken("새 토큰"),
+    });
+  });
+
+  it("다시 부를 때 쓴 토큰도 데이터베이스, 예약 인자, 로그에 없다", async () => {
+    const { start, pass, addExport, everything } = await setUp({
+      failUnclaimed: failing(failUnclaimed, 1),
+    });
+    const sent = fakeWorker(503, 503, 202);
+
+    await start((await addExport()).exports);
+    await pass(120);
+
+    const tokens = new Set(sent.map(({ body }) => body.token));
+    expect(tokens.size).toBe(2);
+    const kept = `${await everything()}${logs.join("\n")}`;
+    expect(kept).toContain("jobs.worker_call_lost");
+    expect(kept).toContain(await hashToken(sent[2]!.body.token));
+    for (const token of tokens) {
+      expect(kept).not.toContain(token);
+    }
+  });
+});
+
 describe("시작", () => {
   it("이미 시작했거나 끝난 작업은 다시 시작하지 않는다", async () => {
     const { t, start, progressOf, addExport, addImport } = await setUp();
@@ -353,13 +601,14 @@ describe("마감", () => {
 
   it("시작할 때 예약한 함수가 마감에 작업을 실패로 끝낸다", async () => {
     const { t, start, progressOf, addExport } = await setUp();
-    fakeWorker(202);
+    const sent = fakeWorker(202);
     const { exports: jobId } = await addExport();
     await start(jobId);
+    await t.mutation(api.jobs.claim, { jobId, token: sent[0]!.body.token });
 
     vi.advanceTimersByTime(deadlineAt - 1 - Date.now());
     await t.finishInProgressScheduledFunctions();
-    expect(await progressOf(jobId)).toMatchObject({ status: "pending" });
+    expect(await progressOf(jobId)).toMatchObject({ status: "packaging" });
 
     vi.advanceTimersByTime(1);
     await t.finishInProgressScheduledFunctions();
