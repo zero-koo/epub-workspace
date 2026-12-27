@@ -7,7 +7,7 @@ import { useLiveQuery } from "./liveQuery.js";
 export function ExportingMark({ projectId }: { projectId: Id<"projects"> }) {
   const { value: rows } = useLiveQuery(api.exports.list, { projectId });
   return rows?.some(({ progress }) => isRunning(progress)) ? (
-    <span className="size-2 shrink-0 rounded-full bg-current">
+    <span className="inline-block size-2 shrink-0 rounded-full bg-current">
       <span className="sr-only">내보내는 중</span>
     </span>
   ) : null;

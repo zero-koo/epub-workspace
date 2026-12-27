@@ -47,13 +47,15 @@ export function ValidationResult({ exportId, validation }: ValidationResultProps
         <p className="text-muted">책은 받을 수 있지만 일부 앱에서 열리지 않을 수 있습니다.</p>
       )}
       {errors + warnings > 0 && (
-        <Button
-          aria-expanded={isExpanded}
-          onClick={() => setIsExpanded(!isExpanded)}
-          variant="quiet"
-        >
-          {isExpanded ? "접기" : "자세히"}
-        </Button>
+        <div className="-ml-3">
+          <Button
+            aria-expanded={isExpanded}
+            onClick={() => setIsExpanded(!isExpanded)}
+            variant="quiet"
+          >
+            {isExpanded ? "접기" : "자세히"}
+          </Button>
+        </div>
       )}
       {isExpanded ? <Issues exportId={exportId} /> : null}
     </div>
@@ -83,7 +85,7 @@ function Issues({ exportId }: { exportId: Id<"exports"> }) {
   const { issues, omittedIssues } = value.progress.validation;
   return (
     <>
-      <ul aria-label="문제 목록" className="flex w-full flex-col gap-2">
+      <ul aria-label="문제 목록" className="mt-1 flex w-full flex-col gap-2">
         {issues.map(({ severity, code, message, path, line }, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: 끝난 검사의 목록은 바뀌지 않고, 같은 문제가 두 번 올 수 있다
           <li className="wrap-anywhere text-status" key={index}>
