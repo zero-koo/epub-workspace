@@ -1,7 +1,7 @@
 import process from "node:process";
 import { defineConfig, devices } from "@playwright/test";
 
-/** 다른 워크트리의 테스트와 함께 돌리려면 `E2E_PORT` 를 다르게 준다. */
+/** 다른 앱이 쓰는 포트면 `E2E_PORT` 로 바꾼다. 로컬 Convex 의 3210 은 바뀌지 않아 두 워크트리에서 함께 돌리지는 못한다. */
 const PORT = process.env.E2E_PORT ?? "4173";
 const ORIGIN = `http://localhost:${PORT}`;
 const isCi = process.env.CI !== undefined;
