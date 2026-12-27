@@ -737,7 +737,7 @@ Convex 에 저장하는 모든 본문은 두 단계를 통과한다. 모양 검�
 - **3.** `from` 은 0 에서 시작해 받은 `next` 를 넘기고, `null` 이면 끝이다. 초안은 옵션대로 이미 빠져 있다. 한 번에 본문 약 4 MB(많아야 8 MB), 챕터 500개까지다. 초안만 이어진 자리에서는 `chapters` 가 비어도 `next` 가 있다. `doc` 은 JSON 글자이고 `docSchemaVersion` 은 `migrateChapter` 에 넘긴다.
 - **4.** 본문의 `image.src`, `coverAssetId`, `fontAssetIds` 를 되풀이 없이 모아 보낸다. 주소는 작업 마감까지 듣는다. 시작한 뒤에 지운 폰트도 읽을 수 있다.
 - **5.** 검증을 끈 내보내기도 부른다. `sha256` 은 결과물 전체의 해시다. 이 mutation 이 상태를 `validating` 으로 바꾸고, 캐시와 하루 한도를 보고, 건너뛴 이유를 적는다. 다시 불러도 한도에서 한 번만 센다. epubcheck 를 한 번 더 돌리는 것도 세지 않는다.
-- **6.** 문제가 8 000개를 넘으면 `fatal`, `error`, `warning`, `info`, `usage` 순서로 앞의 8 000개만 보내고 나머지의 수를 `omittedIssues` 에 적는다. 문구는 500자, 경로는 150자로 먼저 자른다. 인자는 16 MiB 까지다. 두 번 돌려도 epubcheck 가 답하지 않았으면 부르지 않고 8번으로 간다. 그러면 `failed-to-run` 으로 적힌다.
+- **6.** `validateInSandbox` 가 준 `issues` 와 `omittedIssues` 를 그대로 보낸다. 심각한 것부터 500개까지라 인자의 한도(배열 8 192개, 16 MiB)에 든다. 두 번 돌려도 epubcheck 가 답하지 않았으면 부르지 않고 8번으로 간다. 그러면 `failed-to-run` 으로 적힌다.
 - **7.** 5번 전이나 5·6번과 함께 해도 된다. `byteSize` 는 정확한 크기다. PUT 의 `Content-Type` 은 `application/epub+zip` 이다. 작가의 저장 한도를 넘으면 `file-quota-exceeded` 예외다.
 - **8.** 5번과 올리기가 모두 끝난 뒤에 부른다. 올라온 크기가 7번과 다르면 `file-size-mismatch`, 파일이 없으면 `file-not-uploaded`, 5번을 부르지 않았으면 `validation-not-started` 예외다. 답을 잃어 다시 부르면 `ended` 가 온다.
 - **실패.** `error` 는 `BuildError` 의 여섯 코드, `OpfError` 의 `missing-title` 과 `missing-language`, 그리고 `asset-unavailable`(에셋을 읽지 못함), `file-quota-exceeded`, `worker-failed`(그 밖) 가운데 하나다. 다른 값은 `invalid-job-arguments` 로 거절한다. 작가가 `exports.get` 으로 이 코드를 본다. 부르지 않으면 마감에 `deadline-exceeded` 로 끝난다.
