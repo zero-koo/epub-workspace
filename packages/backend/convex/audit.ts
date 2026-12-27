@@ -12,7 +12,7 @@ import { ownerQuery } from "./owner.js";
  */
 type AuditEvent =
   | { actor: "user"; action: "soft-delete" | "restore" | "hard-delete"; notes: "author-request" }
-  | { actor: "system"; action: "hard-delete"; notes: "retention-expired" };
+  | { actor: "system"; action: "hard-delete"; notes: "import-failed" | "retention-expired" };
 
 export type AuditEntry = AuditEvent & {
   /** 대상 프로젝트. 이 프로젝트의 소유자가 `listMine` 으로 항목을 본다. */

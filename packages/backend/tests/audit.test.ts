@@ -2,17 +2,20 @@
 
 import { mutationGeneric, queryGeneric } from "convex/server";
 import { describe, expect, it } from "vitest";
+import { jobMutation } from "../convex/jobAccess.js";
+import { unloggedArgs } from "../convex/lib/unloggedArgs.js";
 import { ownerQuery } from "../convex/owner.js";
 import { audit, type BackendFile, backendFiles } from "./audit.js";
-import { unwrappedFunctions, wrapperFiles } from "./audit-exceptions.js";
+import { checkedByConvex, unwrappedFunctions, wrapperFiles } from "./audit-exceptions.js";
 
 const define = { args: {}, handler: () => null };
 
 /** 파일 하나만 감사한다. */
 const auditWith = (file: Partial<BackendFile> & { source: string }, allowed: string[] = []) =>
   audit([{ path: "notes.ts", module: {}, ...file }], {
-    wrapperFiles: ["owner.ts"],
+    wrapperFiles: ["jobAccess.ts", "owner.ts"],
     unwrappedFunctions: allowed,
+    checkedByConvex: [],
   });
 
 describe("백엔드 감사", () => {
@@ -22,7 +25,7 @@ describe("백엔드 감사", () => {
     expect(files.map(({ path }) => path)).toEqual(
       expect.arrayContaining(["owner.ts", "cleanup/trash.ts", "convex.config.ts"]),
     );
-    expect(audit(files, { wrapperFiles, unwrappedFunctions })).toEqual([]);
+    expect(audit(files, { wrapperFiles, unwrappedFunctions, checkedByConvex })).toEqual([]);
   });
 
   it("래퍼로 선언한 공개 함수는 지나간다", () => {
@@ -30,6 +33,13 @@ describe("백엔드 감사", () => {
       export const list = ownerQuery({ args: {}, handler: () => null });`;
 
     expect(auditWith({ source, module: { list: ownerQuery(define) } })).toEqual([]);
+  });
+
+  it("작업 래퍼로 선언한 공개 함수도 지나간다", () => {
+    const source = `import { jobMutation } from "./jobAccess.js";
+      export const write = jobMutation({ args: {}, handler: () => null });`;
+
+    expect(auditWith({ source, module: { write: jobMutation(define) } })).toEqual([]);
   });
 
   it("하위 폴더의 파일도 래퍼를 알아본다", () => {
@@ -48,6 +58,19 @@ describe("래퍼 없이 선언한 공개 함수", () => {
       export const leak = query({ args: {}, handler: () => null });`;
 
     expect(auditWith({ source, module: { leak: queryGeneric(define) } })).toEqual([
+      "notes:leak: 래퍼 없이 선언한 공개 함수",
+      "notes.ts: 래퍼 파일 밖에서 공개 함수 빌더를 가져옴",
+    ]);
+  });
+
+  it("작업 함수 옆에 래퍼를 빠뜨린 함수가 있으면 그것만 실패한다", () => {
+    const source = `import { mutation } from "./_generated/server.js";
+      import { jobMutation } from "./jobAccess.js";
+      export const write = jobMutation({ args: {}, handler: () => null });
+      export const leak = mutation({ args: { jobId, token }, handler: () => null });`;
+    const module = { write: jobMutation(define), leak: mutationGeneric(define) };
+
+    expect(auditWith({ source, module })).toEqual([
       "notes:leak: 래퍼 없이 선언한 공개 함수",
       "notes.ts: 래퍼 파일 밖에서 공개 함수 빌더를 가져옴",
     ]);
@@ -75,7 +98,7 @@ describe("래퍼 없이 선언한 공개 함수", () => {
     const source = `import { query } from "./_generated/server.js";
       export const me = query({ args: {}, handler: () => null });
       export const leak = query({ args: {}, handler: () => null });`;
-    const module = { me: queryGeneric(define), leak: queryGeneric(define) };
+    const module = { me: unloggedArgs(queryGeneric)(define), leak: queryGeneric(define) };
 
     expect(auditWith({ source, module }, ["notes:me"])).toEqual([
       "notes:leak: 래퍼 없이 선언한 공개 함수",
@@ -109,6 +132,23 @@ describe("래퍼 없이 선언한 공개 함수", () => {
   ])("내부 함수와 타입은 가져와도 된다: %s", (source) => {
     expect(auditWith({ source })).toEqual([]);
   });
+});
+
+it("래퍼로 선언했어도 Convex 에 인자 검사를 맡기면 실패한다", () => {
+  const source = `import { ownerQuery } from "./owner.js";
+    export const list = ownerQuery({ args: {}, handler: () => null });`;
+
+  expect(auditWith({ source, module: { list: queryGeneric(define) } })).toEqual([
+    "notes:list: 어긋난 인자가 로그에 남는 공개 함수",
+  ]);
+});
+
+it("래퍼를 거치지 않아도 되는 함수도 Convex 에 인자 검사를 맡기면 실패한다", () => {
+  const source = "export const me = build();";
+
+  expect(auditWith({ source, module: { me: queryGeneric(define) } }, ["notes:me"])).toEqual([
+    "notes:me: 어긋난 인자가 로그에 남는 공개 함수",
+  ]);
 });
 
 describe("신원을 읽는 두 번째 파일", () => {

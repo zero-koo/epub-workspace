@@ -16,6 +16,7 @@ import { internal } from "./_generated/api.js";
 import type { Doc, Id } from "./_generated/dataModel.js";
 import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server.js";
 import { action, internalMutation, internalQuery, mutation, query } from "./_generated/server.js";
+import { unloggedArgs } from "./lib/unloggedArgs.js";
 
 export type Owner = Doc<"users">;
 export type OwnerQueryCtx = QueryCtx & { owner: Owner };
@@ -51,10 +52,10 @@ const withOwner = customCtx(async (ctx: IdentityReader) => ({
   owner: await resolveOwner(ctx),
 }));
 
-export const ownerQuery = customQuery(query, withOwner);
-export const ownerMutation = customMutation(mutation, withOwner);
+export const ownerQuery = customQuery(unloggedArgs(query), withOwner);
+export const ownerMutation = customMutation(unloggedArgs(mutation), withOwner);
 export const ownerAction = customAction(
-  action,
+  unloggedArgs(action),
   customCtx(
     async (ctx: Pick<ActionCtx, "runQuery">): Promise<{ owner: Owner }> => ({
       owner: await ctx.runQuery(internal.owner.resolve, {}),
@@ -63,8 +64,8 @@ export const ownerAction = customAction(
 );
 
 /** `ownerAction` 이 부르는 단계. Convex 가 신원을 넘겨주므로 부른 action 과 같은 소유자를 본다. */
-export const internalOwnerQuery = customQuery(internalQuery, withOwner);
-export const internalOwnerMutation = customMutation(internalMutation, withOwner);
+export const internalOwnerQuery = customQuery(unloggedArgs(internalQuery), withOwner);
+export const internalOwnerMutation = customMutation(unloggedArgs(internalMutation), withOwner);
 
 const isOwnProject = (
   { owner }: OwnerReader,

@@ -3,7 +3,13 @@
  */
 export function record(
   level: "info" | "error",
-  event: "files.drift" | "files.delete_retries" | "files.delete_stuck",
+  event:
+    | "files.delete_retries"
+    | "files.delete_stuck"
+    | "files.drift"
+    | "jobs.deadline_exceeded"
+    | "jobs.worker_call_failed"
+    | "jobs.worker_not_configured",
   counts: Record<string, number>,
 ): void {
   // biome-ignore lint/suspicious/noConsole: Convex 의 로그 스트림은 console 로만 쓴다

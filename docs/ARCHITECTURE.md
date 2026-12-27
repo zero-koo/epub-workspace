@@ -95,14 +95,18 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 | `files` | Convex | `files` 행의 상태 전이와 작가별 사용량. 다른 모듈은 `files` 를 직접 고치지 않는다. `reserveFiles`, `registerFiles`, `deleteFiles` 는 부르는 쪽의 mutation 안에서 도는 도우미다(§5.3). `claimDeletions`, `settleDeletions` 는 파일 지우기 작업만 쓴다. |
 | `assets` | Convex | 편집기의 이미지, 표지, 폰트(§8). 종류별 형식과 크기를 확인해 올리기 주소를 주고, 올라온 파일을 확인해 에셋으로 만들고, 읽기 주소를 준다. 형식과 화소 수는 순수 함수 `lib/sniffImage` 가 앞 1 MB 로 알아낸다. |
 | `log` | Convex | 로그를 남기는 유일한 곳. 정해진 이름과 숫자만 받는다(§13). |
-| `jobs` | Convex | 작업 토큰, `jobQuery`, `jobMutation`, `jobAction`, 작업 시작과 마감(ADR-0021). |
-| `chapter-ops` | Convex | 간격을 둔 위치로 순서 바꾸기, 초안 표시, 현재로 복원과 새 챕터로 복원, 분할 시 각주 무결성, `assets` 를 조회하는 `validateReferences(doc, projectId)`. |
+| `job-access` | Convex | 작업 토큰 확인. `jobQuery`, `jobMutation`, `jobAction`, 작업의 프로젝트에 있는 문서만 주는 `getInJob`, 그리고 `jobAction` 이 부르는 단계를 선언하는 `internalJobMutation`(ADR-0021). 작업 토큰을 확인하는 유일한 곳. |
+| `jobs` | Convex | 작업의 시작(`startJob`), 작업자 호출, 잡기(`claim`), 마감, 실패(`failJob`). 가져오기와 내보내기가 함께 쓴다(ADR-0021). |
+| `chapter-ops` | Convex | 간격을 둔 위치로 순서 바꾸기, 초안 표시, 버전 기록 목록과 미리보기, 현재로 복원과 새 챕터로 복원, 분할 시 각주 무결성, `assets` 를 조회하는 `validateReferences(doc, projectId)`. 순서 바꾸기, 버전 기록, 복원은 `chapterOps.ts` 에, 만들기, 저장, 초안 표시, 지우기는 `chapters.ts` 에 있다. |
+| `job-access` | Convex | 작업 토큰 확인. `jobQuery`, `jobMutation`, `jobAction`, 작업의 프로젝트에 있는 문서만 주는 `getInJob`, 그리고 `jobAction` 이 부르는 단계를 선언하는 `internalJobMutation`(ADR-0021). 작업 토큰을 확인하는 유일한 곳. |
+| `toc` | Convex | 가져온 책의 목차(§5.1). 영구 삭제 말고 `tocs` 를 다루는 유일한 곳이고 파일은 `lib/toc.ts` 다. 가져오기는 `saveToc`, 내보내기는 `getToc` 와 `toFlatToc` 를 부른다. |
+| `worker` | Vercel | `apps/worker`. Convex 가 부르는 주소(§7.1). 비밀, 경로, 메서드, 본문을 차례로 확인하고 202 로 답한 뒤 `import` 나 `export` 처리기를 돌린다. 처리기가 던진 예외는 여기서 끝난다. |
 | `audit` | Convex | 감사 로그(`auditLog`)에 쓰는 유일한 곳(epub-workspace#9). |
 | `crons` | Convex | 정리 작업(§5.7). |
 
 `epub-parse` 가 내놓고 `epub-build` 가 받는 책의 타입은 `packages/epub` 의 `Book` 이다. `metadata` 는 `projects.metadata` 와 같은 모양이다. 이미지와 폰트는 바이트 대신 바이트를 여는 함수로도 줄 수 있어 책 전체를 메모리에 올리지 않는다.
 
-워크스페이스는 pnpm 모노레포다. Convex 함수는 `packages/backend`, EPUB 모듈은 `packages/epub`, `packages/chapter`, `packages/xml`, `packages/svg-sanitize`, `packages/epub-validate`, 편집기는 `apps/editor`, 작업자 함수는 `apps/worker` 에 둔다. 작업자는 배포 키도 Blob 연결도 없는 별도 Vercel 프로젝트다(ADR-0021). 도메인 타입은 Convex 가 `schema.ts` 에서 만든 `Doc<…>` 과 `Id<…>` 를 쓴다. 따로 관리하는 타입 패키지는 두지 않는다.
+워크스페이스는 pnpm 모노레포다. Convex 함수는 `packages/backend`, EPUB 모듈은 `packages/epub`, `packages/chapter`, `packages/xml`, `packages/svg-sanitize`, `packages/epub-validate`, 편집기는 `apps/editor`, 작업자 함수는 `apps/worker` 에 둔다. 작업자는 배포 키도 Blob 연결도 없는 별도 Vercel 프로젝트이고, 개발과 운영이 나뉜다(ADR-0021). 도메인 타입은 Convex 가 `schema.ts` 에서 만든 `Doc<…>` 과 `Id<…>` 를 쓴다. 따로 관리하는 타입 패키지는 두지 않는다.
 
 Postgres 설계의 뼈대였던 `packages/shared-types`, `packages/project-store`, `packages/asset-store` 는 지웠다. 무엇을 버리고 바꿨는지는 §16 에 있다.
 
@@ -136,9 +140,16 @@ projectRevisions                               -- 프로젝트마다 한 줄. �
 
 chapters                                       -- 프로젝트 안의 순서 있는 목록. 본문은 없다
   projectId
-  position        number                       -- 간격을 둔 값(1024, 2048…)
+  position        number                       -- 간격을 둔 값(1024, 2048…). 옮기면 소수나 음수도 된다
   title, isDraft
   인덱스: 프로젝트+위치
+
+tocs                                           -- 가져온 책의 목차. 프로젝트마다 많아야 한 줄
+  projectId                                    -- 없으면 내보낼 때 챕터 제목으로 만든다
+  entries[]       { depth, chapterId → chapters, title? }   -- title 이 없으면 챕터 제목
+                  | { depth, title }                        -- 묶는 제목
+                                               --   읽는 순서대로. depth 는 0 부터 99, 바로 앞보다 한 단계까지만 깊다
+  인덱스: 프로젝트
 
 chapterVersions                                -- 저장 한 번에 한 줄. 현재 본문과 버전 기록이 모두 여기 있다
   projectId, chapterId
@@ -149,7 +160,7 @@ chapterVersions                                -- 저장 한 번에 한 줄. 현
                                                --   autosave 만 정리 대상이다. import 는 가져오기가 만든 첫 버전
   memo?                                        -- 수동 저장의 메모
   supersededAt?                                -- 없으면 현재 본문. 다음 저장이 찍는다
-  인덱스: 챕터+버전, 프로젝트+supersededAt, 출처+supersededAt
+  인덱스: 챕터+버전, 프로젝트+supersededAt, 출처+supersededAt, 챕터+출처+supersededAt
 
 chapterBodies                                  -- 불변. 고치지 않고 새로 만든다
   projectId
@@ -195,7 +206,7 @@ imports
                   | { status: 'pending' | 'parsing' | 'persisting', tokenHash?, deadlineAt }
                   | { status: 'done', finishedAt }
                   | { status: 'failed', finishedAt, error }
-                  | { status: 'duplicate', duplicateOf → imports }
+                  | { status: 'duplicate', finishedAt, duplicateOf → imports }
   warnings[], omittedWarnings                  -- 가져오기 경고와 저장하지 않은 수
   인덱스: 소유자+상태, 소유자+requestKey, 소유자+sha256, fileId, 프로젝트,
           상태+deadlineAt, 상태+finishedAt
@@ -247,7 +258,15 @@ auditLog                                       -- 추가만 하는 운영 감사
 - **목록의 크기.** 제목과 메타데이터에는 글자 상한이 있다(`docs/REQUIREMENTS.md` §7.2). 모든 글자가 4바이트일 때 프로젝트는 70 489바이트, 챕터는 1 342바이트다. 프로젝트와 휴지통 목록의 200개는 약 14.1 MB, 챕터 목록의 8 192개는 약 11.0 MB 라 한 트랜잭션의 읽기 한도와 함수의 반환 한도(16 MiB, 약 16.8 MB) 안에 든다. 2026-12-26 로컬 Convex 백엔드에서 프로젝트를 이보다 큰 77 469바이트로, 챕터를 1 342바이트로 채워 세 목록이 돌아오는 것을 확인했다. 가져오기도 `lib/bookFields.ts` 로 같은 상한을 지켜야 이 셈이 맞다. 그때 상한을 넘는 책을 자를지 거절할지 정한다.
 - **배열에 든 것의 모양.** `contributors` 는 `{ name, role }`, `issues` 는 `{ severity, code, message, path?, line?, column? }`, `warnings` 는 `{ code, message, chapterId?, location? }` 다. 에셋을 건너뛴 경고처럼 챕터가 없는 것도 있다.
 - **유일해야 하는 것**(챕터 위치, `fileId`, 하루 카운터, 진행 중인 가져오기의 해시)은 mutation 이 인덱스로 확인한다. mutation 은 직렬화 가능한 트랜잭션이라 두 요청이 경합하면 한쪽이 다시 돈다.
-- **`projectVersion`** 은 챕터와 메타데이터를 고치는 모든 mutation 이 도우미 하나를 거쳐 올린다. 트리거는 없다. `projects` 가 아니라 `projectRevisions` 에 두는 이유는 `getOwned` 가 프로젝트 행을 읽기 때문이다. 같은 행에 있으면 저장할 때마다 그 프로젝트의 모든 구독이 다시 돈다.
+- **챕터 순서.** 옮기면 앞뒤 챕터의 위치 가운데 값을 적어 그 챕터의 행만 고친다. 맨 앞과 맨 끝은 1024 를 빼거나 더한다. 같은 자리에 50번쯤 끼워 소수로도 자리가 없으면, 같은 mutation 이 그 자리 앞뒤로 500개씩을 고르게 다시 편다. 책 전체의 번호를 다시 매기지 않는 이유는 Convex 가 고치는 문서마다 조회를 하나로 세기 때문이다. 2026-12-27 로컬 Convex 백엔드에서 8 192개를 모두 고치는 mutation 은 조회 한도(4 096번)에 걸렸다. 제목이 모두 상한인 8 192개 책에서 간격이 다 찬 자리로 옮기는 것은 1 001개를 고치고 약 0.2초에 끝났다.
+- **목차의 모양.** 중첩 목차는 100단계까지 겹쳐 Convex 의 중첩 한도(16)를 넘으므로 읽는 순서대로 늘어놓고 깊이를 적는다. 작업자와도 이 모양(`FlatTocEntry`)으로 주고받고, 작업자가 `packages/epub` 의 `flattenToc` 와 `nestToc` 로 `Book.toc` 와 바꾼다. 가져온 목차는 8 192줄, 512 KiB 까지 받고 넘으면 `toc-too-large` 로 거절한다. 나머지 절반은 나중에 만드는 챕터의 자리다. 다른 챕터를 묶는 300자 제목의 챕터를 수백 개 지우면 남는 제목이 문서 한도를 넘어 지우기가 실패할 수 있다. 실제 책에서는 볼 수 없는 크기라 막지 않는다. 제목이 챕터 제목과 같으면 적지 않아 한 줄이 약 60바이트다(계산값).
+- **챕터를 고친 뒤의 목차.** 저장한 목차가 있는 책에서만 한다. 챕터를 고치는 mutation 이 함께 고친다.
+  - **만들기, 새 챕터로 복원**: 바로 앞 챕터의 항목 뒤에 같은 깊이로 넣는다. 마지막 챕터가 「2부」 아래에 있으면 새 챕터도 그 아래에 들어간다. 앞 챕터가 목차에 없으면 그보다 앞의 챕터를 찾고, 아무것도 없으면 맨 앞에 넣는다. 목차가 8 192줄이면 넣지 않고 챕터만 만든다.
+  - **옮기기**: 그 챕터의 항목을 같은 규칙으로 새 자리에 옮긴다. 다만 그 자리가 원래 묶음 밖이고 바로 다음 챕터가 원래 묶음에 있으면 그 앞에 넣어 묶음에 남긴다. 「2부」의 둘째 챕터를 첫째 앞으로 옮겨도 2부에 있다. 한 파일을 절마다 가리킨 하위 항목은 함께 간다. 다른 챕터를 묶는 챕터의 항목은 묶음의 자리이므로 절까지 그대로 둔다. 목차에 없던 챕터는 옮겨도 없다. 하나뿐인 챕터가 떠난 묶는 제목은 내보낼 때 빠지고, 챕터를 되돌려 놓아도 앞 챕터의 묶음에 들어간다. 되돌리려면 목차를 고치는 화면이 필요하다.
+  - **이름 바꾸기**: 챕터 제목과 같던 항목만 따라간다. 제목을 다르게 적은 항목은 그대로다.
+  - **지우기**: 항목을 뺀다. 다른 챕터를 묶던 항목은 묶는 제목으로 남는다. 챕터를 가리키는 항목이 하나도 없으면 목차를 지운다.
+  - **초안**: 목차는 그대로 두고 내보낼 때 뺀다. `toFlatToc` 가 책에 드는 챕터만 세어 번호를 매기고, 하위 항목이 남지 않은 묶는 제목을 뺀다. 다른 챕터를 묶는 초안은 묶는 제목으로 남는다.
+- **`projectVersion`** 은 챕터, 목차, 메타데이터를 고치는 모든 mutation 이 도우미 하나를 거쳐 올린다. 트리거는 없다. `projects` 가 아니라 `projectRevisions` 에 두는 이유는 `getOwned` 가 프로젝트 행을 읽기 때문이다. 같은 행에 있으면 저장할 때마다 그 프로젝트의 모든 구독이 다시 돈다.
 
 ### 5.2 소유자 확인
 
@@ -260,6 +279,9 @@ auditLog                                       -- 추가만 하는 운영 감사
 | 예약 작업 | 내부 함수 | 호출자가 없다. 밖에서 부를 수 없다 |
 | 로그인 전 | 인증 함수, 현재 사용자 조회 | 이름을 감사 테스트에 적어 둔다 |
 
+- **작업 함수의 답**은 `{ ended: false, value }` 이거나 `{ ended: true }` 다. 뒤의 것이 「끝남」이다. 작업이 없거나, 끝났거나, 밀려났거나, 프로젝트가 `active` 나 `importing` 이 아니면 아무것도 쓰지 않고 「끝남」으로 답한다. 끝난 행에는 해시가 없으므로 토큰을 보지 않는다. 도는 작업에 틀린 토큰은 `invalid-job-token`, 지난 마감은 `job-deadline-exceeded` 예외다. 다른 프로젝트의 문서는 없는 문서와 같은 `not-found` 다.
+- **작업 함수의 거부 테스트.** 작업 함수를 새로 만들면 `tests/job-access.test.ts` 의 매트릭스에 줄을 더한다. 같은 작가의 다른 책 id 를 넣어 `not-found` 를 확인하므로 `getInJob` 을 빠뜨린 함수가 걸린다.
+- **인자는 래퍼가 검사한다.** Convex 의 검사는 어긋난 인자를 통째로 로그와 오류에 적어 원고, 책 제목, 토큰 원문이 남는다(2026-12-27 로컬 백엔드에서 확인). 그래서 소유자 래퍼와 작업 래퍼는 `lib/unloggedArgs.ts` 로 Convex 에 `v.any()` 를 선언하고 `args` 로 직접 검사한다. 어긋나면 작가용 함수는 `invalid-arguments`, 작업 함수는 `invalid-job-arguments` 로 거절한다. 받는 값은 Convex 의 검사와 같다. 다만 action 에는 `db` 가 없어 id 가 글자인지만 보고, 다른 테이블의 id 는 action 이 부르는 단계에서 걸린다. 원고가 실리는 내부 함수도 같은 도우미로 선언한다.
 - `getOwned` 는 소유자가 다르거나, 없거나, 프로젝트가 `active` 가 아니면 같은 오류를 낸다. 휴지통 함수만 `trashed` 프로젝트를 가져오는 별도 도우미를 쓴다.
 - `imports` 는 예외다. 프로젝트가 아직 없거나 `importing` 인 동안에도 진행과 실패 이유를 보여야 하므로 `imports.ownerId` 로만 확인한다. 그 행으로 `importing` 프로젝트의 내용을 읽을 수는 없다.
 - 파일 주소를 만드는 함수도 `getOwned` 를 거친다. 경로나 파일 id 를 안다고 읽을 수 없다. 이미 내준 주소는 만료될 때까지 누구에게나 듣는다. 확인은 Blob 이 서명으로 한다.
@@ -434,8 +456,20 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 5. done → 가져오기 보고서
 ```
 
-호출 action 이 작업 토큰을 만들어 해시를 적고, 원문과 원본 EPUB 의 읽기 주소(작업 마감까지)를 작업자에게 보낸다. `import.begin` 을 다시 부르면 `awaiting-upload` 가 아닌 가져오기는 지금 상태를 그대로 돌려준다. 호출이 실패하면 action 이 한 번 더 부르고, 그래도 안 되면 `failed` 로 바꾼다. 작업자는 먼저 `jobMutation` 하나로 작업을 잡는다. `pending` 을 `parsing` 으로(내보내기는 `packaging` 으로) 바꾼 쪽만 일하고, 나머지는 "끝남"이라는 답을 받고 멈춘다. 그래서 두 번 불려도 하나만 일한다.
+호출 action 이 작업 토큰을 만들어 해시를 적고, 원문을 작업자에게 보낸다. 요청은 `POST {WORKER_URL}/jobs/{import|export}`, `Authorization: Bearer {WORKER_SECRET}`, 본문은 `{ jobId, token, deadlineAt, convexUrl }` 이고 202 만 받은 것으로 본다. 30초 안에 답이 없거나 리다이렉트로 답해도 실패다. 원본 EPUB 의 읽기 주소는 본문에 없고, 작업자가 작업을 잡은 뒤 `jobAction` 으로 받는다. 두 환경 변수 가운데 하나라도 없으면 부르지 않고 `worker-not-configured` 로 끝낸다. `import.begin` 을 다시 부르면 `awaiting-upload` 가 아닌 가져오기는 지금 상태를 그대로 돌려준다. 호출이 실패하면 action 이 같은 토큰으로 한 번 더 부르고, 그래도 안 되면 `failed`(`worker-unreachable`)로 바꾼다. 답만 잃고 작업자가 이미 잡은 작업은 그대로 둔다. 작업자는 먼저 `jobMutation` 하나로 작업을 잡는다. `pending` 을 `parsing` 으로(내보내기는 `packaging` 으로) 바꾼 쪽만 일하고, 나머지는 "끝남"이라는 답을 받고 멈춘다. 그래서 두 번 불려도 하나만 일한다.
 
+작업자는 이렇게 답한다.
+
+| 답 | 언제 |
+|---|---|
+| 202 | 받았다. 이것만 성공이다 |
+| 401 | 비밀이 없거나 틀리다. 경로와 상관없이 가장 먼저 본다 |
+| 404, 405 | 다른 경로, `POST` 가 아닌 메서드 |
+| 400 | 본문이 약속과 다르거나 `convexUrl` 이 이 배포의 `CONVEX_URL` 과 다르다 |
+
+401, 404, 405 는 본문을 읽지 않고 답한다. 작업자는 같은 요청이 두 번 온 것을 스스로 가리지 않고 작업을 잡는 mutation 에 맡긴다.
+
+- **마감은 시작하고 15분 뒤다.** Vercel Pro 의 800초에 호출 두 번(60초)을 더한 것보다 길고, 진행 중인 내보내기가 읽는 버전을 지키는 1시간보다 짧다(ADR-0023). 넘기면 `deadline-exceeded` 로 끝난다.
 - **올리기가 실패하면** 화면이 `import.cancel` 을 부른다. `awaiting-upload` 인 가져오기를 `failed` 로, 파일을 `deleting` 으로 바꾼다. 부르지 못하고 탭이 닫히면 버려진 업로드 정리가 약 2시간 안에 같은 일을 한다.
 - **`import.begin` 의 확인이 실패하면** 같은 길로 끝낸다. 파일이 아직 없을 때만 `awaiting-upload` 로 두고 다시 올리라고 답한다.
 - **프로젝트 수 한도**는 활성 프로젝트와 진행 중인 가져오기를 더해 센다. 새로 만들기, 되살리기, 가져오기 시작이 같은 도우미로 센다. 그래서 드러낼 때 한도를 넘지 않는다.
@@ -610,7 +644,7 @@ ProseMirror 변경 → 로컬 대기 문서 → 디바운스 800 ms 또는 마�
 
 **A 단계, 모양 검사 — `packages/chapter` 의 `validateShape(value)`(순수).** `chapter.save`, `project.save`, 가져오기 3단계 출력에 돈다. 받은 글자는 `parseChapter(json)` 이 크기를 보고 푼 뒤 같은 검사를 한다. 통과하면 아는 키만 옮겨 새로 만든 문서를 돌려준다. **저장하는 것은 받은 글자가 아니라 이 문서다.** 거절하면 `ChapterError` 를 던진다. 코드와 노드의 자리(`content` 를 따라간 번호)만 있고 원고는 없다.
 
-챕터의 새 버전을 쓰는 길은 `chapters.ts` 의 `insertVersion` 하나다. 자동 저장, 수동 저장, 새 챕터가 모두 여기서 `checkBody` 를 거친다. `checkBody` 는 `parseChapter` 를 부르고, `ChapterError` 를 같은 코드와 자리를 가진 구조화된 오류(`code`, `path`)로 바꾼다. 모양 검사의 상한과 규칙은 `packages/chapter` 에만 있다. 백엔드는 검사를 통과한 문서에서 단어 수와 이미지의 `src` 만 센다.
+챕터의 새 버전을 쓰는 길은 `chapters.ts` 의 `insertVersion` 하나다. 자동 저장, 수동 저장, 새 챕터, 복원이 모두 여기서 `checkBody` 를 거친다. `checkBody` 는 `parseChapter` 를 부르고, `ChapterError` 를 같은 코드와 자리를 가진 구조화된 오류(`code`, `path`)로 바꾼다. 모양 검사의 상한과 규칙은 `packages/chapter` 에만 있다. 백엔드는 검사를 통과한 문서에서 단어 수와 이미지의 `src` 만 센다.
 
 약 1 MB 본문을 저장하거나 거절하는 데 드는 사용자 코드 시간은 로컬 Convex 백엔드에서 중앙값 15~86 ms 다(2026-12-26, 모양 아홉 가지). 한도는 DB 작업을 빼고 1초다([Limits](https://docs.convex.dev/production/state/limits)). 작은 노드로만 채운 본문이 느리다. 처음 잰 216번 가운데 한 번은 1초를 넘어 끊겼다. 컴퓨터가 매우 바쁠 때였고 앞뒤 몇 초의 다른 호출도 느렸다. 부하가 줄어든 뒤 느린 모양 셋을 255번 다시 쟀을 때 가장 긴 것이 128 ms 였다. 끊긴 저장은 아무것도 쓰지 않는다.
 
@@ -632,13 +666,17 @@ ProseMirror 변경 → 로컬 대기 문서 → 디바운스 800 ms 또는 마�
 - 가져오기에서는 에셋을 먼저 등록하고 챕터를 쓰는 `jobMutation` 안에서 돈다(§7.2).
 - `chapter.save` 에서는 저장 mutation 안에서 쓰기 전에 돈다. 실패하면 아무것도 쓰지 않고 고아 참조 목록을 구조화된 오류(`image-not-found`, `ids`)로 돌려준다. 오류는 로그에 남을 수 있어 `src` 마다 앞 64자까지만 담는다. 남의 것, 다른 프로젝트의 것, 없는 것을 구별하지 않는다.
 
+**복원한 본문.** 현재로 복원과 새 챕터로 복원은 옛 본문을 지금 버전으로 옮긴 뒤(§5.5) 두 단계를 모두 돈다. 다만 이미지가 이미 지워졌으면 거절하지 않는다. 거절하면 글까지 되살릴 수 없다. 그 이미지를 문단으로 바꾸어 캡션을 글로 남기고, 뺀 이미지의 수를 `omittedImages` 로 알린다. `autosave` 버전은 이미지 참조를 갖지 않으므로(§5.1) 이런 본문이 있을 수 있다. 모양 검사에 걸리는 본문은 거절하고 아무것도 쓰지 않는다.
+
 Convex 에 저장하는 모든 본문은 두 단계를 통과한다. 모양 검사를 저장에 연결하기 전(Phase 1)에 저장한 본문은 `docSchemaVersion` 이 1 이어도 A 단계를 거치지 않았다.
 
 ### 9.4 단계별 보존
 
 정리 작업이 한 시간에 한 번 집행한다(§5.7). 정책 수치는 `docs/REQUIREMENTS.md` §5.5 에 있다(최근 1시간 전부, 24시간은 시간당 하나, 7일은 하루 하나, `manual`·`import`·`pre-import-overwrite` 는 지우지 않음).
 
-나이는 `savedAt` 이 아니라 `supersededAt` 부터 세고, 구간마다 가장 먼저 밀려난 버전을 남긴다(ADR-0023). 현재 버전은 언제나 남는다. 밀려난 지 1시간이 안 된 버전도 모두 남아 진행 중인 내보내기가 읽을 수 있다.
+나이는 `savedAt` 이 아니라 `supersededAt` 부터 세고, 구간마다 가장 먼저 밀려난 버전을 남긴다(ADR-0023). 현재 버전은 언제나 남는다. 현재로 복원이 밀어낸 본문이 `autosave` 면 같은 mutation 이 `manual` 로 바꾸고 이미지 참조를 준다. 그대로 두면 한 시간 뒤부터 지워질 수 있어, 복원을 되돌리려는 작가가 마지막 글을 잃는다. 복원이 만든 버전도 `manual` 이다. 밀려난 지 1시간이 안 된 버전도 모두 남아 진행 중인 내보내기가 읽을 수 있다.
+
+구간은 챕터마다 따로 세고, UTC 의 정각과 자정에서 끊는다. 지금부터 거꾸로 끊으면 경계가 돌 때마다 움직여 남긴 버전이 다음 정리에서 지워진다. 24시간과 7일의 경계에 걸친 구간은 그 단계에 드는 부분에서만 첫 버전을 고른다. 수동 저장은 언제나 남지만 구간의 하나로 치지 않는다. 구간의 첫 자동 저장은 챕터+출처+supersededAt 인덱스로 찾는다. 사이에 수동 저장이 얼마나 많아도 버전 하나에 한 행만 더 읽는다.
 
 ---
 
@@ -665,19 +703,19 @@ Convex 에 저장하는 모든 본문은 두 단계를 통과한다. 모양 검�
 | 2 | **챕터 직렬화** | `chapter-codec`(`node-xml-adapter`). 먼저 `chapter-migrations` 가 오래된 문서를 이전 | 미리보기와 같은 코드 경로. |
 | 3 | **패키징** | `epub-build` | `container.xml`, OPF3(매니페스트, 스파인, Dublin Core), `nav.xhtml`(목차, 랜드마크) 합성. 이미지·폰트는 `jobAction` 이 준 읽기 주소로 Blob 에서 하나씩 흘려 읽는다. 초안 챕터는 옵션이 꺼져 있으면 스파인·목차에서 뺀다. |
 | 4 | **압축** | `epub-zip` | `mimetype` 이 첫 항목, STORED(무압축, extra field 없음), 나머지는 DEFLATE. |
-| 5 | **검증** | `epub-validate` | 결과물의 sha256 으로 `validationResults` 캐시 조회(작업자만 볼 수 있고 작가는 자기 내보내기로만 결과를 본다). 없으면 프로젝트별·작가별 하루 상한 안에서 epubcheck 실행. 상한에 걸리면 `'skipped-rate-limited'`, 옵션이 꺼져 있으면 `'skipped-by-user'`, 러너가 죽거나 시간을 넘기면 한 번 더 시도한 뒤 `'failed-to-run'`. 어느 경우든 내보내기는 끝난다. |
+| 5 | **검증** | `epub-validate` | 결과물의 sha256 으로 `validationResults` 캐시 조회(작업자만 볼 수 있고 작가는 자기 내보내기로만 결과를 본다). 없으면 프로젝트별·작가별 하루 상한 안에서 epubcheck 실행. 상한에 걸리면 `'skipped-rate-limited'`, 옵션이 꺼져 있으면 `'skipped-by-user'`, 러너가 죽거나 시간을 넘기면 한 번 더 시도한 뒤 `'failed-to-run'`. 러너는 `@epub/epub-validate/sandbox` 의 `validateInSandbox` 다. 실행 실패를 이슈와 구별되는 결과로 주고, `.epub` 스트림을 열거나 읽다 난 오류만 던진다. 스트림은 여는 함수로 받아 보낼 준비가 끝난 뒤에 연다. 응답한 뒤 Sandbox 를 멈추는 일은 `waitUntil` 로 맡긴다. 스냅샷 id 는 환경 변수 `EPUBCHECK_SNAPSHOT_ID` 에 있다. 어느 경우든 내보내기는 끝난다. |
 | 6 | **저장** | `jobMutation` | `jobAction` 에서 결과물 크기만큼의 올리기 주소를 받아 PUT 한 번으로 Blob 에 올린다. 크기에 상관없이 나눠 올리지 않는다(ADR-0020). `jobAction` 이 `head()` 로 확인한 뒤 mutation 하나가 밀려났는지 확인하고, 파일을 `stored` 로 바꾸고, `assets` 행을 만들고, `status='done'` 으로 바꾼다. |
 
 **`epub-build` 의 규칙**(`packages/epub` 의 `buildEpub`)
 
 - **만들 수 없는 책은 첫 바이트를 주기 전에 거절한다.** 본문이 가리키는 이미지, 표지, 목차가 가리키는 챕터가 책에 없거나, 챕터가 없거나, 언어가 태그가 아니거나, 편집기가 받지 않는 형식의 에셋이 있으면 `BuildError`, 제목이나 언어가 비었으면 `OpfError` 다. 이미지가 없으면 챕터 번호도 준다. 에셋을 읽다 난 오류는 스트림에서 나온다. 작업자는 그때까지 받은 바이트를 버린다.
 - **시간 제한은 에셋을 여는 쪽(작업자)이 건다.** 멈춘 연결을 끊을 수 있는 곳은 `BookAsset.data` 를 만든 쪽뿐이다. `epub-build` 와 `epub-zip` 에는 제한이 없다.
-- **목차.** `Book.toc` 의 순서와 중첩을 그대로 쓰고, 없으면 챕터 제목으로 만든다. 하위 항목이 없는 묶는 제목은 뺀다. `nav-reader` 처럼 100단계까지만 받는다. 초안 챕터를 뺀 뒤 번호를 맞추는 일은 부르는 쪽이 한다. 순서가 스파인과 다르면 epubcheck 가 NAV-011 경고를 낸다. 정한 사람의 순서이므로 고치지 않고 `KNOWN_WARNINGS.md` 에 적었다.
+- **목차.** `Book.toc` 의 순서와 중첩을 그대로 쓰고, 없으면 챕터 제목으로 만든다. 하위 항목이 없는 묶는 제목은 뺀다. `nav-reader` 처럼 100단계까지만 받는다. 초안 챕터를 뺀 뒤 번호를 맞추는 일은 부르는 쪽이 `toFlatToc` 로 한다(§5.1). 순서가 스파인과 다르면 epubcheck 가 NAV-011 경고를 낸다. 정한 사람의 순서이므로 고치지 않고 `KNOWN_WARNINGS.md` 에 적었다.
 - **표지.** 표지가 있으면 이미지 하나만 든 표지 페이지를 스파인 맨 앞에 두고 랜드마크의 `cover` 로 가리킨다. 다시 가져올 때 랜드마크나 guide 의 `cover` 가 가리키고 표지 이미지 하나 말고 글자가 없는 스파인 문서는 챕터가 아니다. 책 제목은 이 페이지에서 이미지의 `alt` 와 `<title>` 에만 있다.
 - **고쳐 쓰는 것.** 제목, 메타데이터, 목차에서 XML 이 받지 않는 제어 문자를 뺀다(§9.3 과 같은 규칙). 짝이 없는 서로게이트는 저장할 때 거절하지만 여기서는 함께 뺀다. 언어 태그의 `_` 는 `-` 로 바꾼다(`ko_KR` 은 RSC-005 오류다).
 - **기본 스타일**은 `@epub/epub/default-style` 의 글자 하나다. import 가 없어 브라우저의 미리보기도 같은 것을 쓴다(ADR-0004).
 - **폰트**는 매니페스트에 넣어 파일을 보존하지만 스타일이 가리키지 않는다(§14 D21).
-- **잰 값**(2026-12-26, Apple silicon, Node 26, 별도 프로세스). 챕터 100개와 1 MB 이미지 150장인 책의 최대 RSS 는 136~152 MB(3번)이고 이미지가 없으면 100 MB 다. 한 화에 80문단, 본문 JSON 이 모두 17.8M 글자인 1 000 챕터 책은 만드는 데 0.83~1.01초(8번), 최대 RSS 약 250 MB, epubcheck 3.2~3.4초(3번)다. 챕터를 XHTML 로 쓰는 데는 0.2초가 안 들고 나머지는 압축해 파일로 쓰는 시간이다. Sandbox 의 검증 약 16초(ADR-0025)를 더해도 30초 예산에 약 13초가 남는다. 본문 읽기와 올리기, Vercel 함수에서의 속도는 재지 않았다.
+- **잰 값**(2026-12-26, Apple silicon, Node 26, 별도 프로세스). 챕터 100개와 1 MB 이미지 150장인 책의 최대 RSS 는 136~152 MB(3번)이고 이미지가 없으면 100 MB 다. 한 화에 80문단, 본문 JSON 이 모두 17.8M 글자인 1 000 챕터 책은 만드는 데 0.83~1.01초(8번), 최대 RSS 약 250 MB, epubcheck 3.2~3.4초(3번)다. 챕터를 XHTML 로 쓰는 데는 0.2초가 안 들고 나머지는 압축해 파일로 쓰는 시간이다. Sandbox 의 검증 15.8초(ADR-0025)를 더해도 30초 예산에 약 13초가 남는다. 본문 읽기와 올리기, Vercel 함수에서의 속도는 재지 않았다.
 
 ### 10.3 동시성과 멱등성
 
@@ -806,7 +844,7 @@ ADR-0011 의 요약.
 
 ## 13. 관측
 
-- **구조화 로그.** 작업자 함수와 Convex 함수가 작업 id, project id, user id, 소요 시간, 결과를 남긴다. Vercel 은 로그 드레인, Convex 는 로그 스트림(Pro 요금제)으로 앞으로 고를 관측 스택에 보낸다. 사용자 입력 필드(`title`, 챕터 `title`, 파일 이름)는 로그 전에 CR/LF 를 지운다. 챕터 `doc` 내용은 로그·breadcrumb 에 들어가지 않는다.
+- **구조화 로그.** 작업자 함수와 Convex 함수가 작업 id, project id, user id, 소요 시간, 결과를 남긴다. Vercel 은 로그 드레인, Convex 는 로그 스트림(Pro 요금제)으로 앞으로 고를 관측 스택에 보낸다. 작업자는 `apps/worker/src/log.ts` 에서만 로그를 남기고, 오류는 이름만 적는다. 메시지에는 원고나 서명 주소가 들어 있을 수 있다. 사용자 입력 필드(`title`, 챕터 `title`, 파일 이름)는 로그 전에 CR/LF 를 지운다. 챕터 `doc` 내용은 로그·breadcrumb 에 들어가지 않는다. 어긋난 인자도 로그에 남지 않게 래퍼가 검사한다(§5.2). 그러지 않는 공개 함수가 있으면 감사 테스트가 실패한다. Convex Auth 가 만든 함수는 예외로 이름을 적어 둔다.
 - **카운터와 타이머.**
   - 파이프라인: `import.duration`, `export.duration`, `epubcheck.duration`, `epubcheck.cache_hit_ratio`, `cleanup.deletions`(작업별), `files.delete_retries`, `files.delete_stuck`(10번 넘게 실패), `files.drift`(어긋남 점검)
   - 편집기: `chapter.save.stale_rate`(작가별), `autosave.queue_depth`, `idb_recovery_prompt.shown`
@@ -814,6 +852,7 @@ ADR-0011 의 요약.
   - 저장소: `files.bytes_per_project`(한도에 걸리기 전 증가 감지), Convex 데이터베이스 I/O 와 저장량, Blob 저장량과 고급 작업 수(Hobby 한도 감시), `assets.kind` 히스토그램
   - 품질: `import.warnings_by_code` 히스토그램(직렬화기 낮춤 지점 찾기), `epubcheck.errors_by_code` 히스토그램(픽스처 추가 근거)
   - 동시성: `export.superseded_rate`, `jobs.deadline_exceeded`
+  - 작업자 호출: `jobs.worker_call_failed`(시도 번호와 HTTP 상태. 답이 없으면 0), `jobs.worker_not_configured`
 - **오늘의 epubcheck 실행 수**는 프로젝트별·작가별로 `validationRuns` 와 `usageDays` 에 남는다(상한 집행용).
 - **오류 추적**은 모든 소프트 실패 경로에 붙는다(예: `legacy-2.epub` 식 가져오기 경고가 퍼지는지). 오류에는 로그 대조용 작업 id 를 넣고 챕터 내용은 넣지 않는다.
 
@@ -837,7 +876,7 @@ MVP 가 안고 가는 부채다. 어느 것도 MVP 를 막지 않지만 출시 �
 | D10 | 삭제 요청 권리 준수. | 버전 기록, 원본 `.epub`, 내보내기, 백업을 보관한다. "내 계정 삭제" 흐름은 설계되지 않았다. | 첫 개인정보 요청. 30일 소프트 삭제 정책은 해결됨(ADR-0023). 흐름 설계는 Auth 하위 프로젝트가 들어올 때. |
 | D11 | 공급망 감시. | lockfile 고정과 Renovate 는 있다. | 우리에게 영향을 주는 첫 epubcheck CVE. 업그레이드 주기는 해결됨(분기 검토). JVM CVE 대응 런북은 아직 없음. |
 | D12 | epubcheck 를 돌릴 곳. | 해결됨. Vercel Sandbox 다(ADR-0025). 멈춘 검증의 처리도 해결됨(§10.2 5단계, ADR-0021 5번). | Sandbox 의 만들기 실패나 한도 때문에 `'failed-to-run'` 이 느는 경우. |
-| D13 | 순서 바꾸기와 저장의 경합. | 해결됨. 순서 바꾸기는 mutation 하나이고 트랜잭션이 경합을 다시 돌린다. 위치 간격이 다 차면 같은 mutation 이 번호를 다시 매긴다. | 챕터가 수천 개일 때 번호를 다시 매기는 비용. |
+| D13 | 순서 바꾸기와 저장의 경합. | 해결됨. 순서 바꾸기는 mutation 하나이고 트랜잭션이 경합을 다시 돌린다. 위치 간격이 다 차면 같은 mutation 이 가까운 1 001개까지만 다시 편다(§5.1). | 다시 편 자리에도 끼울 곳이 없다는 오류. 챕터 1 000개가 소수의 한계까지 몰려야 난다. |
 | D14 | 대규모 스키마 이전 순서. | v1→v5 상승 뒤 1000 챕터 프로젝트는 첫 읽기에 모두 이전하거나(게으름) 배포 때 백그라운드로 이전해야 한다(미리). 내보내기 p95 목표는 미리 이전을 암시하지만 명시하지 않았다. | 상승 뒤 첫 성능 회귀. v2 설계 때 둘 중 하나를 고른다. |
 | D15 | 버전 기록의 데이터베이스 증가. | 단계별 보존은 개수를 묶지 바이트를 묶지 않는다. 25 KB × 보존 약 25개 × 1 000 챕터 = 프로젝트 하나에 약 625 MB 다(계산값). 정리 전에 쌓이는 자동 저장도 있다. 25 KB 챕터를 쉬지 않고 쓰면 한 시간에 약 11 MB, 1 MB 챕터면 약 450 MB 다. Starter 요금은 GB 당 월 $0.22 다. 작가당 5 GB 한도는 파일만 센다. | 첫 저장 비용 급증. 작가별 본문 바이트 한도를 그때 더한다. |
 | D16 | 소프트 삭제된 원본 `.epub` 의 보관. | 해결됨. 휴지통에 있는 동안 남고 영구 삭제 때 함께 지운다(§7.5). | 개인정보 감사. 삭제 런북(D4)에 명시. |

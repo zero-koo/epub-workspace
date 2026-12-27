@@ -48,6 +48,18 @@ export const importWarningValidator = v.object({
   location: v.optional(v.string()),
 });
 
+/** 목차 항목 하나. `depth` 는 맨 위가 0 이고, 바로 앞 항목보다 한 단계까지만 깊어진다. */
+export const tocEntryValidator = v.union(
+  v.object({
+    depth: v.number(),
+    chapterId: v.id("chapters"),
+    // 없으면 챕터 제목이다. 챕터 이름을 바꾸면 따라간다.
+    title: v.optional(v.string()),
+  }),
+  // 하위 항목을 묶기만 하는 제목.
+  v.object({ depth: v.number(), title: v.string() }),
+);
+
 export default defineSchema({
   // Convex Auth 의 createUser 가 만든다. 이메일 같은 인증 정보는 복사하지 않는다(ADR-0022).
   users: defineTable({}),
@@ -83,6 +95,12 @@ export default defineSchema({
     isDraft: v.boolean(),
   }).index("by_project_and_position", ["projectId", "position"]),
 
+  // 가져온 책의 목차. 없으면 챕터 제목으로 만든다. 영구 삭제 말고 다루는 곳은 lib/toc.ts 하나다.
+  tocs: defineTable({
+    projectId: v.id("projects"),
+    entries: v.array(tocEntryValidator),
+  }).index("by_project", ["projectId"]),
+
   chapterVersions: defineTable({
     projectId: v.id("projects"),
     chapterId: v.id("chapters"),
@@ -103,7 +121,8 @@ export default defineSchema({
   })
     .index("by_chapter_and_version", ["chapterId", "version"])
     .index("by_project_and_superseded_at", ["projectId", "supersededAt"])
-    .index("by_source_and_superseded_at", ["source", "supersededAt"]),
+    .index("by_source_and_superseded_at", ["source", "supersededAt"])
+    .index("by_chapter_and_source_and_superseded_at", ["chapterId", "source", "supersededAt"]),
 
   // 고치지 않고 새로 만든다.
   chapterBodies: defineTable({
@@ -173,7 +192,11 @@ export default defineSchema({
       }),
       v.object({ status: v.literal("done"), finishedAt: v.number() }),
       v.object({ status: v.literal("failed"), finishedAt: v.number(), error: v.string() }),
-      v.object({ status: v.literal("duplicate"), duplicateOf: v.id("imports") }),
+      v.object({
+        status: v.literal("duplicate"),
+        finishedAt: v.number(),
+        duplicateOf: v.id("imports"),
+      }),
     ),
     warnings: v.array(importWarningValidator),
     omittedWarnings: v.number(),

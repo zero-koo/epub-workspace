@@ -3,6 +3,7 @@ import {
   type ChapterDoc,
   ChapterError,
   type ChapterNode,
+  migrateChapter,
   parseChapter,
 } from "@epub/chapter";
 import { ConvexError } from "convex/values";
@@ -21,7 +22,7 @@ type CheckedBody = Pick<Doc<"chapterBodies">, "doc"> &
 
 /** 챕터 문서가 아니면 `ChapterError` 의 코드와 자리를 담은 `ConvexError` 를 던진다. 이미지가 있는지는 `findImages` 가 본다. */
 export function checkBody(json: string): CheckedBody {
-  const chapter = parse(json);
+  const chapter = reportingChapterError(() => parseChapter(json));
   const { text, imageSources } = readNodes(chapter);
   return {
     doc: JSON.stringify(chapter),
@@ -31,9 +32,32 @@ export function checkBody(json: string): CheckedBody {
   };
 }
 
-function parse(json: string): ChapterDoc {
+/** 저장된 본문을 지금 버전의 챕터 문서로 옮긴다. 모양은 `checkBody` 가 본다. */
+export function migrateBody({
+  doc,
+  docSchemaVersion,
+}: Pick<CheckedBody, "doc" | "docSchemaVersion">): string {
+  return docSchemaVersion === CHAPTER_SCHEMA_VERSION
+    ? doc
+    : reportingChapterError(() =>
+        JSON.stringify(migrateChapter(JSON.parse(doc), docSchemaVersion)),
+      );
+}
+
+/** `sources` 의 이미지를 빈 문단으로 바꾼다. 캡션은 그 문단의 글로 남는다. `doc` 은 검사를 통과한 문서다. */
+export function dropImages(doc: string, sources: ReadonlySet<string>): string {
+  return JSON.stringify(
+    JSON.parse(doc, (_, node) =>
+      node?.type === "image" && sources.has(node.attrs?.src)
+        ? { type: "paragraph", ...(node.content && { content: node.content }) }
+        : node,
+    ),
+  );
+}
+
+function reportingChapterError<Result>(read: () => Result): Result {
   try {
-    return parseChapter(json);
+    return read();
   } catch (error) {
     if (error instanceof ChapterError) {
       // biome-ignore lint/style/useErrorCause: ConvexError 는 cause 를 받지 않는다

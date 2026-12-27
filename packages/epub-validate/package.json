@@ -5,18 +5,24 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./sandbox": "./src/sandbox.ts",
     "./testing": "./src/testing.ts"
   },
   "scripts": {
     "build": "tsc -b",
+    "snapshot": "node --import ./scripts/resolve-ts.ts scripts/create-snapshot.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "toolchain": "node scripts/install-toolchain.ts",
-    "typecheck": "tsc --noEmit -p ."
+    "typecheck": "tsc --noEmit -p .",
+    "verify-sandbox": "node --import ./scripts/resolve-ts.ts scripts/verify-sandbox.ts"
   },
   "devDependencies": {
     "@types/node": "24.0.0",
     "typescript": "7.1.2",
     "vitest": "4.1.12"
+  },
+  "dependencies": {
+    "@vercel/sandbox": "5.4.1"
   }
 }

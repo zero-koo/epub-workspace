@@ -22,6 +22,8 @@ Convex functions read these variables from the deployment, not from a local file
 | `BLOB_READ_WRITE_TOKEN` | Read-write token of the private Vercel Blob store |
 | `FILE_DELETION_PAUSED` | Any value stops deleting files from Blob while a backup is restored. Remove the variable to resume |
 | `SITE_URL` | Origin of the editor, such as `http://localhost:5173`. Google sign-in returns only there. Include `http://` or `https://` and no path, or every auth function fails |
+| `WORKER_SECRET` | Shared secret that the worker checks before it accepts a job |
+| `WORKER_URL` | Address of the worker, such as `https://worker.example.com`. Without both `WORKER_*` variables, every import and export fails with `worker-not-configured` |
 
 Google sign-in needs `SITE_URL` and both `AUTH_GOOGLE_*` variables. In the Google Cloud console, create an OAuth client of type **Web application** and add `<HTTP Actions URL>/oauth/google/callback` as an authorized redirect URI. `pnpm exec convex env get CONVEX_SITE_URL` or the deployment's settings page shows the HTTP Actions URL. After you set the `AUTH_GOOGLE_*` variables for the first time, push the functions again. Until then, sign-in sends the browser to Google with `client_id=not-set`. After that push, you can change the two variables but not remove them. Do not commit `_generated/` from a deployment that has these variables, because their types differ there.
 
@@ -31,7 +33,7 @@ A push to `main` starts a Vercel Production build. That build runs `packages/bac
 
 Do these steps once, before the first Production build:
 
-1. In the Convex dashboard, open the production deployment and set `SITE_URL`, `AUTH_GOOGLE_CLIENT_ID`, `AUTH_GOOGLE_CLIENT_SECRET` and `BLOB_READ_WRITE_TOKEN`. The Blob token must be the one of the production store. Do not set `FILE_DELETION_PAUSED`. Add the production deployment's `<HTTP Actions URL>/oauth/google/callback` to the Google OAuth client.
+1. In the Convex dashboard, open the production deployment and set `SITE_URL`, `AUTH_GOOGLE_CLIENT_ID`, `AUTH_GOOGLE_CLIENT_SECRET`, `BLOB_READ_WRITE_TOKEN`, `WORKER_URL` and `WORKER_SECRET`. The Blob token must be the one of the production store. Do not set `FILE_DELETION_PAUSED`. Add the production deployment's `<HTTP Actions URL>/oauth/google/callback` to the Google OAuth client.
 2. In the settings of the same deployment, generate a production deploy key. It starts with `prod:`.
 3. In the Vercel project, add the key as `CONVEX_DEPLOY_KEY`. Select the **Production** environment only and mark the variable as sensitive.
 4. In the same settings, keep access to system environment variables enabled. The build reads `VERCEL_ENV` and fails without it.
@@ -40,6 +42,32 @@ Do these steps once, before the first Production build:
 To roll back, revert the commit on `main` and push. The new build restores both the app and the functions. Vercel Instant Rollback does not rebuild, so it restores the app but leaves the Convex functions as they are. It also stops new builds from taking over the production domain. After one, promote the build of the revert, or later pushes update Convex but not the live app. Redeploying an old Production build does rebuild, so it also pushes the functions of that commit. Promoting a Preview build does the same with the functions of its branch. None of these restore data, and Convex rejects a push whose schema does not match the stored documents.
 
 To try the build without deploying, run `VERCEL_ENV=preview sh packages/backend/scripts/vercel-build.sh`.
+
+## Worker deploy
+
+The worker (`apps/worker`) opens untrusted EPUB files, so it runs in its own Vercel projects, without a Convex deploy key and without a Blob store (ADR-0021).
+
+| | Vercel project | Convex deployment | How it deploys |
+|---|---|---|---|
+| Production | `epub-worker` | production | A push to `main` that changes the worker or a package it depends on |
+| Development | `epub-worker-dev` | development | By hand, with the command below |
+
+Deploy the development worker from the repo root. This deploys your working tree, not a commit:
+
+```sh
+npx vercel deploy --prod -p epub-worker-dev --scope zerokoos-projects
+```
+
+`--prod` is correct here. It is the production environment of the development project.
+
+Each project has two variables, in its **Production** environment only:
+
+| Variable | What it is |
+|---|---|
+| `WORKER_SECRET` | Shared secret with Convex. Mark it as sensitive. Use a different value in each project |
+| `CONVEX_URL` | Cloud URL of the Convex deployment that this worker serves. The worker rejects jobs from any other |
+
+The matching Convex deployment has the same `WORKER_SECRET`, and `WORKER_URL` with the address of the worker. To replace the secret, set the new value in both places and deploy the worker again, because a deployment keeps the values it was built with. For production, run `npx vercel redeploy epub-worker.vercel.app --scope zerokoos-projects`. Jobs that start in between fail.
 
 ## Project layout
 
@@ -50,6 +78,7 @@ To try the build without deploying, run `VERCEL_ENV=preview sh packages/backend/
 - `packages/svg-sanitize` — removes scripts and external references from an SVG (`sanitizeSvg`)
 - `packages/xml` — XML parsing and writing with one implementation for Node and one for the browser
 - `fixtures` — sample books, their licences, and the round-trip tests
+- `apps/worker` — Vercel function that Convex calls to import and export books
 - `apps/editor` — TanStack Start frontend (Phase 4)
 
 ## Docs

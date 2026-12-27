@@ -4,7 +4,8 @@
  * 모든 공개 함수를 소유자, 남, 로그아웃한 사람으로 부른다(ADR-0019). RLS 대신 `getOwned` 를 빠뜨린 함수를 잡는다.
  *
  * 공개 함수를 새로 만들면 `matrix` 에 줄을 더한다. 어느 인자가 id 인지는 함수의 검사기에서 읽는다. 본문 안의 이미지처럼
- * `v.string()` 에 든 id 는 보이지 않으므로 그 함수의 테스트가 따로 확인한다.
+ * `v.string()` 에 든 id 는 보이지 않으므로 그 함수의 테스트가 따로 확인한다. 작업자가 부르는 함수는
+ * `job-access.test.ts` 가 본다.
  */
 
 import {
@@ -13,12 +14,12 @@ import {
   getFunctionName,
   makeFunctionReference,
 } from "convex/server";
-import { ConvexError, type ValidatorJSON } from "convex/values";
+import { ConvexError, type GenericValidator } from "convex/values";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../convex/_generated/api.js";
 import type { Doc, Id } from "../convex/_generated/dataModel.js";
 import schema from "../convex/schema.js";
-import { backendFiles, publicFunctions } from "./audit.js";
+import { backendFiles, declaredArgs, isJobFunction, publicFunctions } from "./audit.js";
 import { unwrappedFunctions } from "./audit-exceptions.js";
 import { seedBook, twoAuthors } from "./fixtures.js";
 import { memoryBlob } from "./memoryBlob.js";
@@ -80,6 +81,23 @@ const matrix: readonly Row[] = [
   row(api.chapters.rename, ({ chapters }) => ({ chapterId: chapters, title: "고친 제목" })),
   row(api.chapters.setDraft, ({ chapters }) => ({ chapterId: chapters, isDraft: true })),
   row(api.chapters.remove, ({ chapters }) => ({ chapterId: chapters })),
+
+  row(api.chapterOps.move, ({ chapters }) => ({ chapterId: chapters, after: chapters })),
+  row(api.chapterOps.listVersions, ({ chapters }) => ({
+    chapterId: chapters,
+    paginationOpts: { numItems: 10, cursor: null },
+  })),
+  row(api.chapterOps.getVersionBody, ({ chapterVersions }) => ({ versionId: chapterVersions })),
+  row(api.chapterOps.restore, ({ chapterVersions }) => ({
+    versionId: chapterVersions,
+    baseVersion: 1,
+  })),
+  row(
+    api.chapterOps.restore,
+    ({ chapterVersions }) => ({ versionId: chapterVersions, baseVersion: 0 }),
+    { note: "오래된 저장" },
+  ),
+  row(api.chapterOps.restoreAsNew, ({ chapterVersions }) => ({ versionId: chapterVersions })),
 
   row(api.assets.requestUploads, ({ projects }) => ({
     projectId: projects,
@@ -181,8 +199,8 @@ interface Slot {
 }
 
 /** 검사기에서 id 자리를 모두 찾는다. `value` 가 비워 둔 자리나 볼 수 없는 자리가 있으면 예외다. */
-function idSlots(type: ValidatorJSON, value: unknown, path: Path = []): Slot[] {
-  switch (type.type) {
+function idSlots(type: GenericValidator, value: unknown, path: Path = []): Slot[] {
+  switch (type.kind) {
     case "id":
       if (typeof value !== "string") {
         throw new Error(`id 를 넣지 않은 인자: ${path.join(".")}`);
@@ -190,17 +208,17 @@ function idSlots(type: ValidatorJSON, value: unknown, path: Path = []): Slot[] {
       return [{ table: type.tableName, path }];
     case "array": {
       const items: unknown[] = Array.isArray(value) && value.length > 0 ? value : [undefined];
-      return items.flatMap((item, index) => idSlots(type.value, item, [...path, index]));
+      return items.flatMap((item, index) => idSlots(type.element, item, [...path, index]));
     }
     case "union":
-      return type.value.flatMap((member) => idSlots(member, value, path));
+      return type.members.flatMap((member: GenericValidator) => idSlots(member, value, path));
     case "object":
-      return Object.entries(type.value).flatMap(([field, { fieldType }]) =>
+      return Object.entries<GenericValidator>(type.fields).flatMap(([field, fieldType]) =>
         idSlots(fieldType, (value as DefaultFunctionArgs | undefined)?.[field], [...path, field]),
       );
     case "any":
     case "record":
-      throw new Error(`id 가 숨을 수 있는 ${type.type} 인자: ${path.join(".")}`);
+      throw new Error(`id 가 숨을 수 있는 ${type.kind} 인자: ${path.join(".")}`);
     default:
       return [];
   }
@@ -222,11 +240,10 @@ const backend = await backendFiles();
 interface Definition {
   isQuery?: true;
   isAction?: true;
-  exportArgs: () => string;
 }
 
 /** 실제로 배포되는 함수의 정의. */
-function definitionOf({ name }: Row): Definition {
+function definitionOf({ name }: Pick<Row, "name">): Definition {
   const [path, exported] = name.split(":") as [string, string];
   return backend.find((file) => file.path === `${path}.ts`)?.module[exported] as Definition;
 }
@@ -255,7 +272,7 @@ async function call(
 /** 자리는 어느 책으로 채워도 같으므로, 문서마다 이름만 든 책으로 찾는다. */
 const anyShelf = new Proxy({}, { get: (_, name) => name }) as Shelf;
 const slotsOf = (target: Row) =>
-  idSlots(JSON.parse(definitionOf(target).exportArgs()), target.args(anyShelf));
+  idSlots(declaredArgs(definitionOf(target))!, target.args(anyShelf));
 
 /** `own` 으로 채운 인자에서 id 를 하나씩, 마지막에는 모두 `other` 의 것으로 바꾼다. */
 function swapped(target: Row, own: Shelf, other: Shelf) {
@@ -290,7 +307,9 @@ describe("공개 함수의 거부 매트릭스", () => {
   it("이름을 적은 예외 말고는 공개 함수가 모두 있다", () => {
     const guarded = backend
       .flatMap(publicFunctions)
-      .filter((name) => !unwrappedFunctions.includes(name));
+      .filter(
+        (name) => !(unwrappedFunctions.includes(name) || isJobFunction(definitionOf({ name }))),
+      );
 
     expect(new Set(matrix.map(({ name }) => name))).toEqual(new Set(guarded));
   });
@@ -310,6 +329,24 @@ describe("공개 함수의 거부 매트릭스", () => {
     const before = await everything(world);
 
     expect(await call(target, loggedOut, args)).toEqual({ error: { code: "unauthenticated" } });
+    expect(await everything(world)).toEqual(before);
+  });
+
+  it.each(matrix)("$title 은 어긋난 인자를 오류에 담지 않고 거절한다", async (target) => {
+    const world = await setUp();
+    const { author, seed } = world;
+    const args = target.args(await seed(author.id, target.accepts));
+    const secret = "새면 안 되는 원고";
+    // 모르는 필드를 더하거나, 필드마다 모양이 다른 값을 넣는다.
+    const calls = [
+      { ...args, unknown: secret },
+      ...Object.keys(args).map((field) => ({ ...args, [field]: { secret } })),
+    ];
+    const before = await everything(world);
+
+    expect(await callEach(target, author.as, calls)).toEqual(
+      calls.map((given) => ({ args: given, error: { code: "invalid-arguments" } })),
+    );
     expect(await everything(world)).toEqual(before);
   });
 
