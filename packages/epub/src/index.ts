@@ -4,6 +4,7 @@ export { BuildError, type BuildErrorCode } from "./epub-build/error.js";
 export { ZipError, type ZipErrorCode } from "./epub-zip/error.js";
 export { readZip } from "./epub-zip/read.js";
 export { type EpubFile, writeEpubZip } from "./epub-zip/write.js";
+export { type FlatTocEntry, flattenToc, nestToc } from "./flatToc.js";
 export { type HrefTarget, relativeHref, resolveHref } from "./href.js";
 export { readToc, type SpineChapter, type TocSource, type TocWarning } from "./nav/reader.js";
 export type { NonEmpty, Toc, TocEntry, TocHeading, TocLink, TocTarget } from "./nav/toc.js";
