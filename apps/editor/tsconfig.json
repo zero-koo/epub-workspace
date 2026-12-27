@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "types": ["node", "vite/client"],
+    "jsx": "react-jsx",
+    "emitDeclarationOnly": true,
+    "allowImportingTsExtensions": true,
+    "rootDir": "../..",
+    "outDir": "dist/types"
+  },
+  "include": ["src/**/*", "e2e/**/*", "scripts/**/*", "tests/**/*", "*.ts", "../../vercel.ts"]
+}

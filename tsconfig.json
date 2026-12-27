@@ -1,6 +1,7 @@
 {
   "files": [],
   "references": [
+    { "path": "./apps/editor" },
     { "path": "./apps/worker" },
     { "path": "./fixtures" },
     { "path": "./packages/backend" },

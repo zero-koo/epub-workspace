@@ -17,8 +17,8 @@ case "${VERCEL_ENV:-}" in
         exit 1
         ;;
     esac
-    # 앱 빌드가 실패하면 함수도 배포하지 않는다.
-    pnpm exec convex deploy --cmd "pnpm -w run build"
+    # 앱 빌드가 실패하면 함수도 배포하지 않는다. 화면이 붙을 주소는 배포 키에서 나온다.
+    pnpm exec convex deploy --cmd "pnpm -w run build" --cmd-url-env-var-name VITE_CONVEX_URL
     ;;
   preview | development)
     echo "Convex 에 배포하지 않습니다. VERCEL_ENV 가 production 이 아니라 $VERCEL_ENV 입니다."
@@ -30,9 +30,3 @@ case "${VERCEL_ENV:-}" in
     exit 1
     ;;
 esac
-
-# Vercel 은 출력 폴더가 없거나 비어 있으면 빌드를 실패시킨다. 편집기 앱이 생기면(Phase 4) 하는 일이 없으니 지운다.
-if [ ! -f ../../apps/editor/package.json ]; then
-  mkdir -p ../../apps/editor/.output
-  printf 'User-agent: *\nDisallow: /\n' > ../../apps/editor/.output/robots.txt
-fi
