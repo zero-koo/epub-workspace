@@ -20,7 +20,7 @@ export type Piece = TextPiece | "break";
 
 /** 읽기가 붙을 글자인가. 지키는 공백도 글자다. */
 export const isRubyBase = ({ text, keepsWhitespace }: TextPiece) =>
-  text !== "" && (keepsWhitespace || !isBlank(text));
+  keepsWhitespace || !isBlank(text);
 
 /** 버려도 되는 조각뿐인가. 태그 사이의 들여쓰기가 그렇다. 읽기가 붙은 공백을 버리면 읽기도 사라진다. */
 export const isInvisible = (pieces: readonly Piece[]) =>

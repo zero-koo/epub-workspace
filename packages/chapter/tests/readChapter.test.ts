@@ -237,6 +237,12 @@ describe("루비", () => {
     expect(contentOf(`<p>${body}</p>`)).toStrictEqual([paragraph(...content)]);
   });
 
+  it("빈 루비가 앞뒤의 글자를 가르지 않는다", () => {
+    expect(
+      contentOf('<p style="white-space: pre-wrap">가<ruby style="font-style: italic"/>나</p>'),
+    ).toStrictEqual([paragraph(text("가나"))]);
+  });
+
   it("읽기 안의 루비는 글자 뒤에 읽기를 한 번 적는다", () => {
     const inner = "<ruby><b>가</b>나<rt>다</rt></ruby>";
     expect(

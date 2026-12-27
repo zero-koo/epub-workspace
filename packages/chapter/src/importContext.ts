@@ -133,6 +133,9 @@ export function release(blocks: readonly Block[], { chapter, flow }: Context): v
 const MAX_MARK_SIZE = 4 * MAX_BYTES;
 
 export function addText(text: string, context: Context): void {
+  if (text === "") {
+    return;
+  }
   const { chapter, flow, marks, keepsWhitespace, ruby } = context;
   const last = flow.pieces.at(-1);
   if (last === undefined || last === "break" || last.marks !== marks || last.ruby !== ruby) {
