@@ -176,12 +176,11 @@ export interface SwitchFieldProps {
   hint?: ReactNode;
   isOn: boolean;
   onChange: (isOn: boolean) => void;
-  isDisabled?: boolean;
 }
 
-export function SwitchField({ label, hint, isOn, onChange, isDisabled = false }: SwitchFieldProps) {
+export function SwitchField({ label, hint, isOn, onChange }: SwitchFieldProps) {
   return (
-    <Field.Root className="flex items-start justify-between gap-4" disabled={isDisabled}>
+    <Field.Root className="flex items-start justify-between gap-4">
       <div className="flex flex-col gap-1">
         <Field.Label className="font-medium" nativeLabel={false} render={<span />}>
           {label}
@@ -190,10 +189,10 @@ export function SwitchField({ label, hint, isOn, onChange, isDisabled = false }:
       </div>
       <BaseSwitch.Root
         checked={isOn}
-        className="flex h-5 w-9 shrink-0 items-center rounded-full border border-control bg-bg px-0.5 data-checked:border-primary data-checked:bg-primary data-disabled:opacity-50"
+        className="flex h-5 w-9 shrink-0 items-center rounded-full border border-control bg-bg px-0.5 data-checked:border-primary data-checked:bg-primary"
         onCheckedChange={onChange}
       >
-        <BaseSwitch.Thumb className="size-3.5 rounded-full bg-control transition-transform duration-150 data-checked:translate-x-4 data-checked:bg-on-primary" />
+        <BaseSwitch.Thumb className="size-3.5 rounded-full bg-control data-checked:translate-x-4 data-checked:bg-on-primary" />
       </BaseSwitch.Root>
     </Field.Root>
   );

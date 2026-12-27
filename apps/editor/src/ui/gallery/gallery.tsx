@@ -32,6 +32,11 @@ const LANGUAGES = [
 
 const nothing = () => undefined;
 
+const failLater = async () => {
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  throw new Error("보이면 안 되는 글");
+};
+
 export function Gallery() {
   return (
     <main className="mx-auto flex max-w-180 flex-col gap-8 p-6">
@@ -69,6 +74,7 @@ export function Gallery() {
           <Skeleton className="h-4 w-60" />
         </div>
         <ProgressBar label="올리는 중" ratio={0.42} />
+        <ProgressBar label="읽는 중" ratio={null} />
       </Section>
       <Windows />
       <Menus />
@@ -152,7 +158,7 @@ function Fields() {
   );
 }
 
-type OpenWindow = "dialog" | "form" | "drawer" | "confirm" | "vanishing";
+type OpenWindow = "dialog" | "form" | "drawer" | "confirm" | "failing" | "vanishing";
 
 function Windows() {
   const [open, setOpen] = useState<OpenWindow | null>(null);
@@ -169,6 +175,7 @@ function Windows() {
         <Button onClick={() => setOpen("form")}>고치는 창</Button>
         <Button onClick={() => setOpen("drawer")}>서랍</Button>
         <Button onClick={() => setOpen("confirm")}>다시 묻는 창</Button>
+        <Button onClick={() => setOpen("failing")}>실패하는 창</Button>
         {isVanished ? null : <Button onClick={() => setOpen("vanishing")}>사라지는 버튼</Button>}
       </div>
       <Dialog
@@ -218,6 +225,13 @@ function Windows() {
         onConfirm={() => setIsVanished(true)}
         open={open === "vanishing"}
         title="이 창을 연 버튼을 지울까요?"
+      />
+      <ConfirmDialog
+        confirmLabel="지우기"
+        onClose={close}
+        onConfirm={failLater}
+        open={open === "failing"}
+        title="끝내 실패하는 일을 할까요?"
       />
     </Section>
   );

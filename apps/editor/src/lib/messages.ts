@@ -18,7 +18,7 @@ type SharedJobError = Exclude<JobError, ReportedError | ExportError>;
 
 /** 바로 답이 오는 오류의 코드. 던지는 것과 파일마다 답으로 주는 것이 있다. */
 export type ErrorCode = PublicErrorCode | RegistrationError;
-export type ImportFailure = ReportedError | SharedJobError;
+export type ImportFailure = ReportedError | SharedJobError | "worker-failed";
 export type ExportFailure = ExportError | SharedJobError;
 
 /** 코드와 함께 오는 값. 책 정보의 칸 이름과 없어진 이미지다. */
@@ -39,6 +39,10 @@ const BAD_IMAGE_SIZE =
 const TOO_MANY_FILES = "한 번에 50개까지 올릴 수 있습니다.";
 const QUOTA_EXCEEDED =
   "저장 공간 5 GB를 다 썼습니다. 쓰지 않는 책을 휴지통에서 영구 삭제하면 공간이 생깁니다.";
+
+const MISSING_TITLE = "책 제목이 없습니다.";
+const MISSING_LANGUAGE = "책의 언어가 없습니다.";
+const NOTHING_TO_EXPORT = "책에 넣을 챕터가 없습니다. 초안을 포함하거나 초안 표시를 지워 주세요.";
 
 const CHAPTER_ERRORS: Record<ChapterErrorCode, Message> = {
   "body-too-large": CHAPTER_TOO_LONG,
@@ -93,9 +97,9 @@ const ERRORS: Record<ErrorCode, Message> = {
     imageCount === undefined
       ? "이미지가 지워져 저장할 수 없습니다."
       : `이미지 ${imageCount}장이 지워져 저장할 수 없습니다.`,
-  "missing-title": "책 제목이 없습니다.",
-  "missing-language": "책의 언어가 없습니다.",
-  "no-chapters": "책에 넣을 챕터가 없습니다. 초안을 포함하거나 초안 표시를 지워 주세요.",
+  "missing-title": MISSING_TITLE,
+  "missing-language": MISSING_LANGUAGE,
+  "no-chapters": NOTHING_TO_EXPORT,
   "export-too-large": "책이 너무 커서 내보낼 수 없습니다. 챕터 제목과 책 정보를 줄여 주세요.",
   "export-limit-reached": () =>
     `오늘은 더 내보낼 수 없습니다. 하루 30번까지이고 ${resetTime()}에 다시 셉니다.`,
@@ -145,6 +149,7 @@ const IMPORT_FAILURES: Record<ImportFailure, string> = {
   "deadline-exceeded": IMPORT_FAILED,
   "worker-unreachable": IMPORT_FAILED,
   "worker-never-claimed": IMPORT_FAILED,
+  "worker-failed": IMPORT_FAILED,
   "internal-error": IMPORT_FAILED,
   "worker-not-configured": "지금은 가져올 수 없습니다.",
   // 내보내기에서만 나온다.
@@ -155,9 +160,9 @@ const BOOK_CHANGED = "내보내는 동안 책이 바뀌었습니다. 다시 내�
 const EXPORT_FAILED = "내보내지 못했습니다. 잠시 뒤에 다시 시도해 주세요.";
 
 const EXPORT_FAILURES: Record<ExportFailure, string> = {
-  "missing-title": "책 제목이 없습니다.",
-  "missing-language": "책의 언어가 없습니다.",
-  "no-chapters": "책에 넣을 챕터가 없습니다. 초안을 포함하거나 초안 표시를 지워 주세요.",
+  "missing-title": MISSING_TITLE,
+  "missing-language": MISSING_LANGUAGE,
+  "no-chapters": NOTHING_TO_EXPORT,
   "file-quota-exceeded": QUOTA_EXCEEDED,
   "invalid-language": "책의 언어가 올바르지 않습니다.",
   "missing-chapter": BOOK_CHANGED,
@@ -206,8 +211,8 @@ export function errorMessage(error: unknown): string {
 }
 
 /** 답이나 저장 상태로 온 코드의 문구. */
-export function codeMessage(code: string, details: ErrorDetails = {}): string {
-  const message = isIn(ERRORS, code) ? ERRORS[code] : UNKNOWN_ERROR;
+export function codeMessage(code: ErrorCode, details: ErrorDetails = {}): string {
+  const message = ERRORS[code];
   return typeof message === "string" ? message : message(details);
 }
 

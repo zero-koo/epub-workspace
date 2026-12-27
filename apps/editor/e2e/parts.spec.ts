@@ -88,6 +88,22 @@ test.describe("큰 창과 서랍", () => {
     });
   }
 
+  test("다시 묻는 창은 제목으로 초점이 가고, 하는 동안 닫히지 않고, 실패하면 이유를 남긴다", async ({
+    page,
+  }) => {
+    await button(page, "실패하는 창").click();
+    const asking = page.getByRole("alertdialog");
+    await expect(asking.getByRole("heading")).toBeFocused();
+    await button(page, "지우기").click();
+    await page.keyboard.press("Escape");
+    await expect(asking.getByRole("alert")).toHaveText(
+      "문제가 생겼습니다. 잠시 뒤에 다시 시도해 주세요.",
+    );
+    await page.keyboard.press("Escape");
+    await expect(asking).toHaveCount(0);
+    await expect(button(page, "실패하는 창")).toBeFocused();
+  });
+
   test("연 버튼이 없어졌으면 화면의 제목으로 간다", async ({ page }) => {
     await button(page, "큰 창").click();
     await page.keyboard.press("Escape");

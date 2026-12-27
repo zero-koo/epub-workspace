@@ -16,7 +16,7 @@ const FrameDemo =
 
 /** 부품 모음. 개발할 때만 열린다. `?view=writing` 은 집필 화면의 틀이다. */
 export const Route = createFileRoute("/dev/parts")({
-  staticData: { isPublic: HAS_PARTS, hasOwnSkipLinks: true },
+  staticData: { isPublic: HAS_PARTS },
   validateSearch: ({ view }): { view?: "writing" } => (view === "writing" ? { view } : {}),
   beforeLoad: () => {
     if (!HAS_PARTS) {

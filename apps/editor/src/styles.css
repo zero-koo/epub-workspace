@@ -76,6 +76,13 @@
     line-height: var(--text-ui--line-height);
   }
 
+  /* 집필 화면은 창을 꼭 채운다. 위에 「로그인이 풀렸습니다」 배너가 뜨면 그만큼 줄어 아래의 상태 줄이 밀려나지 않는다. */
+  body:has(> [data-fills-window]) {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+  }
+
   :focus-visible {
     outline: 2px solid var(--color-focus);
     outline-offset: 2px;

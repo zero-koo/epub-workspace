@@ -3,7 +3,7 @@ import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import { type ErrorComponentProps, Navigate } from "@tanstack/react-router";
 import { errorCode } from "../../lib/messages.js";
 import { lastChapterOf } from "../../lib/settings.js";
-import { Failure, NotFound } from "../../ui/states.js";
+import { Failure, Loading, NotFound, Skeleton } from "../../ui/states.js";
 import { Writing } from "./index.js";
 import { useKeptQuery } from "./keptQuery.js";
 
@@ -11,7 +11,17 @@ import { useKeptQuery } from "./keptQuery.js";
 export function OpenBook({ projectId }: { projectId: Id<"projects"> }) {
   const chapters = useKeptQuery(api.chapters.list, { projectId });
   if (chapters === undefined) {
-    return null;
+    return (
+      <main className="p-6">
+        <Loading label="책을 여는 중">
+          <div className="flex flex-col gap-4">
+            <Skeleton className="h-8 w-60" />
+            <Skeleton className="h-4 w-full max-w-140" />
+            <Skeleton className="h-4 w-full max-w-140" />
+          </div>
+        </Loading>
+      </main>
+    );
   }
   const lastId = lastChapterOf(projectId);
   const chapter = chapters.find(({ _id }) => _id === lastId) ?? chapters[0];
@@ -29,7 +39,9 @@ export function OpenBook({ projectId }: { projectId: Id<"projects"> }) {
 
 /** 책의 주소에서 난 오류. 없는 책과 못 불러온 책을 나눈다. */
 export function BookError({ error, reset }: ErrorComponentProps) {
-  return errorCode(error) === "not-found" ? (
+  const code = errorCode(error);
+  // 모양이 틀린 주소는 `invalid-arguments` 로 온다.
+  return code === "not-found" || code === "invalid-arguments" ? (
     <NotFound />
   ) : (
     <main>

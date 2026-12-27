@@ -4,7 +4,6 @@ import { Writing } from "../features/writing/index.js";
 import { BookError } from "../features/writing/openBook.js";
 
 export const Route = createFileRoute("/books/$projectId/chapters/$chapterId")({
-  staticData: { hasOwnSkipLinks: true },
   validateSearch: ({ at }): { at?: string } => (typeof at === "string" ? { at } : {}),
   component: WritingRoute,
   errorComponent: BookError,

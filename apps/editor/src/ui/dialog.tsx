@@ -158,6 +158,7 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   const [step, setStep] = useState<"asking" | "working" | { failed: string }>("asking");
   const { popupRef, finalFocus } = useReturnFocus(open);
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const isWorking = step === "working";
 
   const close = () => {
@@ -195,9 +196,16 @@ export function ConfirmDialog({
           className={`${POPUP} ${CENTERED} w-100 gap-2 overflow-y-auto p-6`}
           data-window=""
           finalFocus={finalFocus}
+          initialFocus={titleRef}
           ref={popupRef}
         >
-          <BaseAlertDialog.Title className="font-semibold">{title}</BaseAlertDialog.Title>
+          <BaseAlertDialog.Title
+            className="font-semibold outline-none"
+            ref={titleRef}
+            tabIndex={-1}
+          >
+            {title}
+          </BaseAlertDialog.Title>
           {description !== undefined && (
             <BaseAlertDialog.Description className="text-muted">
               {description}

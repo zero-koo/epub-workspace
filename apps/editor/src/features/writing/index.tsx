@@ -1,6 +1,7 @@
 import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import type { ChapterDoc } from "@epub/chapter";
+import { useRouter } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { MANUSCRIPT_FONT, rememberChapter, useSetting } from "../../lib/settings.js";
 import { ShortcutsDialog } from "../../ui/shortcutsDialog.js";
@@ -33,6 +34,7 @@ export interface WritingProps {
 
 /** 집필 화면(docs/SCREENS.md §9). */
 export function Writing({ projectId, chapterId, at }: WritingProps) {
+  const router = useRouter();
   const project = useKeptQuery(api.projects.get, { projectId });
   const [window, setWindow] = useState<WritingWindow | null>(null);
   const [side, setSide] = useState<SidePanel | null>(null);
@@ -46,10 +48,10 @@ export function Writing({ projectId, chapterId, at }: WritingProps) {
   useEffect(() => {
     if (chapterId !== null) {
       rememberChapter(projectId, chapterId);
-      // 좁은 창의 서랍에서 챕터를 고르면 서랍을 닫는다.
-      setWindow(null);
     }
   }, [projectId, chapterId]);
+  // 좁은 창의 서랍에서 챕터를 고르면 서랍을 닫는다. 이미 열린 챕터를 골라 주소가 그대로여도 온다.
+  useEffect(() => router.subscribe("onBeforeNavigate", () => setWindow(null)), [router]);
 
   return (
     <>
@@ -78,6 +80,7 @@ export function Writing({ projectId, chapterId, at }: WritingProps) {
         onWindow={setWindow}
         preview={
           <Preview
+            chapterId={chapterId ?? ""}
             doc={EMPTY_DOC}
             imageUrls={NO_IMAGES}
             language={project?.language ?? "ko"}
@@ -134,7 +137,8 @@ function useManuscriptFont(): void {
   const [font] = useSetting(MANUSCRIPT_FONT);
   useEffect(() => {
     if (font === "serif") {
-      void import("@fontsource-variable/noto-serif-kr/index.css");
+      // 받지 못하면 기기의 명조로 보인다.
+      import("@fontsource-variable/noto-serif-kr/index.css").catch(() => undefined);
     }
   }, [font]);
 }

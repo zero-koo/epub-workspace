@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import type { BookSession } from "../../contracts.js";
 import type { WritingWindow } from "./windows.js";
 
-interface OpenBook {
+interface OpenSession {
   book: BookSession;
   /** 이 기기에 글을 남길 수 있다. */
   hasLocalBackup: boolean;
@@ -13,7 +13,7 @@ interface OpenBook {
 export function useBookSession(
   projectId: Id<"projects">,
   openWindow: (window: WritingWindow) => void,
-): OpenBook {
+): OpenSession {
   const [hasLocalBackup, setHasLocalBackup] = useState(true);
   const book = useMemo<BookSession>(
     () => ({

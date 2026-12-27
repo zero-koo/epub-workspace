@@ -13,5 +13,7 @@ test("배포하는 빌드에는 부품 모음이 없다", async () => {
   );
 
   expect(contents.some((script) => script.includes("본문으로 건너뛰기"))).toBe(true);
-  expect(scripts.filter((_, at) => contents[at]?.includes("부품 모음"))).toEqual([]);
+  expect(scripts.filter((_, at) => /부품 모음|원고가 오는 자리/u.test(contents[at] ?? ""))).toEqual(
+    [],
+  );
 });

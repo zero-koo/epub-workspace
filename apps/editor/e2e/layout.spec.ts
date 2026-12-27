@@ -110,7 +110,57 @@ test("검색은 챕터 목록을 가리지 않는다", async ({ page, openParts 
   expect(await overflow(page)).toBe(0);
 });
 
+test("768px: 미리보기와 검색을 함께 켜도 챕터 목록이 가려지지 않는다", async ({
+  page,
+  openParts,
+}) => {
+  await open(page, openParts, 768);
+  await previewButton(page).click();
+  await rail(page).getByRole("button", { name: "검색" }).click();
+  // 덮은 것이 있으면 `trial` 이 실패한다.
+  await page.getByRole("button", { name: "2화" }).click({ trial: true });
+  await page.getByLabel("찾는 말").click({ trial: true });
+  await expect(preview(page)).toHaveCount(0);
+
+  await previewButton(page).click();
+  await expect(preview(page)).toBeVisible();
+  await expect(page.getByLabel("찾는 말")).toHaveCount(0);
+  await page.getByRole("button", { name: "2화" }).click({ trial: true });
+});
+
+test("위에 배너가 떠도 상태 줄이 화면 안에 있다", async ({ page, openParts }) => {
+  await open(page, openParts, 1280);
+  // 「로그인이 풀렸습니다」 배너는 틀의 앞에 놓인다(src/auth/signedInOnly.tsx).
+  await page.evaluate(() => {
+    const banner = document.createElement("div");
+    banner.style.height = "60px";
+    document.querySelector("header")?.parentElement?.before(banner);
+  });
+  await expect(page.getByRole("button", { name: "단축키" })).toBeInViewport({ ratio: 1 });
+  expect(await box(page.getByRole("banner"))).toMatchObject({ y: 60 });
+  expect(
+    await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight),
+  ).toBe(0);
+});
+
 test.describe("320px", () => {
+  test("미리보기가 덮고 있어도 단축키로 찾기가 열린다", async ({
+    page,
+    browserName,
+    openParts,
+  }) => {
+    const modifier = browserName === "webkit" ? "Meta" : "Control";
+    await open(page, openParts, 320);
+    await page.getByRole("main").focus();
+    await page.keyboard.press(`${modifier}+Backslash`);
+    await expect(preview(page)).toBeVisible();
+    await expect(previewButton(page)).toBeFocused();
+
+    await page.keyboard.press(`${modifier}+f`);
+    await page.getByLabel("찾는 말").fill("봄밤");
+    await expect(preview(page)).toHaveCount(0);
+  });
+
   test("한 줄로 접고, 레일과 챕터 목록은 서랍에 있다", async ({ page, openParts }) => {
     await open(page, openParts, 320);
     await expect(rail(page)).toHaveCount(0);

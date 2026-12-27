@@ -1,4 +1,4 @@
-import { type ReactNode, type RefObject, useEffect, useEffectEvent, useRef } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useRef } from "react";
 import type { SaveStatus } from "../../contracts.js";
 import { type Layout, useLayout } from "../../lib/layout.js";
 import { PREVIEW, useSetting } from "../../lib/settings.js";
@@ -12,6 +12,7 @@ import type { SidePanel, WritingWindow } from "./windows.js";
 
 const MANUSCRIPT = "manuscript";
 const CHAPTERS = "chapters";
+const PREVIEW_PANE = "preview";
 
 export interface WritingFrameProps {
   /** 아직 받지 못했으면 `null` 이다. */
@@ -40,9 +41,23 @@ export function WritingFrame(props: WritingFrameProps) {
   const layout = useLayout();
   const isNarrow = layout === "narrow";
   const [preview, setPreview] = useSetting(PREVIEW);
-  const isPreviewOn = preview === "on";
+  // 덮는 미리보기와 옆 창은 함께 들어갈 자리가 없다. 나중에 연 것을 보인다.
+  const isPreviewOn = preview === "on" && (layout === "wide" || side === null);
   const previewButtonRef = useRef<HTMLButtonElement>(null);
-  const togglePreview = () => setPreview(isPreviewOn ? "off" : "on");
+  const togglePreview = () => {
+    if (!isPreviewOn && layout !== "wide") {
+      onSide(null);
+    }
+    // 곧 사라지거나 가려질 곳에 초점을 남기지 않는다.
+    const active = document.activeElement;
+    const isLeaving = isPreviewOn
+      ? active?.closest(`#${PREVIEW_PANE}`)
+      : isNarrow && active?.closest(`#${MANUSCRIPT}`);
+    if (isLeaving) {
+      previewButtonRef.current?.focus();
+    }
+    setPreview(isPreviewOn ? "off" : "on");
+  };
 
   useShortcuts({
     s: onSave,
@@ -63,16 +78,18 @@ export function WritingFrame(props: WritingFrameProps) {
     />
   );
   const previewPane = isPreviewOn && (
-    <PreviewPane buttonRef={previewButtonRef} layout={layout} onClose={() => setPreview("off")}>
+    <PreviewPane layout={layout} onClose={togglePreview}>
       {props.preview}
     </PreviewPane>
   );
 
   return (
-    <div className="flex h-dvh flex-col">
+    <div className="flex min-h-0 flex-1 flex-col" data-fills-window="">
       <SkipLinks
         links={[
-          { id: MANUSCRIPT, label: "원고로 건너뛰기" },
+          isCovered
+            ? { id: PREVIEW_PANE, label: "미리보기로 건너뛰기" }
+            : { id: MANUSCRIPT, label: "원고로 건너뛰기" },
           ...(isNarrow ? [] : [{ id: CHAPTERS, label: "챕터 목록으로 건너뛰기" }]),
         ]}
       />
@@ -146,22 +163,17 @@ const PREVIEW_PLACES: Record<Layout, string> = {
 interface PreviewPaneProps {
   layout: Layout;
   onClose: () => void;
-  buttonRef: RefObject<HTMLButtonElement | null>;
   children: ReactNode;
 }
 
 /** 넓은 창에서는 원고 옆에 있고, 좁으면 원고를 덮는다. 덮을 때만 `Esc` 로 닫힌다. */
-function PreviewPane({ layout, onClose, buttonRef, children }: PreviewPaneProps) {
-  const paneRef = useRef<HTMLElement>(null);
+function PreviewPane({ layout, onClose, children }: PreviewPaneProps) {
   const isOver = layout !== "wide";
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     // 위에 뜬 창과 메뉴가 `Esc` 를 쓰면 `preventDefault` 를 부른다.
     if (event.key !== "Escape" || event.defaultPrevented || isComposing(event)) {
       return;
-    }
-    if (paneRef.current?.contains(document.activeElement)) {
-      buttonRef.current?.focus();
     }
     onClose();
   });
@@ -178,7 +190,8 @@ function PreviewPane({ layout, onClose, buttonRef, children }: PreviewPaneProps)
     <aside
       aria-label="미리보기"
       className={`overflow-y-auto bg-preview ${PREVIEW_PLACES[layout]}`}
-      ref={paneRef}
+      id={PREVIEW_PANE}
+      tabIndex={-1}
     >
       {children}
     </aside>

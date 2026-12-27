@@ -23,7 +23,5 @@ declare module "@tanstack/react-router" {
   interface StaticDataRouteOption {
     /** 로그인하지 않아도 열린다. 적지 않은 주소는 모두 로그인해야 열린다. */
     isPublic?: boolean;
-    /** 건너뛰기 링크를 화면이 따로 둔다. */
-    hasOwnSkipLinks?: boolean;
   }
 }
