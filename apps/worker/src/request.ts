@@ -1,3 +1,5 @@
+import type { JobId } from "@epub/backend/convex/jobAccess.js";
+
 export type JobKind = "export" | "import";
 
 /** Convex 가 보내는 본문. 약속은 docs/ARCHITECTURE.md §7.1 에 있다. */
@@ -5,11 +7,13 @@ export interface JobRequest {
   convexUrl: string;
   /** 밀리초 epoch */
   deadlineAt: number;
-  jobId: string;
+  jobId: JobId;
   token: string;
 }
 
 const JOB_ID = /^[A-Za-z0-9_-]{1,64}$/u;
+/** 로그에 남으므로 글자를 제한한다. 있는 작업인지는 백엔드가 본다. */
+const isJobId = (value: unknown): value is JobId => typeof value === "string" && JOB_ID.test(value);
 
 /** 편집기에서 올린 SVG 하나. 약속은 docs/ARCHITECTURE.md §8.1 에 있다. */
 export interface SvgUpload {
@@ -22,8 +26,7 @@ export interface SvgUpload {
 /** 약속과 다르거나 이 배포가 섬기지 않는 Convex 를 가리키면 `null` 이다. */
 export function parseJobRequest(text: string, convexUrl: string): JobRequest | null {
   const { jobId, token, deadlineAt, convexUrl: requestedUrl } = fieldsOf(text);
-  // jobId 는 로그에 남으므로 글자를 제한한다.
-  if (typeof jobId !== "string" || !JOB_ID.test(jobId)) {
+  if (!isJobId(jobId)) {
     return null;
   }
   if (typeof token !== "string" || token === "") {

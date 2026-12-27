@@ -15,9 +15,9 @@ import { api, internal } from "../convex/_generated/api.js";
 import type { Doc, Id } from "../convex/_generated/dataModel.js";
 import { FILE_QUOTA_BYTES } from "../convex/files.js";
 import type { JobAnswer, JobId } from "../convex/jobAccess.js";
-import { JOB_TIME_LIMIT_MS } from "../convex/jobs.js";
 import type { ReportedError } from "../convex/lib/importErrors.js";
 import type { ImportWarningCode } from "../convex/lib/importWarnings.js";
+import { JOB_TIME_LIMIT_MS } from "../convex/lib/jobEnd.js";
 import type schema from "../convex/schema.js";
 import { seedBook, twoAuthors } from "./fixtures.js";
 import { memoryBlob } from "./memoryBlob.js";
@@ -43,6 +43,8 @@ interface Credentials {
 }
 
 const logs: string[] = [];
+const logged = (event: string) =>
+  logs.map((line) => JSON.parse(line)).filter((entry) => entry.event === event);
 
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
@@ -365,6 +367,13 @@ describe("처음부터 끝까지", () => {
 
     expect(await steps.finish()).toEqual(ended);
     expect(await steps.claim()).toEqual(ended);
+    expect(logged("job.ended")).toEqual([
+      {
+        ...{ event: "job.ended", kind: "import", jobId: importId, result: "done" },
+        ...{ projectId: expect.any(String), userId: world.author.id, ms: expect.any(Number) },
+      },
+    ]);
+    expect(logged("import.warnings_by_code")).toHaveLength(1);
     const { progress } = await world.view(importId);
     expect(progress.status).toBe("done");
     const counts = await Promise.all(
@@ -528,6 +537,9 @@ describe("시작과 취소", () => {
       status: "failed",
       error: "file-empty",
     });
+    expect(logged("job.ended")).toMatchObject([
+      { kind: "import", jobId: importId, result: "failed", error: "file-empty" },
+    ]);
     expect(await rows("files")).toEqual([]);
     expect(blob.files.size).toBe(0);
     expect(requests).toEqual([]);
@@ -545,6 +557,9 @@ describe("시작과 취소", () => {
     expect((await view(importId)).progress).toMatchObject({
       ...{ status: "failed", error: "upload-not-finished" },
     });
+    expect(logged("job.ended")).toMatchObject([
+      { kind: "import", jobId: importId, result: "failed", error: "upload-not-finished" },
+    ]);
     expect(await rows("files")).toEqual([]);
     expect(blob.files.size).toBe(0);
     expect(await rows("ownerUsage")).toMatchObject([{ fileBytes: 0 }]);
@@ -577,6 +592,9 @@ describe("같은 파일", () => {
       progress: { status: "duplicate", duplicateOf: winner.importId },
     });
     expect((await view(winner.importId)).progress).toEqual({ status: "parsing" });
+    expect(logged("job.ended")).toMatchObject([
+      { kind: "import", jobId: loser.importId, result: "duplicate" },
+    ]);
     // 접힌 가져오기의 작업자는 더 쓸 수 없다.
     expect(await worker(world, loser.credentials).steps.createProject()).toEqual(ended);
 
@@ -707,6 +725,9 @@ describe("실패", () => {
     expect(blob.files.size).toBe(0);
     expect(await rows("ownerUsage")).toMatchObject([{ fileBytes: 0 }]);
     expect((await view(importId)).progress).toMatchObject({ status: "failed", error });
+    expect(logged("job.ended")).toMatchObject([
+      { kind: "import", jobId: importId, userId: author.id, result: "failed", error },
+    ]);
     expect(await author.as.query(api.projects.list, {})).toEqual([]);
   });
 
@@ -1028,6 +1049,13 @@ describe("경고", () => {
     const seen = await world.view(importId);
     expect(seen.warnings).toHaveLength(500);
     expect(seen.omittedWarnings).toBe(8);
+    // 행에 남지 못한 것까지 센다.
+    expect(logged("import.warnings_by_code")).toEqual([
+      {
+        ...{ event: "import.warnings_by_code", jobId: importId, omitted: 7 },
+        byCode: { "chapter-title-shortened": 1, "table-lowered": 500 },
+      },
+    ]);
   });
 
   it("모르는 코드, 없는 챕터는 받지 않고 원고 글자가 들어올 길이 없다", async () => {

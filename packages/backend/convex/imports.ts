@@ -18,6 +18,7 @@ import {
   reserveFiles,
 } from "./files.js";
 import { startJob } from "./jobs.js";
+import { recordJobEnd } from "./lib/jobEnd.js";
 import { assertBelowImportLimit, assertBelowProjectLimit } from "./lib/projectLimit.js";
 import {
   getOwned,
@@ -169,6 +170,7 @@ export const start = internalOwnerMutation({
         progress: { status: "failed", finishedAt: Date.now(), error },
       });
       await deleteFiles(ctx, [file._id]);
+      recordJobEnd({ kind: "import", row, userId: row.ownerId, end: { result: "failed", error } });
       return "failed";
     }
     await registerFiles(ctx, [{ fileId: file._id, head }]);

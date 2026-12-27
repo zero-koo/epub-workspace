@@ -35,7 +35,16 @@ const issue = (severity: Doc<"validationResults">["issues"][number]["severity"])
   ...{ severity, code: "RSC-005", message: "문구" },
 });
 
+const logs: Record<string, unknown>[] = [];
+const entries = (event: string) => logs.filter((entry) => entry.event === event);
+
 beforeEach(() => {
+  logs.length = 0;
+  for (const level of ["error", "info"] as const) {
+    vi.spyOn(console, level).mockImplementation((line: string) => {
+      logs.push(JSON.parse(line));
+    });
+  }
   vi.useFakeTimers({ now: NOW });
   vi.stubEnv("WORKER_URL", "https://worker.example");
   vi.stubEnv("WORKER_SECRET", "secret");
@@ -44,6 +53,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 type Options = Doc<"exports">["options"];
@@ -314,9 +324,10 @@ describe("같은 요청과 밀어내기", () => {
   });
 
   it("버전이나 옵션이 다르면 앞의 것을 밀어내고 사슬을 따라갈 수 있다", async () => {
-    const { addChapter, begin, get } = await setUp();
+    const { addChapter, author, begin, get, projectId } = await setUp();
     await addChapter("1화");
     const ids = [await begin()];
+    vi.setSystemTime(NOW + MINUTE);
     ids.push(await begin({ includeDrafts: true, validate: true }));
     ids.push(await begin({ includeDrafts: true, validate: false }));
     await addChapter("2화");
@@ -332,6 +343,13 @@ describe("같은 요청과 밀어내기", () => {
       next = progress.status === "superseded" ? progress.supplantedBy : null;
     }
     expect(followed).toEqual(ids);
+    expect(entries("job.ended")).toEqual(
+      ids.slice(0, 3).map((jobId) => ({
+        ...{ event: "job.ended", kind: "export", jobId, projectId, userId: author.id },
+        ...{ result: "superseded", ms: expect.any(Number) },
+      })),
+    );
+    expect(entries("job.ended")[0]!.ms).toBeCloseTo(MINUTE, -3);
   });
 
   it.each(["font", "removed font"])("폰트가 바뀌면(%s) 새 내보내기다", async (change) => {
@@ -385,6 +403,9 @@ describe("같은 요청과 밀어내기", () => {
     expect((await get(old.jobId)).progress).toMatchObject({
       ...{ status: "failed", error: "project-trashed" },
     });
+    expect(entries("job.ended")).toMatchObject([
+      { jobId: old.jobId, result: "failed", error: "project-trashed" },
+    ]);
     expect(await begin()).not.toBe(old.jobId);
   });
 
@@ -399,6 +420,7 @@ describe("같은 요청과 밀어내기", () => {
 
     expect(await t.mutation(internal.exportJob.complete, { ...old, fileId, head })).toEqual(ended);
     expect(await rows("assets")).toEqual([]);
+    expect(entries("job.ended")).toMatchObject([{ jobId: old.jobId, result: "superseded" }]);
   });
 });
 
@@ -484,6 +506,13 @@ describe("검증 결과", () => {
       ...{ status: "done", finishedAt: expect.any(Number), hasFile: true },
       validation: { status, issues: expect.arrayContaining([...issues]), omittedIssues: 0 },
     });
+    expect(entries("job.ended")).toMatchObject([
+      { kind: "export", jobId: credentials.jobId, result: "done", validation: status },
+    ]);
+    // 경고는 오류로 세지 않는다.
+    expect(entries("epubcheck.errors_by_code")).toMatchObject(
+      status === "fail" ? [{ jobId: credentials.jobId, byCode: { "RSC-005": 1 } }] : [],
+    );
   });
 
   it("결과를 보내지 않고 끝내면 failed-to-run 이고 파일은 받을 수 있다", async () => {
@@ -512,6 +541,9 @@ describe("검증 결과", () => {
       validation: { status: "skipped-by-user" },
     });
     expect(await t.run(async ({ db }) => await db.query("validationRuns").take(1))).toEqual([]);
+    expect(entries("epubcheck.requested")).toMatchObject([
+      { jobId: exportId, answer: "skipped-by-user" },
+    ]);
   });
 
   it("고치지 않은 책을 다시 내보내면 작업자가 받는 책이 같아 해시도 같다", async () => {
@@ -546,7 +578,14 @@ describe("검증 결과", () => {
 
     const second = await claimed();
     expect(await startValidation(second, "같은 해시")).toBe(false);
+    // 다시 불러도 한 번만 센다.
+    expect(await startValidation(second, "같은 해시")).toBe(false);
     await finish(second);
+    expect(entries("epubcheck.requested")).toEqual([
+      { event: "epubcheck.requested", jobId: first.jobId, answer: "run" },
+      { event: "epubcheck.requested", jobId: second.jobId, answer: "cached" },
+    ]);
+    expect(entries("epubcheck.errors_by_code")).toHaveLength(1);
 
     expect((await get(second.jobId)).progress).toMatchObject({
       validation: { status: "fail", issues: [issue("error")] },

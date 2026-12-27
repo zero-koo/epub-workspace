@@ -29,7 +29,7 @@ export async function sanitizeRemotely(
 ): Promise<SanitizeResult[]> {
   const post = connectWorker();
   if (post === null) {
-    record("error", "svg.worker_not_configured", { files: files.length });
+    record({ event: "svg.worker_not_configured", files: files.length });
     return files.map(() => "failed");
   }
   const results: SanitizeResult[] = [];
@@ -51,7 +51,7 @@ async function sanitizeOne(
     const result = RESULTS.get(status) ?? "failed";
     if (result !== "busy") {
       if (result === "failed") {
-        record("error", "svg.worker_call_failed", { status });
+        record({ event: "svg.worker_call_failed", status });
       }
       return result;
     }

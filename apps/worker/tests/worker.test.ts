@@ -1,3 +1,5 @@
+// biome-ignore-all lint/correctness/noNodejsModules: 테스트를 돌리는 Node 에서만 돈다
+import process from "node:process";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SvgUploadHandler, SvgUploadResult } from "../src/svgUpload.js";
 import { createWorker, type JobHandler } from "../src/worker.js";
@@ -14,6 +16,8 @@ const SVG = {
   sourceUrl: "https://store1.private.blob.vercel-storage.com/files/abc1.svg?signature=s",
   uploadUrl: "https://vercel.com/api/blob/?pathname=files%2Fabc2.svg&signature=s",
 };
+const MIB = 1024 * 1024;
+const memory = { peakRssMb: expect.any(Number), peakRssMbAtStart: expect.any(Number) };
 const AUTHORIZED = { authorization: `Bearer ${SECRET}` };
 
 let work: Promise<void>[];
@@ -34,8 +38,8 @@ afterEach(() => {
 });
 
 function setUp(handlers: { import?: JobHandler; export?: JobHandler } = {}) {
-  const importer = vi.fn<JobHandler>(handlers.import ?? (() => Promise.resolve()));
-  const exporter = vi.fn<JobHandler>(handlers.export ?? (() => Promise.resolve()));
+  const importer = vi.fn<JobHandler>(handlers.import ?? (() => Promise.resolve("finished")));
+  const exporter = vi.fn<JobHandler>(handlers.export ?? (() => Promise.resolve("finished")));
   const sanitizer = vi.fn<SvgUploadHandler>(() => Promise.resolve("sanitized"));
   const worker = createWorker({
     convexUrl: CONVEX_URL,
@@ -120,6 +124,7 @@ it("처리가 끝나기 전에 답하고, 그 처리를 끝까지 기다리게 �
     import: async () => {
       await gate.promise;
       steps.push("handled");
+      return "finished";
     },
   });
   const response = await worker(post());
@@ -155,12 +160,38 @@ it.each([
         kind: "import",
         jobId: "job1",
         ms: expect.any(Number),
+        ...memory,
         error: "RangeError",
       },
     ]);
     expect(logged.join("\n")).not.toMatch(/원고|job-token|worker-secret/u);
   },
 );
+
+it("끝난 작업과 멈춘 작업을 가르고, 도는 동안 늘어난 최대 메모리를 MB 로 남긴다", async () => {
+  const held: Uint8Array[] = [];
+  const { worker } = setUp({
+    import: () => {
+      // 인스턴스가 지금까지 쓴 것보다 많아야 최대값이 는다.
+      const { maxRSS } = process.resourceUsage();
+      held.push(new Uint8Array(maxRSS * 1024 + 200 * MIB - process.memoryUsage.rss()).fill(1));
+      return Promise.resolve("finished");
+    },
+    export: () => Promise.resolve("stopped"),
+  });
+  await worker(post());
+  await Promise.all(work);
+  await worker(post("/jobs/export"));
+  await Promise.all(work);
+  const [finished, stopped] = logged.map((line) => JSON.parse(line));
+  const common = { jobId: "job1", ms: expect.any(Number), ...memory };
+  expect(finished).toEqual({ event: "job.finished", kind: "import", ...common });
+  expect(stopped).toEqual({ event: "job.stopped", kind: "export", ...common });
+  expect(finished.peakRssMb - finished.peakRssMbAtStart).toBeGreaterThan(100);
+  expect(finished.peakRssMb - finished.peakRssMbAtStart).toBeLessThan(400);
+  expect(stopped.peakRssMbAtStart).toBeGreaterThanOrEqual(finished.peakRssMb);
+  held.length = 0;
+});
 
 describe("/svg/sanitize", () => {
   it.each<[SvgUploadResult, number]>([

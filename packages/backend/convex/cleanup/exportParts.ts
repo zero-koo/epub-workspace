@@ -1,5 +1,6 @@
 import { internal } from "../_generated/api.js";
 import { internalMutation } from "../_generated/server.js";
+import { recordDeletions } from "../log.js";
 
 /** 작업 마감(15분)보다 길어 진행 중인 내보내기가 읽는 조각은 지우지 않는다. */
 const RETENTION_MS = 60 * 60 * 1000;
@@ -15,6 +16,7 @@ export const run = internalMutation({
       .withIndex("by_creation_time", (q) => q.lte("_creationTime", Date.now() - RETENTION_MS))
       .take(BATCH);
     await Promise.all(parts.map(({ _id }) => db.delete("exportParts", _id)));
+    recordDeletions("exportParts", parts.length);
     if (parts.length === BATCH) {
       await scheduler.runAfter(0, internal.cleanup.exportParts.run, {});
     }

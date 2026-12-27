@@ -41,6 +41,14 @@ const MESSAGES = {
 };
 export type ImportWarningCode = keyof typeof MESSAGES;
 
+const isCode = (code: string): code is ImportWarningCode => Object.hasOwn(MESSAGES, code);
+
+/** 행에 이미 적힌 경고의 코드. 행에는 문구만 있어 저마다 한 번으로 센다. */
+export const storedCodes = ({
+  warnings,
+}: Pick<Doc<"imports">, "warnings">): { code: ImportWarningCode; count: number }[] =>
+  warnings.flatMap(({ code }) => (isCode(code) ? [{ code, count: 1 }] : []));
+
 /** 작업자가 알리는 경고. `chapter` 는 0 부터 세는 챕터 번호, `path` 는 챕터 문서 안의 자리다. */
 export const reportedWarningValidator = v.object({
   code: literals(...(Object.keys(MESSAGES) as ImportWarningCode[])),

@@ -1,6 +1,7 @@
 import { internal } from "../_generated/api.js";
 import { internalMutation } from "../_generated/server.js";
 import { dropRefs, refsOf } from "../lib/assetRefs.js";
+import { recordDeletions } from "../log.js";
 
 /** 본문 하나가 1 MB 까지라 한 트랜잭션(16 MiB)에 이만큼만 지운다(ADR-0023). */
 const BATCH_SIZE = 10;
@@ -38,6 +39,7 @@ export const run = internalMutation({
     if (versions.length < BATCH_SIZE && emptied.length === versions.length) {
       await db.delete("chapterPurges", purge._id);
     }
+    recordDeletions("chapters", emptied.length);
     await scheduler.runAfter(0, internal.cleanup.chapters.run, {});
     return null;
   },

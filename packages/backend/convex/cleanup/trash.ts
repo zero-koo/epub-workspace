@@ -1,6 +1,7 @@
 import { internal } from "../_generated/api.js";
 import { internalMutation } from "../_generated/server.js";
 import { writeAudit } from "../audit.js";
+import { recordDeletions } from "../log.js";
 import { startPurge } from "./purge.js";
 
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -28,6 +29,7 @@ export const run = internalMutation({
         });
       }),
     );
+    recordDeletions("trash", expired.length);
     if (expired.length === BATCH) {
       await ctx.scheduler.runAfter(0, internal.cleanup.trash.run, {});
     }

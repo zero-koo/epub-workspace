@@ -1,11 +1,13 @@
 // biome-ignore-all lint/correctness/noNodejsModules: 작업자는 Node 에서 돈다(ADR-0021).
 import { createHash, timingSafeEqual } from "node:crypto";
+import process from "node:process";
+import type { JobOutcome } from "./job.js";
 import { record } from "./log.js";
 import { type JobKind, type JobRequest, parseJobRequest, parseSvgUpload } from "./request.js";
 import type { SvgUploadHandler, SvgUploadResult } from "./svgUpload.js";
 
 /** 같은 요청이 두 번 올 수 있다. 작업을 잡은 쪽만 일해야 한다(ADR-0021). */
-export type JobHandler = (job: JobRequest) => Promise<void>;
+export type JobHandler = (job: JobRequest) => Promise<JobOutcome>;
 
 export interface WorkerOptions {
   /** 이 배포가 섬기는 Convex 의 주소. 다른 곳을 가리키는 요청은 거절한다. */
@@ -35,14 +37,21 @@ const sha256 = (text: string) => createHash("sha256").update(text).digest();
 const reply = (status: number, headers?: Record<string, string>) =>
   new Response(null, { status, ...(headers && { headers }) });
 
+/** `maxRSS` 는 어느 운영체제에서나 KiB 다. */
+const peakRssMb = () => Math.round(process.resourceUsage().maxRSS / 1024);
+
 async function run(kind: JobKind, handler: JobHandler, job: JobRequest): Promise<void> {
   const startedAt = performance.now();
-  const elapsed = () => Math.round(performance.now() - startedAt);
+  const peakRssMbAtStart = peakRssMb();
+  const measured = () => ({
+    ...{ kind, jobId: job.jobId, ms: Math.round(performance.now() - startedAt) },
+    ...{ peakRssMb: peakRssMb(), peakRssMbAtStart },
+  });
   try {
-    await handler(job);
-    record({ event: "job.finished", kind, jobId: job.jobId, ms: elapsed() });
+    const outcome = await handler(job);
+    record({ event: `job.${outcome}`, ...measured() });
   } catch (error) {
-    record({ event: "job.failed", kind, jobId: job.jobId, ms: elapsed(), error });
+    record({ event: "job.failed", ...measured(), error });
   }
 }
 

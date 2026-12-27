@@ -13,13 +13,16 @@ import type { FunctionArgs } from "convex/server";
 import { AssetUnavailable, readBook } from "./exportedBook.js";
 import { api, codeOf, hasEnded, type Job, runJob, runTogether } from "./job.js";
 import { record } from "./log.js";
+import { stepTimer } from "./stepTimer.js";
 import type { JobHandler } from "./worker.js";
+import { WorkerError } from "./workerError.js";
 
 const ASSET_MS = 30_000;
 const VALIDATION_ATTEMPTS = 2;
 /** 검증이 끝까지 걸려도 결과를 적고 내보내기를 끝낼 시간. */
 const FINISH_MS = 20_000;
 
+export type ExportStep = "build" | "finish" | "read" | "upload" | "validate";
 type ExportError = FunctionArgs<typeof api.exportJob.fail>["error"];
 type Validate = (
   epub: () => AsyncIterable<Uint8Array>,
@@ -52,13 +55,12 @@ export function createExporter({
     });
 }
 
-class UploadRefused extends Error {
+/** Blob 이 올리기를 거절했다. */
+class UploadRefused extends WorkerError {
   override readonly name = "UploadRefused";
-  readonly code: string;
 
   constructor(status: number) {
-    super("Blob 이 올리기를 거절했다");
-    this.code = `http-${status}`;
+    super(`http-${status}`);
   }
 }
 
@@ -84,13 +86,7 @@ async function exportBook(
   path: string,
   { validate, assetTimeoutMs }: Required<ExporterOptions>,
 ): Promise<void> {
-  const ms: Record<string, number> = {};
-  const timed = async <Value>(step: string, work: Promise<Value>): Promise<Value> => {
-    const startedAt = performance.now();
-    const value = await work;
-    ms[step] = Math.round(performance.now() - startedAt);
-    return value;
-  };
+  const { steps, timed } = stepTimer<ExportStep>();
 
   const { book, options } = await timed("read", readBook(job, assetTimeoutMs));
   const { sha256, byteSize } = await timed(
@@ -109,7 +105,7 @@ async function exportBook(
     event: "export.measured",
     kind: "export",
     jobId: job.jobId,
-    steps: ms,
+    steps,
     byteSize,
     chapters: book.chapters.length,
     assets: book.assets.length,
