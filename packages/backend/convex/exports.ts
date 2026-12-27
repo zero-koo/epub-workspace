@@ -3,8 +3,10 @@
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api.js";
 import type { Doc, Id } from "./_generated/dataModel.js";
+import type { MutationCtx } from "./_generated/server.js";
 import { EXPORT_STATUSES } from "./cleanup/jobs.js";
-import { startJob } from "./jobs.js";
+import { isRunning } from "./jobAccess.js";
+import { failJob, startJob } from "./jobs.js";
 import { saveSnapshot } from "./lib/exportSnapshot.js";
 import {
   getOwned,
@@ -41,7 +43,7 @@ export const begin = ownerMutation({
         throw new ConvexError({ code: `missing-${field}` });
       }
     }
-    const baseProjectVersion = await projectVersionOf(ctx, projectId);
+    const { projectVersion: baseProjectVersion, updatedAt } = await revisionOf(ctx, projectId);
     const running = await runningExports(ctx, projectId);
     const same = running.find(
       (row) =>
@@ -60,7 +62,11 @@ export const begin = ownerMutation({
       baseProjectVersion,
       progress: { status: "pending", deadlineAt: Date.now() },
     });
-    await saveSnapshot(ctx, project, { exportId, includeDrafts: options.includeDrafts });
+    await saveSnapshot(ctx, project, {
+      exportId,
+      includeDrafts: options.includeDrafts,
+      modifiedAt: updatedAt,
+    });
     await Promise.all(
       running.map(({ _id }) =>
         ctx.db.patch("exports", _id, {
@@ -73,10 +79,10 @@ export const begin = ownerMutation({
   },
 });
 
-async function projectVersionOf(
+async function revisionOf(
   { db }: OwnerMutationCtx,
   projectId: Id<"projects">,
-): Promise<number> {
+): Promise<Doc<"projectRevisions">> {
   const revision = await db
     .query("projectRevisions")
     .withIndex("by_project", (q) => q.eq("projectId", projectId))
@@ -84,12 +90,12 @@ async function projectVersionOf(
   if (revision === null) {
     throw new Error(`projectRevisions 행이 없는 프로젝트: ${projectId}`);
   }
-  return revision.projectVersion;
+  return revision;
 }
 
 /** 프로젝트에 많아야 하나다. 새로 시작하는 mutation 이 앞의 것을 밀어낸다. */
 async function runningExports(
-  { db }: OwnerMutationCtx,
+  { db }: Pick<OwnerMutationCtx, "db">,
   projectId: Id<"projects">,
 ): Promise<Doc<"exports">[]> {
   const rows = await Promise.all(
@@ -103,6 +109,16 @@ async function runningExports(
     ),
   );
   return rows.filter((row) => row !== null);
+}
+
+/** 책을 휴지통으로 옮기는 mutation 이 부른다. 작업자는 「끝남」을 듣고 멈추므로, 두면 되살린 책의 내보내기가 멈춰 있다. */
+export async function stopExports(ctx: MutationCtx, projectId: Id<"projects">): Promise<void> {
+  const running = await runningExports(ctx, projectId);
+  await Promise.all(
+    running
+      .filter(isRunning)
+      .map(async (row) => await failJob(ctx, { kind: "export", row }, "project-trashed")),
+  );
 }
 
 /** 오늘(UTC)의 내보내기를 하나 센다. 한도가 찼으면 예외다. */

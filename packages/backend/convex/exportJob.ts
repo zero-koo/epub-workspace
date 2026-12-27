@@ -55,8 +55,8 @@ function exportOf(job: Job): Extract<Job, { kind: "export" }> {
 export interface ExportedBook {
   /** `bookIdentifier` 에 넘긴다. */
   projectId: Id<"projects">;
-  /** 책의 수정 시각으로 쓴다. 다시 만들어도 바이트가 같다. */
-  startedAt: number;
+  /** 책을 마지막으로 고친 시각. 책의 수정 시각으로 쓴다. 고치지 않은 책을 다시 내보내면 바이트가 같다. */
+  modifiedAt: number;
   title: string;
   language: string;
   metadata: Doc<"projects">["metadata"];
@@ -71,10 +71,13 @@ export const readBook = jobQuery({
   args: {},
   handler: async (ctx): Promise<ExportedBook> => {
     const { row } = exportOf(ctx.job);
-    const { title, language, metadata, coverAssetId, fonts } = await snapshotBook(ctx, row._id);
+    const { modifiedAt, title, language, metadata, coverAssetId, fonts } = await snapshotBook(
+      ctx,
+      row._id,
+    );
     return {
       projectId: row.projectId,
-      startedAt: row._creationTime,
+      modifiedAt,
       title,
       language,
       metadata,

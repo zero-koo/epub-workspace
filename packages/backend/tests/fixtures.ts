@@ -100,7 +100,7 @@ export async function seedBook(
     });
     const addPart = async (part: Doc<"exportParts">["part"]) =>
       await db.insert("exportParts", { projectId: projects, exportId: exports, part });
-    await addPart({ kind: "book", ...book, fonts: [] });
+    await addPart({ kind: "book", modifiedAt: 0, ...book, fonts: [] });
     await addPart({
       ...{ kind: "chapters", first: 0 },
       chapters: [{ chapterId: chapters, versionId: chapterVersions, title: "1화", isDraft: false }],

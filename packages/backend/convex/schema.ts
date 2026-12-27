@@ -72,6 +72,8 @@ export const exportOptionsValidator = v.object({
 export const exportPartValidator = v.union(
   v.object({
     kind: v.literal("book"),
+    // 책을 마지막으로 고친 시각. 시작한 시각을 쓰면 같은 책도 해시가 달라져 검증 캐시가 맞지 않는다.
+    modifiedAt: v.number(),
     title: v.string(),
     language: v.string(),
     metadata: projectMetadataValidator,

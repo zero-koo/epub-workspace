@@ -43,7 +43,11 @@ const tooLarge = () => new ConvexError({ code: "export-too-large" });
 export async function saveSnapshot(
   ctx: MutationCtx,
   { _id: projectId, title, language, metadata, coverAssetId }: Doc<"projects">,
-  { exportId, includeDrafts }: { exportId: Id<"exports">; includeDrafts: boolean },
+  {
+    exportId,
+    includeDrafts,
+    modifiedAt,
+  }: { exportId: Id<"exports">; includeDrafts: boolean; modifiedAt: number },
 ): Promise<void> {
   const chapters = await currentChapters(ctx, projectId);
   if (!chapters.some(({ isDraft }) => includeDrafts || !isDraft)) {
@@ -53,6 +57,7 @@ export async function saveSnapshot(
   const parts: Part[] = [
     {
       kind: "book",
+      modifiedAt,
       title,
       language,
       metadata,

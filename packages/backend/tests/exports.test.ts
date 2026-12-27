@@ -189,7 +189,7 @@ describe("시작한 시점의 책", () => {
     expect(before).toEqual([
       {
         projectId,
-        startedAt: expect.any(Number),
+        modifiedAt: expect.any(Number),
         title: "책",
         language: "ko",
         metadata: { subjects: [], contributors: [] },
@@ -374,6 +374,20 @@ describe("같은 요청과 밀어내기", () => {
     expect(blob.files.size).toBe(0);
   });
 
+  it("휴지통에 넣으면 실패로 끝나고, 되살린 뒤에는 새로 내보낸다", async () => {
+    const { t, author, projectId, addChapter, claimed, begin, get } = await setUp();
+    await addChapter("1화");
+    const old = await claimed();
+    await author.as.mutation(api.trash.move, { projectId });
+    expect(await t.query(api.exportJob.readBook, old)).toEqual(ended);
+    await author.as.mutation(api.trash.restore, { projectId });
+
+    expect((await get(old.jobId)).progress).toMatchObject({
+      ...{ status: "failed", error: "project-trashed" },
+    });
+    expect(await begin()).not.toBe(old.jobId);
+  });
+
   it("확인을 마치고 적기 직전에 밀려나도 에셋이 없다", async () => {
     const { t, addChapter, claimed, upload, startValidation, begin, rows } = await setUp();
     await addChapter("1화");
@@ -498,6 +512,27 @@ describe("검증 결과", () => {
       validation: { status: "skipped-by-user" },
     });
     expect(await t.run(async ({ db }) => await db.query("validationRuns").take(1))).toEqual([]);
+  });
+
+  it("고치지 않은 책을 다시 내보내면 작업자가 받는 책이 같아 해시도 같다", async () => {
+    const { addChapter, claimed, startValidation, finish, readBook, readAll } = await setUp();
+    await addChapter("1화");
+    const read = async (credentials: Credentials) => [
+      await readBook(credentials),
+      await readAll(credentials),
+    ];
+    const first = await claimed();
+    const before = await read(first);
+    await startValidation(first);
+    await finish(first);
+    vi.setSystemTime(NOW + HOUR);
+
+    const second = await claimed();
+    expect(second.jobId).not.toBe(first.jobId);
+    expect(await read(second)).toEqual(before);
+    await addChapter("2화");
+    const [changed] = await read(await claimed());
+    expect(changed).toMatchObject({ modifiedAt: expect.closeTo(NOW + HOUR, -3) });
   });
 
   it("같은 파일은 다시 돌리지도 세지도 않고 앞의 결과를 쓴다", async () => {
@@ -695,6 +730,19 @@ describe("작가에게 보이는 것", () => {
       },
     ]);
     expect(JSON.stringify(listed)).not.toContain("문구");
+  });
+
+  it("끝난 것은 최근 10개를 준다", async () => {
+    const { author, projectId, addChapter, complete } = await setUp();
+    await addChapter("1화");
+    const exportIds: Id<"exports">[] = [];
+    for (let count = 0; count < 11; count += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: 차례로 내보낸다
+      exportIds.push(await complete());
+    }
+
+    const listed = await author.as.query(api.exports.list, { projectId });
+    expect(listed.map(({ exportId }) => exportId)).toEqual(exportIds.toReversed().slice(0, 10));
   });
 
   it("토큰의 해시를 주지 않는다", async () => {

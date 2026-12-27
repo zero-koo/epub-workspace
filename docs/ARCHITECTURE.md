@@ -230,7 +230,7 @@ exports
 
 exportParts                                    -- 시작한 시점의 책을 나눠 담은 조각. 만든 지 1시간 뒤 지운다
   projectId, exportId
-  part            { kind: 'book', title, language, metadata, coverAssetId?, fonts[] }
+  part            { kind: 'book', modifiedAt, title, language, metadata, coverAssetId?, fonts[] }
                                                --   fonts: { assetId, fileId, contentType }
                   | { kind: 'toc', entries[] } --   가져온 목차가 있는 책에만. tocs.entries 와 같은 모양
                   | { kind: 'chapters', first, chapters[] }  -- 500개씩. { chapterId, versionId, title, isDraft }
@@ -724,7 +724,7 @@ Convex 에 저장하는 모든 본문은 두 단계를 통과한다. 모양 검�
 | 순서 | 함수 | 더 보내는 인자 | `value` |
 |---|---|---|---|
 | 1 | mutation `jobs.claim` | 없음 | `null`. 이 답을 받은 쪽만 일한다 |
-| 2 | query `exportJob.readBook` | 없음 | `{ projectId, startedAt, title, language, metadata, coverAssetId, fontAssetIds, toc }`. `coverAssetId` 와 `toc` 는 `null` 일 수 있다 |
+| 2 | query `exportJob.readBook` | 없음 | `{ projectId, modifiedAt, title, language, metadata, coverAssetId, fontAssetIds, toc }`. `coverAssetId` 와 `toc` 는 `null` 일 수 있다 |
 | 3 | query `exportJob.readChapters` | `{ from }` | `{ chapters: { title, doc, docSchemaVersion }[], next }` |
 | 4 | action `exportJob.getAssetUrls` | `{ assetIds }`, 100개까지 | `{ assetId, mediaType, url }[]`. 받은 순서대로다 |
 | 5 | mutation `exportJob.startValidation` | `{ sha256 }` | `{ isNeeded }` |
@@ -733,13 +733,14 @@ Convex 에 저장하는 모든 본문은 두 단계를 통과한다. 모양 검�
 | 8 | action `exportJob.finish` | `{ fileId }` | `null` |
 | 실패 | mutation `exportJob.fail` | `{ error }` | `null` |
 
-- **2.** `startedAt` 은 `dcterms:modified`, `projectId` 는 `bookIdentifier` 에 쓴다. `toc` 는 초안을 뺀 번호가 이미 맞춰져 있어 `nestToc` 에 넘기면 된다. `null` 이면 `Book.toc` 를 넘기지 않는다.
+- **2.** `modifiedAt` 은 책을 마지막으로 고친 시각이고 `dcterms:modified` 에 쓴다. 시작한 시각을 쓰면 고치지 않은 책도 해시가 달라져 검증 캐시가 맞지 않는다. 다운로드 시각이나 지금 시각도 파일에 넣지 않는다. `projectId` 는 `bookIdentifier` 에 쓴다. `toc` 는 초안을 뺀 번호가 이미 맞춰져 있어 `nestToc` 에 넘기면 된다. `null` 이면 `Book.toc` 를 넘기지 않는다.
 - **3.** `from` 은 0 에서 시작해 받은 `next` 를 넘기고, `null` 이면 끝이다. 초안은 옵션대로 이미 빠져 있다. 한 번에 본문 약 4 MB(많아야 8 MB), 챕터 500개까지다. 초안만 이어진 자리에서는 `chapters` 가 비어도 `next` 가 있다. `doc` 은 JSON 글자이고 `docSchemaVersion` 은 `migrateChapter` 에 넘긴다.
-- **4.** 본문의 `image.src`, `coverAssetId`, `fontAssetIds` 를 되풀이 없이 모아 보낸다. 주소는 작업 마감까지 듣는다. 시작한 뒤에 지운 폰트도 읽을 수 있다.
+- **4.** 본문의 `image.src`, `coverAssetId`, `fontAssetIds` 를 되풀이 없이 모아 보낸다. 주소는 작업 마감까지 듣는다. 시작한 뒤에 지운 폰트도 읽을 수 있다. 하나라도 없으면 묶음 전체가 `not-found` 예외다. 그때는 `asset-unavailable` 로 끝낸다.
 - **5.** 검증을 끈 내보내기도 부른다. `sha256` 은 결과물 전체의 해시다. 이 mutation 이 상태를 `validating` 으로 바꾸고, 캐시와 하루 한도를 보고, 건너뛴 이유를 적는다. 다시 불러도 한도에서 한 번만 센다. epubcheck 를 한 번 더 돌리는 것도 세지 않는다.
 - **6.** `validateInSandbox` 가 준 `issues` 와 `omittedIssues` 를 그대로 보낸다. 심각한 것부터 500개까지라 인자의 한도(배열 8 192개, 16 MiB)에 든다. 두 번 돌려도 epubcheck 가 답하지 않았으면 부르지 않고 8번으로 간다. 그러면 `failed-to-run` 으로 적힌다.
-- **7.** 5번 전이나 5·6번과 함께 해도 된다. `byteSize` 는 정확한 크기다. PUT 의 `Content-Type` 은 `application/epub+zip` 이다. 작가의 저장 한도를 넘으면 `file-quota-exceeded` 예외다.
+- **7.** 5번 전이나 5·6번과 함께 해도 된다. `byteSize` 는 정확한 크기다. PUT 의 `Content-Type` 은 `application/epub+zip` 이다. 작가의 저장 한도를 넘으면 `file-quota-exceeded` 예외다. 부를 때마다 용량을 새로 잡고, 쓰지 않은 것은 마감 1시간 뒤부터 돌아온다. 답을 잃어 다시 부르면 한도가 빠듯한 작가에게는 이 예외가 날 수 있다.
 - **8.** 5번과 올리기가 모두 끝난 뒤에 부른다. 올라온 크기가 7번과 다르면 `file-size-mismatch`, 파일이 없으면 `file-not-uploaded`, 5번을 부르지 않았으면 `validation-not-started` 예외다. 답을 잃어 다시 부르면 `ended` 가 온다.
+- **마감이 지나면** mutation 과 action 이 `job-deadline-exceeded` 예외를 던진다. `ended` 처럼 멈춘다. `fail` 도 같은 예외라 부르지 않는다. Convex 가 스스로 실패로 끝낸다.
 - **실패.** `error` 는 `BuildError` 의 여섯 코드, `OpfError` 의 `missing-title` 과 `missing-language`, 그리고 `asset-unavailable`(에셋을 읽지 못함), `file-quota-exceeded`, `worker-failed`(그 밖) 가운데 하나다. 다른 값은 `invalid-job-arguments` 로 거절한다. 작가가 `exports.get` 으로 이 코드를 본다. 부르지 않으면 마감에 `deadline-exceeded` 로 끝난다.
 
 **`epub-build` 의 규칙**(`packages/epub` 의 `buildEpub`)
@@ -765,6 +766,7 @@ ADR-0011 의 요약.
   - 다른 버전 또는 다른 옵션 → 같은 mutation 에서 앞의 것을 `'superseded'` 로 바꾸고 `supplantedBy` 에 새 id 를 적고 새 내보내기를 시작한다.
 - **밀려났을 때 작업자 동작.** 밀려난 작업의 `jobQuery`·`jobMutation` 은 예외 대신 밀려났다고 답하고 작업자는 멈춘다. `assets` 행은 만들어지지 않는다. 이미 올린 파일은 `reserved` 로 남아 버려진 업로드로 정리된다(§5.7). 그래서 밀려난 내보내기에는 `assetId` 가 없다.
 - **클라이언트 계약.** 밀려난 내보내기를 구독하던 화면은 `supplantedBy` 로 **자동으로 옮겨** 간다. 작가에게는 두 번째 클릭이 첫 번째를 흡수한 하나의 진행으로 보인다.
+- **휴지통.** 책을 휴지통에 넣으면 진행 중인 내보내기는 `project-trashed` 로 실패한다. 작업자는 `ended` 를 듣고 멈추므로, 그대로 두면 되살린 책의 내보내기가 마감까지 멈춰 있고 같은 요청이 그것을 돌려받는다.
 - **다운로드 주소.** 끝난 내보내기의 주소는 누를 때마다 새로 서명한다(15분). 끝나지 않았거나 파일을 지운 내보내기는 `export-file-gone` 이다.
 - **최근 5개.** 내보내기를 끝내는 mutation 이 프로젝트의 여섯 번째부터 에셋을 지우고, 그 `exports` 행의 `assetId` 를 없애고, 파일을 15분 뒤에 지우기로 한다. 방금 내준 주소가 그때까지 듣는다. 올리기 주소가 만료되고 1시간이 지나지 않은 파일은 그때까지 미룬다(§5.3). 기록과 검증 결과는 남는다.
 - **크기.** 내보낸 EPUB 에 따로 정한 상한은 없다. 작가의 총 저장 한도와 작업자의 메모리·실행 시간이 실제 한계다.
