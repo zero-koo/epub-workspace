@@ -18,6 +18,7 @@ import {
   jobMutation,
   type RunningJob,
 } from "./jobAccess.js";
+import type { ReportedError } from "./lib/importErrors.js";
 import { record } from "./log.js";
 
 const SECOND = 1000;
@@ -43,12 +44,14 @@ const TRAILING_SLASHES = /\/+$/u;
 
 /** 작업 행에 남는 실패 이유. 오류의 글에는 원고나 주소가 섞일 수 있어 정해진 값만 적는다. */
 export type JobError =
+  | ReportedError
   | "deadline-exceeded"
   | "project-trashed"
   | "worker-never-claimed"
   | "worker-not-configured"
   | "worker-unreachable"
   | Infer<typeof exportErrorValidator>;
+
 /** 작업자가 말하는 내보내기의 실패 이유. 앞의 여덟은 `packages/epub` 의 `BuildError` 와 `OpfError` 의 코드다. */
 export const exportErrorValidator = literals(
   "missing-title",

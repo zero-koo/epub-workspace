@@ -14,8 +14,8 @@ import {
   ownerQuery,
 } from "./owner.js";
 
-/** Convex 배열이 담는 가장 많은 수. 내보내기도 이만큼까지 적는다(docs/ARCHITECTURE.md §5.1). */
-const LIST_SIZE = 8192;
+/** Convex 배열이 담는 가장 많은 수. 목록이 이만큼만 읽으므로 넘으면 보이지 않는 챕터가 생긴다. 내보내기도 이만큼까지 적는다(docs/ARCHITECTURE.md §5.1). */
+export const MAX_CHAPTERS = 8192;
 /** 진행 중인 내보내기가 지운 챕터의 본문을 읽을 수 있는 시간(docs/ARCHITECTURE.md §5.7). */
 const PURGE_DELAY = 60 * 60 * 1000;
 
@@ -54,7 +54,7 @@ export const list = ownerQuery({
     return await ctx.db
       .query("chapters")
       .withIndex("by_project_and_position", (q) => q.eq("projectId", projectId))
-      .take(LIST_SIZE);
+      .take(MAX_CHAPTERS);
   },
 });
 
@@ -172,11 +172,11 @@ export interface Inserted {
   omittedImages: number;
 }
 
-/** 저장할 수 없는 본문이면 쓰기 전에 예외를 던진다. */
-async function insertVersion(
-  ctx: OwnerMutationCtx,
+/** 저장할 수 없는 본문이면 쓰기 전에 예외를 던진다. `images` 는 본문이 보이는 이미지의 수다. */
+export async function insertVersion(
+  ctx: Pick<OwnerMutationCtx, "db">,
   { doc: received, dropsMissingImages = false, ...version }: NewVersion,
-): Promise<Inserted> {
+): Promise<Inserted & { images: number }> {
   const { projectId } = version;
   const checked = checkBody(received);
   const { images, missing } = await findImages(ctx, projectId, checked.imageSources);
@@ -193,7 +193,7 @@ async function insertVersion(
     wordCount,
   });
   await setBodyRefs(ctx, { ...version, _id: versionId }, images);
-  return { omittedImages: missing.size };
+  return { omittedImages: missing.size, images: images.length };
 }
 
 /** 책의 맨 끝에 챕터를 만들고 `projectVersion` 을 올린다. 제목은 부르는 쪽이 확인한다. */
@@ -206,10 +206,13 @@ export async function addChapter(
   const position = await lastPosition(ctx, projectId);
   const chapterId = await ctx.db.insert("chapters", { ...chapter, position });
   const savedAt = Date.now();
-  const inserted = await insertVersion(ctx, { ...body, projectId, chapterId, version: 1, savedAt });
+  const { omittedImages } = await insertVersion(ctx, {
+    ...body,
+    ...{ projectId, chapterId, version: 1, savedAt },
+  });
   await addToToc(ctx, { _id: chapterId, projectId, position });
   await bumpProjectVersion(ctx, projectId);
-  return { ...inserted, chapterId };
+  return { omittedImages, chapterId };
 }
 
 export async function saveBody(
@@ -226,8 +229,8 @@ export async function saveBody(
   }
   const version = current.version + 1;
   const savedAt = Date.now();
-  const inserted = await insertVersion(ctx, { ...edit, projectId, version, savedAt });
+  const { omittedImages } = await insertVersion(ctx, { ...edit, projectId, version, savedAt });
   await ctx.db.patch("chapterVersions", current._id, { supersededAt: savedAt });
   await bumpProjectVersion(ctx, projectId);
-  return { ...inserted, stale: false, version };
+  return { omittedImages, stale: false, version };
 }

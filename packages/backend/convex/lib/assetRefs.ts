@@ -7,7 +7,6 @@
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel.js";
 import type { MutationCtx } from "../_generated/server.js";
-import { getOwned, type OwnerMutationCtx } from "../owner.js";
 
 /**
  * 본문 하나가 보이는 서로 다른 이미지의 상한(docs/REQUIREMENTS.md §7.2). 이미지를 모두 바꾸는 저장이 한 장에 네 번까지
@@ -23,9 +22,9 @@ const IMAGE_KINDS: readonly Doc<"assets">["kind"][] = ["image", "cover"];
 type BodyVersion = Pick<Doc<"chapterVersions">, "_id" | "projectId" | "chapterId" | "source">;
 type HolderId = Doc<"assetRefs">["holderId"];
 
-/** 본문의 `image.src` 를 `projectId` 의 이미지와 그렇지 않은 `src` 로 나눈다. */
+/** 본문의 `image.src` 를 `projectId` 의 이미지와 그렇지 않은 `src` 로 나눈다. `projectId` 는 부르는 쪽이 이미 확인한 책이다. */
 export async function findImages(
-  ctx: OwnerMutationCtx,
+  ctx: Pick<MutationCtx, "db">,
   projectId: Id<"projects">,
   sources: ReadonlySet<string>,
 ): Promise<{ images: Doc<"assets">[]; missing: ReadonlySet<string> }> {
@@ -54,23 +53,13 @@ export const imageNotFound = (missing: ReadonlySet<string>) =>
 
 /** 남의 것, 다른 프로젝트의 것, 없는 것, 이미지가 아닌 것을 구별하지 않는다. */
 async function findImage(
-  ctx: OwnerMutationCtx,
+  { db }: Pick<MutationCtx, "db">,
   projectId: Id<"projects">,
   source: string,
 ): Promise<Doc<"assets"> | null> {
-  const assetId = ctx.db.normalizeId("assets", source);
-  if (assetId === null) {
-    return null;
-  }
-  try {
-    const asset = await getOwned(ctx, "assets", assetId);
-    return asset.projectId === projectId && IMAGE_KINDS.includes(asset.kind) ? asset : null;
-  } catch (error) {
-    if (error instanceof ConvexError && error.data.code === "not-found") {
-      return null;
-    }
-    throw error;
-  }
+  const assetId = db.normalizeId("assets", source);
+  const asset = assetId && (await db.get("assets", assetId));
+  return asset?.projectId === projectId && IMAGE_KINDS.includes(asset.kind) ? asset : null;
 }
 
 /** 새 현재 본문의 이미지를 적는다. 정리 작업이 지우는 `autosave` 가 아니면 버전도 자기 참조를 갖는다. */
