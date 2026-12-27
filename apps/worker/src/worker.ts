@@ -1,9 +1,7 @@
 // biome-ignore-all lint/correctness/noNodejsModules: 작업자는 Node 에서 돈다(ADR-0021).
 import { createHash, timingSafeEqual } from "node:crypto";
 import { record } from "./log.js";
-import { type JobRequest, parseJobRequest } from "./request.js";
-
-export type JobKind = "export" | "import";
+import { type JobKind, type JobRequest, parseJobRequest } from "./request.js";
 
 /** 같은 요청이 두 번 올 수 있다. 작업을 잡은 쪽만 일해야 한다(ADR-0021). */
 export type JobHandler = (job: JobRequest) => Promise<void>;

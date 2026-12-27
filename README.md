@@ -65,7 +65,7 @@ Each project has two variables, in its **Production** environment only:
 | `WORKER_SECRET` | Shared secret with Convex. Mark it as sensitive. Use a different value in each project |
 | `CONVEX_URL` | Cloud URL of the Convex deployment that this worker serves. The worker rejects jobs from any other |
 
-The matching Convex deployment has the same `WORKER_SECRET`, and `WORKER_URL` with the address of the worker. To replace the secret, set the new value in both places and deploy the worker again. Jobs that start in between fail.
+The matching Convex deployment has the same `WORKER_SECRET`, and `WORKER_URL` with the address of the worker. To replace the secret, set the new value in both places and deploy the worker again, because a deployment keeps the values it was built with. For production, run `npx vercel redeploy epub-worker.vercel.app --scope zerokoos-projects`. Jobs that start in between fail.
 
 ## Project layout
 

@@ -1,3 +1,5 @@
+export type JobKind = "export" | "import";
+
 /** Convex 가 보내는 본문. 약속은 docs/ARCHITECTURE.md §7.1 에 있다. */
 export interface JobRequest {
   convexUrl: string;

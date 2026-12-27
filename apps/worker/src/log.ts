@@ -1,4 +1,4 @@
-import type { JobKind } from "./worker.js";
+import type { JobKind } from "./request.js";
 
 type LogEntry = { jobId: string; kind: JobKind; ms: number } & (
   | { event: "job.failed"; error: unknown }

@@ -4,9 +4,12 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { bundle } from "../scripts/bundle.js";
+import { bundle } from "../scripts/lib/bundle.js";
 
 const BACKEND = resolve(import.meta.dirname, "../../../packages/backend");
+
+/** Vercel 이 `waitUntil` 을 넣어 두는 자리. */
+const REQUEST_CONTEXT = Symbol.for("@vercel/request-context");
 
 let dir: string;
 let outDir: string;
@@ -18,6 +21,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   await rm(dir, { recursive: true, force: true });
 });
 
@@ -38,7 +42,7 @@ it("모든 경로를 sin1, 300초, 2 GB, Node 24 인 함수 하나로 보낸다"
   });
 });
 
-it("묶은 파일은 node_modules 없이 혼자 뜨고, 비밀이 없으면 뜨지 않는다", async () => {
+it("묶은 파일은 node_modules 없이 혼자 떠서 받은 일을 Vercel 에 맡기고, 비밀이 없으면 뜨지 않는다", async () => {
   await bundle({ outDir });
   const { href } = pathToFileURL(join(outDir, "functions/worker.func/index.mjs"));
   vi.stubEnv("CONVEX_URL", "https://happy-animal-123.convex.cloud");
@@ -51,8 +55,25 @@ it("묶은 파일은 node_modules 없이 혼자 뜨고, 비밀이 없으면 뜨�
   const { default: worker } = (await import(/* @vite-ignore */ `${href}?with-secret`)) as {
     default: { fetch: (request: Request) => Promise<Response> };
   };
-  const response = await worker.fetch(new Request("https://worker.example/jobs/import"));
-  expect(response.status).toBe(401);
+  const url = "https://worker.example/jobs/import";
+  expect((await worker.fetch(new Request(url))).status).toBe(401);
+
+  const waitUntil = vi.fn<(work: Promise<void>) => void>();
+  vi.stubGlobal(REQUEST_CONTEXT, { get: () => ({ waitUntil }) });
+  const accepted = await worker.fetch(
+    new Request(url, {
+      method: "POST",
+      headers: { authorization: "Bearer worker-secret" },
+      body: JSON.stringify({
+        jobId: "job1",
+        token: "job-token",
+        deadlineAt: 1_800_000_000_000,
+        convexUrl: "https://happy-animal-123.convex.cloud",
+      }),
+    }),
+  );
+  expect(accepted.status).toBe(202);
+  expect(waitUntil).toHaveBeenCalledOnce();
 });
 
 it.each([

@@ -1,6 +1,6 @@
 import type { VercelConfig } from "@vercel/config/v1";
 
-// 값은 모두 리터럴로 적는다(루트의 vercel.ts 와 같은 이유). 리전, 시간, 메모리는 scripts/bundle.ts 에 있다.
+// 값은 모두 리터럴로 적는다(루트의 vercel.ts 와 같은 이유). 리전, 시간, 메모리는 scripts/lib/bundle.ts 에 있다.
 export const config: VercelConfig = {
   framework: null,
   installCommand: "pnpm install --frozen-lockfile --filter @epub/worker...",
