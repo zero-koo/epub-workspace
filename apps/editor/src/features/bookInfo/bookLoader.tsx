@@ -1,0 +1,135 @@
+import { api } from "@epub/backend/convex/_generated/api.js";
+import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
+import { CatchBoundary, type ErrorComponentProps } from "@tanstack/react-router";
+import { type ReactNode, useEffect, useRef } from "react";
+import { errorCode, errorMessage } from "../../lib/messages.js";
+import { Banner } from "../../ui/banner.js";
+import { Button } from "../../ui/button.js";
+import { Failure, Loading, Skeleton } from "../../ui/states.js";
+import { useKeptQuery } from "../writing/keptQuery.js";
+import { BookActions } from "./bookActions.js";
+import { type BookFields, type BookForm, fieldsOf, isSameBook } from "./bookForm.js";
+import { BookTextFields } from "./bookTextFields.js";
+import { CoverField } from "./coverField.js";
+import type { CoverUpload } from "./coverUpload.js";
+
+interface BookLoaderProps {
+  projectId: Id<"projects">;
+  /** 책을 아직 받지 못했으면 `null` 이다. */
+  form: BookForm | null;
+  isEdited: boolean;
+  isSaving: boolean;
+  cover: CoverUpload;
+  onForm: (form: BookForm) => void;
+  /** 서버의 값으로 칸을 새로 채운다. */
+  onStart: (base: BookFields) => void;
+  /** 다른 화면으로 옮기기 전에 서랍을 닫는다. */
+  onLeave: () => void;
+}
+
+/** 서랍이 열려 있는 동안 책을 구독한다. 실패해도 서랍 안에서 그친다. */
+export function BookLoader(props: BookLoaderProps) {
+  return (
+    <CatchBoundary errorComponent={NotLoaded} getResetKey={() => props.projectId}>
+      <LoadedBook {...props} />
+    </CatchBoundary>
+  );
+}
+
+function NotLoaded({ error, reset }: ErrorComponentProps) {
+  return errorCode(error) === "not-found" ? (
+    <Failure message={errorMessage(error)} />
+  ) : (
+    <Failure
+      message="책 정보를 불러오지 못했습니다. 책은 서버에 그대로 있습니다."
+      onRetry={reset}
+    />
+  );
+}
+
+function LoadedBook({
+  projectId,
+  form,
+  isEdited,
+  isSaving,
+  cover,
+  onForm,
+  onStart,
+  onLeave,
+}: BookLoaderProps) {
+  const project = useKeptQuery(api.projects.get, { projectId });
+  const importId = useKeptQuery(api.imports.ofProject, { projectId });
+
+  useEffect(() => {
+    if (project !== undefined && form === null) {
+      onStart(project);
+    }
+  }, [project, form, onStart]);
+
+  if (project === undefined || form === null) {
+    return <LoadingBook />;
+  }
+  // 저장하는 동안에는 내 저장이 구독으로 먼저 온다.
+  const isKnown =
+    isSaving || isSameBook(project, form.base) || isSameBook(project, fieldsOf(form.draft));
+  return (
+    <div className="flex flex-col gap-4">
+      {isKnown ? null : (
+        <Banner
+          actions={<Button onClick={() => onStart(project)}>새로 불러오기</Button>}
+          title="다른 곳에서 책 정보가 바뀌었습니다."
+          tone="warning"
+        >
+          저장하면 덮어씁니다.
+        </Banner>
+      )}
+      <CoverField assetId={project.coverAssetId ?? null} cover={cover} />
+      <WhileEditing isSaving={isSaving}>
+        <BookTextFields form={form} onForm={onForm} />
+      </WhileEditing>
+      <BookActions
+        importId={importId ?? null}
+        isEdited={isEdited}
+        onLeave={onLeave}
+        projectId={projectId}
+        title={project.title}
+      />
+    </div>
+  );
+}
+
+/** 저장을 보낸 뒤에 고친 것은 저장되지 않은 채 서랍이 닫힌다. 그동안 칸을 막는다. */
+function WhileEditing({ isSaving, children }: { isSaving: boolean; children: ReactNode }) {
+  const ref = useRef<HTMLFieldSetElement>(null);
+  useEffect(() => {
+    // 칸이 서랍보다 늦게 오면 초점이 서랍의 제목에 있다. 작가가 이미 옮겼으면 그대로 둔다.
+    if (document.activeElement?.tagName === "H2") {
+      ref.current?.querySelector("input")?.focus();
+    }
+  }, []);
+  return (
+    <fieldset
+      className="flex min-w-0 flex-col gap-4 disabled:opacity-50"
+      disabled={isSaving}
+      ref={ref}
+    >
+      <legend className="sr-only">책 정보</legend>
+      {children}
+    </fieldset>
+  );
+}
+
+const ROWS = ["title", "author", "language", "description"];
+
+function LoadingBook() {
+  return (
+    <Loading label="책 정보를 불러오는 중">
+      <div className="flex flex-col gap-4">
+        <Skeleton className="aspect-2/3 w-24" />
+        {ROWS.map((row) => (
+          <Skeleton className="h-8 w-full" key={row} />
+        ))}
+      </div>
+    </Loading>
+  );
+}
