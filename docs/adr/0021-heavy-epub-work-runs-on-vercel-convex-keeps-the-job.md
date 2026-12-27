@@ -35,7 +35,7 @@ Convex Node 런타임을 2 GB 로 올리면 파싱과 빌드는 들어갈 수도
 
 ## 작업자의 배포 (2026-12-27, zk-note `epub-workspace#31`)
 
-- **운영**은 main 에 머지하면 나간다. 하루 배포 한도(Hobby 는 계정 전체 100번)를 아끼려고 다른 브랜치의 배포와 미리보기는 만들지 않는다(`apps/worker/vercel.ts`).
+- **운영**은 main 에 머지하면 나간다. 하루 배포 한도(Hobby 는 계정 전체 100번)를 아끼려고 다른 브랜치의 배포와 미리보기는 만들지 않는다(`apps/worker/vercel.ts`). 프로젝트 설정에서도 미리보기를 끈다(`previewDeploymentsDisabled`). `apps/worker` 가 없는 옛 브랜치는 이 파일을 읽을 수 없어, 설정이 없으면 배포가 실패로 남는다.
 - **작업자와 상관없는 커밋**은 두 겹으로 거른다. 먼저 Vercel 의 「Skip unaffected projects」가 작업자와 그 의존성이 그대로인 커밋을 건너뛴다. 하지만 `docs/` 처럼 워크스페이스 밖의 변경은 모든 프로젝트의 변경으로 본다([Monorepos](https://vercel.com/docs/monorepos#skipping-unaffected-projects)). 그것은 `scripts/skip-deploy.ts` 가 마지막으로 성공한 배포와 견줘 빌드 전에 취소한다. `pnpm-lock.yaml` 은 작업자가 바로 또는 건너서 쓰는 패키지만 견준다. 같은 커밋의 재배포는 환경 변수를 바꾼 것이므로 건너뛰지 않는다. 취소한 배포도 하루 한도에는 센다. 그래서 문서만 바꾼 머지도 한도를 한 번 쓴다.
 - **개발**은 git 에 연결하지 않고 필요할 때 명령으로 배포한다. 명령은 README 의 「Worker deploy」에 있다.
 - **파일 하나로 묶어 Build Output API 로 배포한다**(`scripts/lib/bundle.ts`). Vercel 의 기본 Node 빌더는 워크스페이스 패키지의 `.ts` 를 `.js` 로 바꾸면서 `package.json` 의 `exports` 는 `.ts` 로 남겨, 배포한 함수가 `@epub/*` 를 찾지 못한다. 묶을 때 `@vercel/blob` 이나 `packages/backend` 의 코드가 들어오면 실패한다.
