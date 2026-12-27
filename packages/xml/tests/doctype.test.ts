@@ -62,6 +62,7 @@ const ACCEPTED: readonly [title: string, doctype: () => string][] = [
     "XHTML 1.0 Strict",
     () => `<!DOCTYPE html PUBLIC '-//W3C//DTD XHTML 1.0 Strict//EN' '${origin}/strict.dtd'>`,
   ],
+  ["SVG 1.1", () => `<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "${origin}/svg11.dtd">`],
   ["NCX", () => `<!DOCTYPE ncx PUBLIC "-//NISO//DTD ncx 2005-1//EN" "${origin}/ncx.dtd">`],
 ];
 

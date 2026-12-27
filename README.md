@@ -47,6 +47,7 @@ To try the build without deploying, run `VERCEL_ENV=preview sh packages/backend/
 - `packages/epub-validate` — runs epubcheck on an `.epub` file and returns its issues
 - `packages/chapter` — chapter document schema, normalization, and the XHTML reader and writer
 - `packages/epub` — reads an `.epub` into a book (`parseEpub`) and writes one (`buildEpub`)
+- `packages/svg-sanitize` — removes scripts and external references from an SVG (`sanitizeSvg`)
 - `packages/xml` — XML parsing and writing with one implementation for Node and one for the browser
 - `fixtures` — sample books, their licences, and the round-trip tests
 - `apps/editor` — TanStack Start frontend (Phase 4)

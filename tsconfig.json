@@ -6,6 +6,7 @@
     { "path": "./packages/chapter" },
     { "path": "./packages/epub" },
     { "path": "./packages/epub-validate" },
+    { "path": "./packages/svg-sanitize" },
     { "path": "./packages/xml" }
   ]
 }
