@@ -3,7 +3,7 @@
 
 import { parentPort } from "node:worker_threads";
 import { SvgError, sanitizeSvg } from "@epub/svg-sanitize";
-import type { SvgAnswer } from "./svgSanitizer.js";
+import type { SvgAnswer, SvgThreadMessage } from "./svgSanitizer.js";
 
 async function answer(bytes: Uint8Array): Promise<SvgAnswer> {
   try {
@@ -13,6 +13,9 @@ async function answer(bytes: Uint8Array): Promise<SvgAnswer> {
   }
 }
 
+const send = (message: SvgThreadMessage) => parentPort?.postMessage(message);
+
 parentPort?.on("message", async (bytes: Uint8Array) => {
-  parentPort?.postMessage(await answer(bytes));
+  send(await answer(bytes));
 });
+send({ status: "ready" });

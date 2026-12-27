@@ -2,7 +2,7 @@
 /**
  * SVG 정화를 스레드 하나에서 차례로 돌린다(docs/ARCHITECTURE.md §11.1).
  *
- * 정화는 길면 몇 초 동안 이벤트 루프를 멈추고 1 GB 가까이 쓴다. 같은 인스턴스가 다른 작업의 요청도 받으므로 스레드로
+ * 정화는 길면 십몇 초 동안 이벤트 루프를 멈추고 1 GB 가까이 쓴다. 같은 인스턴스가 다른 작업의 요청도 받으므로 스레드로
  * 떼어 내고, 한 번에 하나만 돌려 메모리를 지킨다.
  */
 
@@ -11,14 +11,17 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { Worker } from "node:worker_threads";
 import type { SvgErrorCode } from "@epub/svg-sanitize";
 
-/** 스레드의 답. */
+/** 스레드가 뜨면 한 번 `ready` 를, SVG 를 받을 때마다 나머지 가운데 하나를 보낸다. */
+export type SvgThreadMessage = { status: "ready" } | SvgAnswer;
 export type SvgAnswer =
   { status: "sanitized"; bytes: Uint8Array } | { status: "rejected"; code: SvgErrorCode };
 
+/** `timed-out` 은 제한 시간을 넘긴 것, `crashed` 는 메모리가 모자라거나 해서 스레드가 죽은 것이다. */
+export type SvgRejection = SvgErrorCode | "timed-out" | "crashed";
+
 export type SvgOutcome =
-  | SvgAnswer
-  /** 정화할 수 없는 SVG 다. 제한 시간을 넘겼거나, 메모리가 모자라거나 해서 스레드가 죽었다. */
-  | { status: "rejected"; code: "timed-out" | "crashed" }
+  | { status: "sanitized"; bytes: Uint8Array }
+  | { status: "rejected"; code: SvgRejection }
   /** 기다리는 동안 차례가 오지 않았다. 이 SVG 의 잘못이 아니므로 다시 부르면 된다. */
   | { status: "busy" };
 
@@ -29,7 +32,10 @@ export interface SvgSanitizerOptions {
   timeoutMs?: number;
 }
 
-/** `maxWaitMs` 안에 차례가 오지 않으면 `busy` 다. 적지 않으면 차례가 올 때까지 기다린다. */
+/**
+ * `maxWaitMs` 안에 차례가 오지 않으면 `busy` 다. 적지 않으면 차례가 올 때까지 기다린다. 스레드가 뜨지 않으면 예외다. SVG 의
+ * 잘못이 아니라 배포가 잘못된 것이다.
+ */
 export type SanitizeSvg = (
   bytes: Uint8Array,
   options?: { maxWaitMs?: number },
@@ -48,7 +54,7 @@ export function createSvgSanitizer({
   let thread: Worker | undefined;
   let lastTurn: Promise<void> = Promise.resolve();
 
-  const startThread = () => {
+  const startThread = async (signal: AbortSignal): Promise<Worker> => {
     const started = new Worker(threadUrl, {
       // 환경 변수에는 Convex 와 나눈 비밀이 있다.
       env: {},
@@ -64,17 +70,24 @@ export function createSvgSanitizer({
       }
     });
     started.unref();
-    return started;
+    try {
+      await once(started, "message", { signal });
+      return started;
+    } catch (error) {
+      await started.terminate();
+      throw new Error("SVG 를 정화하는 스레드가 뜨지 않았다", { cause: error });
+    }
   };
 
   const run = async (bytes: Uint8Array): Promise<SvgOutcome> => {
-    thread ??= startThread();
-    const current = thread;
     const signal = AbortSignal.timeout(timeoutMs);
+    thread ??= await startThread(signal);
+    const current = thread;
+    // 큰 버퍼의 한 조각을 그대로 보내면 버퍼가 통째로 복사된다.
+    const copy = new Uint8Array(bytes);
+    current.postMessage(copy, [copy.buffer]);
     try {
-      const answered = once(current, "message", { signal });
-      current.postMessage(bytes);
-      const [answer] = (await answered) as [SvgAnswer];
+      const [answer] = (await once(current, "message", { signal })) as [SvgAnswer];
       return answer;
     } catch {
       thread = undefined;
