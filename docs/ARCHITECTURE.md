@@ -702,7 +702,7 @@ Convex 에 저장하는 모든 본문은 두 단계를 통과한다. 모양 검�
 | 2 | **챕터 직렬화** | `chapter-codec`(`node-xml-adapter`). 먼저 `chapter-migrations` 가 오래된 문서를 이전 | 미리보기와 같은 코드 경로. |
 | 3 | **패키징** | `epub-build` | `container.xml`, OPF3(매니페스트, 스파인, Dublin Core), `nav.xhtml`(목차, 랜드마크) 합성. 이미지·폰트는 `jobAction` 이 준 읽기 주소로 Blob 에서 하나씩 흘려 읽는다. 초안 챕터는 옵션이 꺼져 있으면 스파인·목차에서 뺀다. |
 | 4 | **압축** | `epub-zip` | `mimetype` 이 첫 항목, STORED(무압축, extra field 없음), 나머지는 DEFLATE. |
-| 5 | **검증** | `epub-validate` | 결과물의 sha256 으로 `validationResults` 캐시 조회(작업자만 볼 수 있고 작가는 자기 내보내기로만 결과를 본다). 없으면 프로젝트별·작가별 하루 상한 안에서 epubcheck 실행. 상한에 걸리면 `'skipped-rate-limited'`, 옵션이 꺼져 있으면 `'skipped-by-user'`, 러너가 죽거나 시간을 넘기면 한 번 더 시도한 뒤 `'failed-to-run'`. 어느 경우든 내보내기는 끝난다. |
+| 5 | **검증** | `epub-validate` | 결과물의 sha256 으로 `validationResults` 캐시 조회(작업자만 볼 수 있고 작가는 자기 내보내기로만 결과를 본다). 없으면 프로젝트별·작가별 하루 상한 안에서 epubcheck 실행. 상한에 걸리면 `'skipped-rate-limited'`, 옵션이 꺼져 있으면 `'skipped-by-user'`, 러너가 죽거나 시간을 넘기면 한 번 더 시도한 뒤 `'failed-to-run'`. 러너는 `@epub/epub-validate/sandbox` 의 `validateInSandbox` 다. 실행 실패를 이슈와 구별되는 결과로 주고, `.epub` 스트림을 열거나 읽다 난 오류만 던진다. 스트림은 여는 함수로 받아 보낼 준비가 끝난 뒤에 연다. 응답한 뒤 Sandbox 를 멈추는 일은 `waitUntil` 로 맡긴다. 스냅샷 id 는 환경 변수 `EPUBCHECK_SNAPSHOT_ID` 에 있다. 어느 경우든 내보내기는 끝난다. |
 | 6 | **저장** | `jobMutation` | `jobAction` 에서 결과물 크기만큼의 올리기 주소를 받아 PUT 한 번으로 Blob 에 올린다. 크기에 상관없이 나눠 올리지 않는다(ADR-0020). `jobAction` 이 `head()` 로 확인한 뒤 mutation 하나가 밀려났는지 확인하고, 파일을 `stored` 로 바꾸고, `assets` 행을 만들고, `status='done'` 으로 바꾼다. |
 
 **`epub-build` 의 규칙**(`packages/epub` 의 `buildEpub`)
@@ -714,7 +714,7 @@ Convex 에 저장하는 모든 본문은 두 단계를 통과한다. 모양 검�
 - **고쳐 쓰는 것.** 제목, 메타데이터, 목차에서 XML 이 받지 않는 제어 문자를 뺀다(§9.3 과 같은 규칙). 짝이 없는 서로게이트는 저장할 때 거절하지만 여기서는 함께 뺀다. 언어 태그의 `_` 는 `-` 로 바꾼다(`ko_KR` 은 RSC-005 오류다).
 - **기본 스타일**은 `@epub/epub/default-style` 의 글자 하나다. import 가 없어 브라우저의 미리보기도 같은 것을 쓴다(ADR-0004).
 - **폰트**는 매니페스트에 넣어 파일을 보존하지만 스타일이 가리키지 않는다(§14 D21).
-- **잰 값**(2026-12-26, Apple silicon, Node 26, 별도 프로세스). 챕터 100개와 1 MB 이미지 150장인 책의 최대 RSS 는 136~152 MB(3번)이고 이미지가 없으면 100 MB 다. 한 화에 80문단, 본문 JSON 이 모두 17.8M 글자인 1 000 챕터 책은 만드는 데 0.83~1.01초(8번), 최대 RSS 약 250 MB, epubcheck 3.2~3.4초(3번)다. 챕터를 XHTML 로 쓰는 데는 0.2초가 안 들고 나머지는 압축해 파일로 쓰는 시간이다. Sandbox 의 검증 약 16초(ADR-0025)를 더해도 30초 예산에 약 13초가 남는다. 본문 읽기와 올리기, Vercel 함수에서의 속도는 재지 않았다.
+- **잰 값**(2026-12-26, Apple silicon, Node 26, 별도 프로세스). 챕터 100개와 1 MB 이미지 150장인 책의 최대 RSS 는 136~152 MB(3번)이고 이미지가 없으면 100 MB 다. 한 화에 80문단, 본문 JSON 이 모두 17.8M 글자인 1 000 챕터 책은 만드는 데 0.83~1.01초(8번), 최대 RSS 약 250 MB, epubcheck 3.2~3.4초(3번)다. 챕터를 XHTML 로 쓰는 데는 0.2초가 안 들고 나머지는 압축해 파일로 쓰는 시간이다. Sandbox 의 검증 15.8초(ADR-0025)를 더해도 30초 예산에 약 13초가 남는다. 본문 읽기와 올리기, Vercel 함수에서의 속도는 재지 않았다.
 
 ### 10.3 동시성과 멱등성
 
