@@ -37,10 +37,10 @@ const DRAWING = svg(
   ' version="1.1" width="100" height="100" viewBox="0 0 100 100"',
 );
 
-it("정화할 것이 없는 그림은 뜻이 같은 XML 로 나온다", () => {
+it("정화할 것이 없는 그림은 뜻이 같은 XML 로 나온다", async () => {
   const { canonicalizeXHTML } = nodeXmlAdapter;
   // `spacing` 은 DOMPurify 의 목록에 없고 브라우저도 쓰지 않는다. `:hover` 는 그림에서 일어나지 않지만 규칙은 남는다.
-  expect(canonicalizeXHTML(sanitize(DRAWING))).toBe(
+  expect(canonicalizeXHTML(await sanitize(DRAWING))).toBe(
     canonicalizeXHTML(DRAWING.replace(' spacing="auto"', "")),
   );
 });

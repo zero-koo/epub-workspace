@@ -11,6 +11,12 @@ const MAX_MARKUP = 200_000;
 /** 한 요소의 속성 수. DOM 에서 속성을 지우는 시간이 이 수의 제곱으로 는다. */
 const MAX_ATTRIBUTES = 256;
 
+/** 속성값 하나의 글자 수. DOMPurify 가 값마다 빈칸을 하나씩 지운 사본을 만들어 메모리를 많이 쓴다. */
+const MAX_VALUE_CHARS = 100_000;
+
+/** 정상 그림에서도 값이 긴 속성. */
+const LONG_ATTRIBUTES: ReadonlySet<string> = new Set(["d", "points"]);
+
 /** 문법대로 읽는 CSS 의 글자 수를 모두 더한 것. */
 const MAX_CSS_CHARS = 1_000_000;
 
@@ -22,6 +28,10 @@ const MAX_EXPANDED_ELEMENTS = 200_000;
 
 /** `<use>` 를 따라 들어간 것까지 더한 깊이. 자기를 다시 부르는 `<use>` 도 여기서 걸린다. */
 const MAX_EXPANDED_DEPTH = 1000;
+
+/** 그림을 바로 넣은 주소. */
+const DATA_ADDRESS = /^\s*data:/iu;
+export const isDataAddress = (address: string) => DATA_ADDRESS.test(address);
 
 const MARKUP = /[<=]/gu;
 
@@ -43,7 +53,12 @@ export function assertMarkup(source: string) {
 }
 
 export function assertAttributes({ attributes }: XmlElement) {
-  if (attributes.length > MAX_ATTRIBUTES) {
+  const hasLongValue = attributes.some(
+    ({ name, value }) =>
+      value.length > MAX_VALUE_CHARS &&
+      !(LONG_ATTRIBUTES.has(name) || (name === "href" && isDataAddress(value))),
+  );
+  if (attributes.length > MAX_ATTRIBUTES || hasLongValue) {
     throw new SvgError("too-complex");
   }
 }

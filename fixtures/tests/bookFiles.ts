@@ -3,7 +3,7 @@ import type { Buffer } from "node:buffer";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
-import { type Book, bookIdentifier, buildEpub } from "@epub/epub";
+import { type Book, type BookAsset, bookIdentifier, buildEpub } from "@epub/epub";
 import { sanitizeSvg } from "@epub/svg-sanitize";
 import { epubsIn } from "../src/licenses.js";
 import { FIXTURES, toEpub } from "../src/synthetic.js";
@@ -41,9 +41,12 @@ export const build = (book: Book): Promise<Buffer> =>
   buffer(buildEpub(book, { identifier: bookIdentifier("project"), modifiedAt: 0 }));
 
 /** 저장하기 전에 가져오기가 하듯 SVG 를 정화한 책. */
-export const sanitized = (book: Book): Book => ({
-  ...book,
-  assets: book.assets.map(({ isUnsanitizedSvg, ...asset }) =>
-    isUnsanitizedSvg ? { ...asset, data: sanitizeSvg(asset.data as Uint8Array) } : asset,
-  ),
-});
+export async function sanitized(book: Book): Promise<Book> {
+  const assets: BookAsset[] = [];
+  for (const { isUnsanitizedSvg, ...asset } of book.assets) {
+    // biome-ignore lint/performance/noAwaitInLoops: 한꺼번에 정화하면 메모리를 그만큼 더 쓴다
+    const data = isUnsanitizedSvg ? await sanitizeSvg(asset.data as Uint8Array) : asset.data;
+    assets.push({ ...asset, data });
+  }
+  return { ...book, assets };
+}

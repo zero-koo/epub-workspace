@@ -155,7 +155,7 @@ it("읽을 수 있는 픽스처마다 읽혀야 하는 것이 적혀 있다", ()
 
 it.concurrent.each(READABLE)("%s 를 읽고, 만들고, 다시 읽어도 같다", async (name, read) => {
   const parsed = await parseEpub(await read());
-  const book = sanitized(parsed.book);
+  const book = await sanitized(parsed.book);
   const { text, ...expected } = EXPECTED[name]!;
   expect(summaryOf(parsed)).toEqual({
     tocEntries: expected.chapters,
@@ -168,7 +168,7 @@ it.concurrent.each(READABLE)("%s 를 읽고, 만들고, 다시 읽어도 같다"
 
   const epub = await build(book);
   const again = await parseEpub(epub);
-  expect(await comparable(sanitized(again.book))).toEqual(await comparable(book));
+  expect(await comparable(await sanitized(again.book))).toEqual(await comparable(book));
   expect(again.warnings).toEqual([]);
   expect(await checkFixture(`built/${name}`, epub)).toEqual([]);
 });

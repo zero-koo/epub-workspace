@@ -40,6 +40,9 @@ const CSS = array(
   tuple(
     constantFrom(
       "a",
+      "@keyframes x url(https://evil.example/)",
+      "@supports f(url(x))",
+      "@media",
       "#a",
       String.raw`#a\:b`,
       "@media x{b",
@@ -97,9 +100,9 @@ const { element } = letrec<{ element: string }>((tie) => ({
 }));
 
 /** 정화한 글. 자기를 부르는 `<use>` 라 거절했으면 `undefined` 다. */
-function sanitizeUnlessLoop(source: string): string | undefined {
+async function sanitizeUnlessLoop(source: string): Promise<string | undefined> {
   try {
-    return sanitize(source);
+    return await sanitize(source);
   } catch (error) {
     if ((error as { code?: unknown }).code === "too-complex") {
       return;
@@ -111,17 +114,56 @@ function sanitizeUnlessLoop(source: string): string | undefined {
 it("무엇을 넣어도 위험한 것이 남지 않고, 다시 정화해도 같다", async () => {
   let checked = 0;
   await assert(
-    property(array(element, { minLength: 1, maxLength: 5 }), (elements) => {
-      const output = sanitizeUnlessLoop(svg(elements.join("")));
+    property(array(element, { minLength: 1, maxLength: 5 }), async (elements) => {
+      const output = await sanitizeUnlessLoop(svg(elements.join("")));
       if (output === undefined) {
         return;
       }
       checked += 1;
       expect(leftovers(output)).toEqual([]);
       expect(output).not.toMatch(/evil|javascript|text\/html/u);
-      expect(sanitize(output)).toBe(output);
+      expect(await sanitize(output)).toBe(output);
     }),
     { numRuns: 3000 },
   );
   expect(checked).toBeGreaterThan(2000);
+});
+
+const TOKEN = constantFrom(
+  "url(#a)",
+  "url(x)",
+  "red",
+  String.raw`\B9D1`,
+  String.raw`\C740 `,
+  String.raw`\;`,
+  "'/*'",
+  "/**/",
+  "--x",
+  "+",
+  ",",
+  ";",
+  ":",
+  " ",
+  "fill:",
+  "f(",
+  ")",
+  "{",
+  "}",
+  "@media",
+  "!",
+);
+const LOOSE_CSS = array(TOKEN, { maxLength: 8 }).map((tokens) => escaped(tokens.join("")));
+
+it("이스케이프와 주석을 섞은 CSS 도 다시 정화하면 같다", async () => {
+  await assert(
+    property(LOOSE_CSS, LOOSE_CSS, async (value, css) => {
+      const output = await sanitize(
+        svg(
+          `<g id="a" fill="${value}" font-family="${value}" style="fill:${value}"/><style>a{fill:${css}}</style><style>${css}</style>`,
+        ),
+      );
+      expect(await sanitize(output)).toBe(output);
+    }),
+    { numRuns: 3000 },
+  );
 });

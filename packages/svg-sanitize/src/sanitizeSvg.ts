@@ -1,3 +1,5 @@
+// biome-ignore-all lint/correctness/noNodejsModules: SVG 를 정화하는 작업자는 Node 에서 돈다(ADR-0021)
+import { setImmediate } from "node:timers/promises";
 import { NS, XmlError } from "@epub/xml";
 import { nodeXmlAdapter } from "@epub/xml/node";
 import { SvgError } from "./error.js";
@@ -10,8 +12,11 @@ import { localize } from "./references.js";
  * SVG 파일에서 스크립트와 파일 밖을 가리키는 주소를 뺀다(docs/ARCHITECTURE.md §11). Node 에서만 돈다.
  *
  * 결과는 UTF-8 로 적은 XML 이고, 다시 정화해도 바이트까지 같다. 정화할 수 없으면 `SvgError` 를 던진다.
+ *
+ * jsdom 이 만든 문서는 이벤트 루프가 한 번 돌아야 메모리에서 풀린다. 그래서 파일마다 한 번 돌고 시작한다.
  */
-export function sanitizeSvg(bytes: Uint8Array): Uint8Array {
+export async function sanitizeSvg(bytes: Uint8Array): Promise<Uint8Array> {
+  await setImmediate();
   try {
     assertSize(bytes);
     const source = decode(bytes);

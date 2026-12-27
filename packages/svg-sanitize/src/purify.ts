@@ -19,6 +19,8 @@ const CONFIG: Config & { IN_PLACE: true } = {
     "unicode-bidi",
     "xml:lang",
   ],
+  // 콜론이 있으면 주소로 보고 지우는데, 주소가 아니라 이름이나 숫자인 속성.
+  ADD_URI_SAFE_ATTR: ["d", "font-family", "in", "in2", "points", "result"],
   // 남겨 두면 스크립트 없이도 주소와 모습을 바꾼다. `animate` 와 `set` 은 DOMPurify 가 이미 뺀다.
   FORBID_TAGS: ["animatecolor", "animatemotion", "animatetransform", "mpath", "metadata"],
   // SVG 는 모르는 요소의 자식을 그리지 않는다. 꺼내 놓으면 안 보이던 것이 보인다.
