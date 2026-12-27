@@ -36,7 +36,9 @@ function replaceBody(fresh: HTMLElement): void {
   }
 }
 
-function render({ xhtml, theme }: RenderMessage): void {
+let shownChapter: string | undefined;
+
+function render({ chapterId, xhtml, theme }: RenderMessage): void {
   const chapter = new DOMParser().parseFromString(xhtml, "application/xhtml+xml");
   for (const element of chapter.body.querySelectorAll(REMOVED)) {
     element.remove();
@@ -51,6 +53,10 @@ function render({ xhtml, theme }: RenderMessage): void {
   root.lang = chapter.documentElement.lang;
   root.dataset.theme = theme;
   replaceBody(chapter.body);
+  if (chapterId !== shownChapter) {
+    shownChapter = chapterId;
+    scrollTo(0, 0);
+  }
 }
 
 /** 각주로 간다. `id` 는 비어 있지 않다. 주소의 `#` 를 바꾸면 편집기의 뒤로 가기에 끼어들어 직접 민다. */

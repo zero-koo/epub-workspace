@@ -16,6 +16,8 @@ const READY_TIMEOUT_MS = 5000;
 const IMAGE_RETRY_MS = 60_000;
 
 export interface PreviewProps {
+  /** 바뀌면 틀이 새 챕터를 맨 위에서 보인다. */
+  chapterId: string;
   doc: ChapterDoc;
   /** 챕터 제목. 내보낸 책처럼 `<title>` 에만 들어가고 화면에는 나오지 않는다. */
   title: string | null;
@@ -46,13 +48,18 @@ export function Preview(props: PreviewProps) {
 }
 
 function draw(frame: HTMLIFrameElement | null, chapter: ChapterView, theme: "light" | "dark") {
-  const message: RenderMessage = { type: "render", xhtml: toXhtml(chapter), theme };
+  const message: RenderMessage = {
+    type: "render",
+    chapterId: chapter.chapterId,
+    xhtml: toXhtml(chapter),
+    theme,
+  };
   // 프레임의 출처가 `null` 이라 받는 곳을 적을 수 없다. CSP 의 `frame-src` 가 프레임을 우리 사이트에 묶어 둔다(ADR-0013).
   frame?.contentWindow?.postMessage(message, "*");
 }
 
 function Phone({ onRetry, onImageError, ...chapter }: PreviewProps & { onRetry: () => void }) {
-  const { doc, title, language, imageUrls } = chapter;
+  const { chapterId, doc, title, language, imageUrls } = chapter;
   const frame = useRef<HTMLIFrameElement>(null);
   const reported = useRef(new Map<string, number>());
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
@@ -94,11 +101,11 @@ function Phone({ onRetry, onImageError, ...chapter }: PreviewProps & { onRetry: 
       return;
     }
     const timer = setTimeout(
-      () => draw(frame.current, { doc, title, language, imageUrls }, theme),
+      () => draw(frame.current, { chapterId, doc, title, language, imageUrls }, theme),
       REDRAW_DELAY_MS,
     );
     return () => clearTimeout(timer);
-  }, [state, doc, title, language, imageUrls, theme]);
+  }, [state, chapterId, doc, title, language, imageUrls, theme]);
 
   if (state === "failed") {
     return (

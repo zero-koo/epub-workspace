@@ -83,7 +83,7 @@ export interface Sites {
   evil: Site;
   /** 편집기를 열고 프레임이 준비될 때까지 기다린다. `isLocked` 가 아니면 편집기에 `frame-src` 가 없다. */
   open: (options?: { isLocked?: boolean; hasPolicy?: boolean }) => Promise<FrameLocator>;
-  render: (body: string, theme?: RenderMessage["theme"]) => Promise<void>;
+  render: (body: string, theme?: RenderMessage["theme"], chapterId?: string) => Promise<void>;
   /** 같은 브라우저의 요청이 여러 번 오갈 때까지 기다린다. 그동안 오지 않은 요청은 막힌 것으로 본다. 막지 않은 테스트도 이만큼만 기다린다. */
   settle: () => Promise<void>;
   /** 프레임이 편집기에 보낸 글. */
@@ -132,8 +132,8 @@ async function startSites(page: Page): Promise<Sites & { close: () => void }> {
       await page.waitForFunction("messages.some(({ type }) => type === 'ready')");
       return page.frameLocator("iframe").first();
     },
-    async render(body, theme = "light") {
-      const message: RenderMessage = { type: "render", xhtml: chapter(body), theme };
+    async render(body, theme = "light", chapterId = "c1") {
+      const message: RenderMessage = { type: "render", chapterId, xhtml: chapter(body), theme };
       await page.evaluate((data) => frames[0]?.postMessage(data, "*"), message);
     },
     async settle() {

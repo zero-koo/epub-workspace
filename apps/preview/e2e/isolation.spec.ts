@@ -1,5 +1,5 @@
 import { expect, type FrameLocator } from "@playwright/test";
-import { type Sites, it as test } from "./sites.js";
+import { chapter, type Sites, it as test } from "./sites.js";
 
 /** 돌면 편집기에 `ran` 을 보낸다. */
 const RUN = "parent.postMessage({ type: 'ran' }, '*')";
@@ -141,9 +141,12 @@ test("편집기가 아닌 창이 보낸 글은 무시한다", async ({ page, sit
   await sites.render("<p>작가의 글</p>");
   await page.evaluate("showEvilFrame()");
   await expect.poll(() => sites.evil.requests).toContain("GET /");
-  await frame.locator("body").evaluate(() => {
-    postMessage({ type: "render", xhtml: "<html><body>자기에게 보낸 글</body></html>" }, "*");
-  });
+  await frame
+    .locator("body")
+    .evaluate(
+      (_, xhtml) => postMessage({ type: "render", chapterId: "c1", xhtml, theme: "light" }, "*"),
+      chapter("<p>자기에게 보낸 글</p>"),
+    );
   await sites.settle();
 
   await expect(frame.locator("body")).toHaveText("작가의 글");

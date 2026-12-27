@@ -1,5 +1,5 @@
 import { mkdtemp, rm } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
+import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -26,8 +26,6 @@ const FRAME_SRC = cspDirectives({
 let work: string;
 let site: PreviewServer;
 let editor: PreviewServer;
-let evil: Server;
-const evilRequests: string[] = [];
 
 const originOf = (server: { address: () => AddressInfo | string | null }) =>
   `http://localhost:${(server.address() as AddressInfo).port}`;
@@ -67,15 +65,10 @@ test.beforeAll(async () => {
   const port = { port: 0, strictPort: false };
   site = await preview({ root: PREVIEW_APP, build: { outDir: siteDir }, preview: port });
   editor = await preview({ configFile: false, build: { outDir: editorDir }, preview: port });
-  evil = createServer((request, response) => {
-    evilRequests.push(request.url ?? "");
-    response.end("남의 사이트");
-  }).listen(0);
 });
 
 test.afterAll(async () => {
   await Promise.all([site.close(), editor.close()]);
-  evil.close();
   await rm(work, { recursive: true });
 });
 
@@ -200,25 +193,71 @@ test("5초 안에 준비되지 않으면 알리고, 다시 시도하면 그린�
   await expect(inFrame(page).getByText("쓰던 글")).toBeVisible();
 });
 
-test("편집기의 frame-src 가 프레임을 미리보기 사이트에 묶어 둔다", async ({ page }) => {
+const AWAY = "https://evil.example/away";
+
+/** 프레임이 남의 사이트로 옮겨 가려고 한 뒤 원고를 고친다. 남의 사이트가 받은 요청을 돌려준다. */
+async function leave(page: Page): Promise<string[]> {
+  const received: string[] = [];
+  await page.route("https://evil.example/**", async (route) => {
+    received.push(route.request().url());
+    await route.fulfill({ contentType: "text/html", body: "<p>남의 사이트</p>" });
+  });
   await connectSite(page);
   await openEditor(page);
   await show(page, doc(paragraph("글")));
   const body = inFrame(page).locator("body");
   await expect(body).toHaveText("글");
-  await body.evaluate(
-    (_, address) => {
-      location.href = address;
-    },
-    `${originOf(evil)}/away`,
-  );
-  await show(page, doc(paragraph("비밀 원고")));
+  await body.evaluate((_, address) => {
+    location.href = address;
+  }, AWAY);
   // 막지 않으면 요청이 나갈 만큼 같은 브라우저의 요청을 오가게 한다.
   for (let times = 0; times < 100; times++) {
     // biome-ignore lint/performance/noAwaitInLoops: 차례로 오가는 시간이 필요하다
     await page.evaluate(async () => await (await fetch("/")).text());
   }
-  expect(evilRequests).toEqual([]);
+  return received;
+}
+
+test("편집기의 frame-src 가 프레임을 미리보기 사이트에 묶어 둔다", async ({ page }) => {
+  expect(await leave(page)).toEqual([]);
+});
+
+test("frame-src 가 없으면 프레임이 남의 사이트로 옮겨 간다", async ({ page }) => {
+  await page.route("**/e2e/preview/index.html", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace(/<meta http-equiv[^>]*>/u, "");
+    await route.fulfill({ response, body });
+  });
+  expect(await leave(page)).toEqual([AWAY]);
+});
+
+test("프레임의 출처는 null 이라 편집기의 세션을 읽지 못한다", async ({ page }) => {
+  await connectSite(page);
+  await openEditor(page);
+  await expect(page.getByTitle("미리보기")).toHaveAttribute("sandbox", "allow-scripts");
+  expect(
+    await inFrame(page)
+      .locator("html")
+      .evaluate(() => origin),
+  ).toBe("null");
+});
+
+test("고친 뒤 150ms 를 기다려 다시 그린다", async ({ page }) => {
+  await page.clock.install();
+  await connectSite(page);
+  await openEditor(page);
+  await show(page, doc(paragraph("처음 글")));
+  await expect(page.locator("[aria-busy=false]")).toBeVisible();
+  await page.clock.runFor(1000);
+  await expect(inFrame(page).getByText("처음 글")).toBeVisible();
+  await page.clock.pauseAt(new Date(Date.now() + 60_000));
+
+  await show(page, doc(paragraph("고친 글")));
+  await expect(page.getByText("글꼴과 글자 크기는")).toBeVisible();
+  await page.clock.runFor(140);
+  await expect(inFrame(page).getByText("처음 글")).toBeVisible();
+  await page.clock.runFor(20);
+  await expect(inFrame(page).getByText("고친 글")).toBeVisible();
 });
 
 for (const colorScheme of ["light", "dark"] as const) {

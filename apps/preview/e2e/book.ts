@@ -33,9 +33,13 @@ export async function chapterAt(book: string, place: (typeof PLACES)[number]): P
 export async function openChapter(
   page: Page,
   sites: Sites,
-  message: Omit<RenderMessage, "type">,
+  message: Pick<RenderMessage, "xhtml" | "theme">,
 ): Promise<void> {
   await page.goto(sites.preview.origin);
-  await page.evaluate((data) => postMessage(data, "*"), { type: "render", ...message });
+  await page.evaluate((data) => postMessage(data, "*"), {
+    type: "render",
+    chapterId: "c1",
+    ...message,
+  });
   await page.waitForFunction(() => document.body.childElementCount > 0);
 }

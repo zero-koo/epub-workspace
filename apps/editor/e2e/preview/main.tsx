@@ -25,6 +25,7 @@ globalThis.harness = {
     root.render(
       <div className="h-screen max-w-[420px]">
         <Preview
+          chapterId="c1"
           doc={doc}
           imageUrls={new Map(Object.entries(imageUrls))}
           language="ko"

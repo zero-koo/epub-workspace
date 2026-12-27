@@ -11,12 +11,14 @@ export type FrameMessage = { type: "ready" } | { type: "image-error"; src: strin
 
 export interface RenderMessage {
   type: "render";
+  chapterId: string;
   xhtml: string;
   theme: "light" | "dark";
 }
 
 /** 그릴 챕터와 그리는 데 필요한 것. */
 export interface ChapterView {
+  chapterId: string;
   doc: ChapterDoc;
   title: string | null;
   language: string;

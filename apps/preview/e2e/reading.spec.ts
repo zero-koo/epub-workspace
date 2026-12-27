@@ -34,6 +34,19 @@ test("다시 그려도 밀어 둔 자리가 그대로고 이미지를 다시 받
   await expect(frame.locator("img")).toHaveCount(3);
 });
 
+test("다른 챕터로 바꾸면 맨 위에서 보인다", async ({ sites }) => {
+  const frame = await sites.open();
+  await sites.render(lines(200), "light", "c1");
+  const html = frame.locator("html");
+  await expect(frame.getByText("199번째 문단")).toHaveCount(1);
+  await html.evaluate(() => scrollTo(0, 3000));
+
+  await sites.render(lines(200, "다음 챕터의 문단"), "light", "c2");
+
+  await expect(frame.getByText("0번째 다음 챕터의 문단", { exact: true })).toBeInViewport();
+  expect(await html.evaluate(() => scrollY)).toBe(0);
+});
+
 test("각주 참조를 누르면 틀 안에서 각주로 간다", async ({ page, sites }) => {
   const frame = await sites.open();
   await sites.render(
