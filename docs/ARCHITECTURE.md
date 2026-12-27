@@ -102,7 +102,7 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 | `export-snapshot` | Convex | 시작한 시점의 책을 `exportParts` 에 적고 읽는 유일한 곳. 파일은 `lib/exportSnapshot.ts` 다. |
 | `chapter-ops` | Convex | 간격을 둔 위치로 순서 바꾸기, 초안 표시, 버전 기록 목록과 미리보기, 현재로 복원과 새 챕터로 복원, 분할 시 각주 무결성, `assets` 를 조회하는 `validateReferences(doc, projectId)`. 순서 바꾸기, 버전 기록, 복원은 `chapterOps.ts` 에, 만들기, 저장, 초안 표시, 지우기는 `chapters.ts` 에 있다. |
 | `toc` | Convex | 가져온 책의 목차(§5.1). 영구 삭제 말고 `tocs` 를 다루는 유일한 곳이고 파일은 `lib/toc.ts` 다. 가져오기는 `saveToc`, 내보내기는 `getToc` 와 `toFlatToc` 를 부른다. |
-| `worker` | Vercel | `apps/worker`. Convex 가 부르는 주소(§7.1). 비밀, 경로, 메서드, 본문을 차례로 확인하고 202 로 답한 뒤 `import` 나 `export` 처리기를 돌린다. 처리기가 던진 예외는 여기서 끝난다. |
+| `worker` | Vercel | `apps/worker`. Convex 가 부르는 주소(§7.1). 비밀, 경로, 메서드, 본문을 차례로 확인하고 202 로 답한 뒤 `import` 나 `export` 처리기를 돌린다. 처리기가 던진 예외는 여기서 끝난다. 편집기에서 올린 SVG 도 정화한다(§8.1). |
 | `worker/job` | Vercel | `apps/worker/src/job.ts`. 가져오기와 내보내기의 공통 부분. `runJob` 이 작업을 잡고, 끝났다는 답을 들으면 멈추고, 280초에 신호로 멈춘 뒤 실패를 적는다(§7.1). 작업자에서 Convex 를 부르는 유일한 곳이다. 함수의 이름과 모양은 `packages/backend` 의 타입만 가져와 맞춘다. |
 | `worker/export` | Vercel | `apps/worker/src/export.ts` 와 `exportedBook.ts`. 책을 읽고, 임시 파일로 만들고, 올리고, 검증하고, 끝낸다(§10.2). |
 | `audit` | Convex | 감사 로그(`auditLog`)에 쓰는 유일한 곳(epub-workspace#9). |
@@ -340,7 +340,7 @@ auditLog                                       -- 추가만 하는 운영 감사
 |---|---|---|
 | 예약한 뒤, 올리기 전 | `reserved` 행 | 만료 1시간 뒤 `deleting`. 없는 파일을 지워도 성공한다 |
 | 올린 뒤, 등록 전 | `reserved` 행과 파일 | 같다 |
-| 등록 action 도중 | `reserved` 행과 파일 | 같다. 브라우저가 다시 부르면 이어서 끝난다 |
+| 등록 action 도중 | `reserved` 행과 파일 | 같다. 브라우저가 다시 부르면 이어서 끝난다. SVG 는 정화본을 새로 예약하고, 앞의 정화본은 이 표대로 정리될 때까지 사용량에 남는다 |
 | `deleting` 으로 바꾼 뒤, Blob 에서 지우기 전 | 행과 파일 | 다음 시도 |
 | Blob 에서 지운 뒤, 행을 지우기 전 | 행 | 다음 시도가 다시 지우고 행을 없앤다 |
 
@@ -489,6 +489,8 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 | 404, 405 | 다른 경로, `POST` 가 아닌 메서드 |
 | 400 | 본문이 약속과 다르거나 `convexUrl` 이 이 배포의 `CONVEX_URL` 과 다르다 |
 
+편집기에서 올린 SVG 를 정화하는 `/svg/sanitize` 도 같은 순서로 확인한다. 작업과 달리 정화를 마친 뒤에 답한다(§8.1).
+
 401, 404, 405 는 본문을 읽지 않고 답한다. 작업자는 같은 요청이 두 번 온 것을 스스로 가리지 않고 작업을 잡는 mutation 에 맡긴다.
 
 받은 뒤의 일은 `runJob` 이 감싼다(`apps/worker/src/job.ts`).
@@ -632,6 +634,7 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
      래스터는 헤더의 width*height > 50MP 면 거절(압축 해제 폭탄 방어). 앞 1 MB 에 크기가 없어도 거절
      mutation 하나가 통과한 것은 files → stored, assets 행 INSERT. 걸린 것은 files → deleting
      → 받은 순서대로 [{ assetId } 또는 { error }]. 하나가 걸려도 나머지는 등록한다
+     SVG 는 작업자가 정화한 새 파일을 확인해 에셋으로 만들고, 올린 파일은 지운다(아래)
      아직 올라오지 않은 파일은 reserved 로 남는다. Blob 이 답하지 않으면 예외이고 모두 그대로 남는다
      둘 다 다시 부르면 이어서 끝난다
 ```
@@ -641,7 +644,23 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 - **한 번에 50개까지다.** 넘으면 `too-many-files` 다. 주소 50개를 서명하는 데 1초쯤 걸리는 것을 실제 배포에서 쟀다. 묶음의 주소는 모두 10분 뒤에 함께 죽는다. 10 MB 이미지 50개를 그 안에 올리려면 회선이 7 Mbps 쯤이어야 하고, 더 늘리면 느린 회선이 만료에 걸린다.
 - 확인은 정해진 위치의 바이트만 읽는 순수 함수다. 이미지를 디코드하지 않는다.
 - 화소 수는 형식의 헤더에 적힌 값이다. GIF 는 화면 크기를 읽으므로 프레임이 그보다 커도 알지 못한다.
-- **SVG** 는 정화할 작업자가 생기는 Phase 3 까지 `svg-not-supported-yet` 로 거절한다. SVG 는 DOM 으로 열어야 한다. 신뢰할 수 없는 파일을 Blob 자격 증명 옆에서 열지 않으려고 작업자에게 맡긴다. 등록 action 이 정화본을 둘 `files` 행을 하나 더 예약하고, 작업자의 정화 주소에 원본의 읽기 주소와 정화본의 올리기 주소를 보내고 답을 기다린다. 작업자는 DOMPurify(`USE_PROFILES: { svg: true, svgFilters: true }`)로 정화해 올린다. 등록 action 이 `head()` 로 확인하고, 등록 mutation 은 정화본을 에셋으로 만들고 원본을 `deleting` 으로 바꾼다. 작업자가 30초 안에 답하지 않으면 두 파일을 모두 `deleting` 으로 바꾸고 실패를 돌려준다.
+- **SVG 는 작업자가 정화한 새 파일이 에셋이 된다.** SVG 는 DOM 으로 열어야 한다. 신뢰할 수 없는 파일을 Blob 자격 증명 옆에서 열지 않으려고 작업자에게 맡긴다. 앞 1 MB 로 형식을 보지 않고, `image/svg+xml` 로 예약한 파일은 이미 정화한 것처럼 보여도 모두 보낸다. 다른 이미지는 함께 확인한다.
+  1. 등록 action 이 `head()` 로 원본의 크기를 보고, 정화본을 둘 `files` 행을 한 번에 예약한다. 크기는 원본의 두 배에 10 KB 를 더한 값이고 10 MB 를 넘지 않는다. 실제 SVG 1 085개는 정화한 뒤 많아야 39바이트 늘었다.
+  2. SVG 하나마다 `POST {WORKER_URL}/svg/sanitize` 로 `{ sourceUrl, uploadUrl }` 을 보내고 답을 기다린다. 비밀은 작업과 같다. 원본의 읽기 주소는 작업자에게만 가고 약 6분 뒤에 죽는다.
+  3. 작업자는 `sourceUrl` 이 비공개 Vercel Blob 저장소의 `files/*.svg` 인지, `uploadUrl` 이 Blob API 의 주소인지 본다. 아니면 400 이다. 리다이렉트는 따라가지 않는다. 정화한 뒤(§11.1) 정화본을 올린다.
+  4. 등록 action 이 정화본의 크기와 첫머리를 다른 파일처럼 확인한다. mutation 하나가 정화본을 에셋으로 만들고 원본을 `deleting` 으로 바꾼다.
+
+| 작업자의 답 | 뜻 | 등록의 답 | 원본 | 정화본 |
+|---|---|---|---|---|
+| 204 | 정화해 올렸다 | `assetId` | 지움 | 에셋 |
+| 422 | 정화할 수 없는 SVG 다 | `svg-rejected` | 지움 | 지움 |
+| 503 | 앞의 SVG 를 정화하느라 차례가 오지 않았다. 1초 뒤 다시 부른다 | 5분이 지나면 `svg-sanitizer-busy` | 남김 | 지움 |
+| 30초 안에 답이 없음, 502, 그 밖 | 작업자나 Blob 의 잘못이다 | `svg-sanitize-failed` | 지움 | 지움 |
+
+- **30초는 SVG 하나의 제한이다.** 작업자는 한 인스턴스에서 한 번에 하나만 정화하므로, 등록은 SVG 를 하나씩 차례로 보낸다. 함께 보내면 뒤의 것이 앞의 것을 기다리다 시간을 다 쓴다. 다른 작가의 SVG 나 가져오기가 먼저 돌고 있으면 작업자는 3초만 기다리고 503 으로 답한다. 다시 부르면 30초를 새로 센다.
+- **등록 한 번이 정화에 쓰는 시간은 5분까지다.** 넘으면 남은 SVG 는 `svg-sanitizer-busy` 이고, 원본이 남아 같은 `fileId` 로 다시 부르면 된다. 정화본을 예약할 저장 공간이 없으면 `file-quota-exceeded` 이고 이때도 원본을 남긴다. 예약은 한 번에 하므로 함께 올린 SVG 가 모두 같은 답을 받는다. 쓰지 못한 정화본의 사용량은 다른 파일과 같이 올리기 주소가 죽고 1시간 뒤에 돌아온다(§5.3).
+- **잰 값**(2026-12-27, 개발 배포, 한 번). 작은 SVG 는 작업자에게 맡겨 답을 받기까지 하나에 1.4초쯤이고, 10개를 등록하는 데 17.7초 걸렸다. 50개가 모두 SVG 면 1분이 조금 넘을 것이다. §11.1 의 가장 오래 걸리는 입력은 답을 받기까지 약 22초였다. `packages/backend/scripts/verify-live.ts svg` 로 다시 잰다.
+- **겹친 등록 가운데 하나가 먼저 실패하면** 원본을 지우므로 나머지도 실패한다. 다시 올려야 한다. 성공한 것이 먼저면 모두 그 에셋을 받는다.
 - 그래서 `assets` 행이 있으면 언제나 확인을 마친 파일이다. 확인 중인 상태를 따로 두지 않는다.
 - 이미 등록된 `fileId` 로 다시 부르면 만들어 둔 에셋 id 를 돌려준다. `uploadFileId` 로 찾으므로 원본 행이 없어진 SVG 도 같다.
 - **폰트는 작가가 지운다.** 참조를 세지 않아 고아 정리 대상이 아니다. `assets.removeFont` 가 에셋 행을 지우고 파일을 1시간 뒤로 잡아 `deleting` 으로 바꾼다. 진행 중인 내보내기가 읽고 있을 수 있기 때문이다.
@@ -956,7 +975,8 @@ ADR-0011 의 요약.
   - 품질: `import.warnings_by_code` 히스토그램(직렬화기 낮춤 지점 찾기), `epubcheck.errors_by_code` 히스토그램(픽스처 추가 근거)
   - 동시성: `export.superseded_rate`, `jobs.deadline_exceeded`
   - 작업자: `job.finished`, `job.failed`(걸린 시간, 오류의 이름, `ENOSPC` 나 `http-403` 같은 정해진 코드), `export.measured`(단계마다 걸린 시간, 크기, 챕터와 에셋 수), `validation.failed`(epubcheck 가 답하지 않은 이유와 Vercel 의 HTTP 상태, 답을 적지 못했으면 `not-saved`)
-  - 작업자 호출: `jobs.worker_call_failed`(시도 번호와 HTTP 상태. 답이 없으면 0), `jobs.worker_call_lost`(몇 번째 호출이 사라졌는지), `jobs.worker_not_configured`
+  - 작업자 호출: `jobs.worker_call_failed`(시도 번호와 HTTP 상태. 답이 없으면 0), `jobs.worker_call_lost`(몇 번째 호출이 사라졌는지), `jobs.worker_not_configured`. 편집기에서 올린 SVG 는 `svg.worker_call_failed`(HTTP 상태), `svg.worker_not_configured`
+  - SVG 정화(작업자): `svg.rejected`(거절한 이유), `svg.transfer_failed`(Blob 과 주고받지 못함), `svg.sanitizer_down`(스레드가 뜨지 않음. 배포가 잘못된 것이다)
 - **오늘의 epubcheck 실행 수**는 프로젝트별·작가별로 `validationRuns` 와 `usageDays` 에 남는다(상한 집행용).
 - **오류 추적**은 모든 소프트 실패 경로에 붙는다(예: `legacy-2.epub` 식 가져오기 경고가 퍼지는지). 오류에는 로그 대조용 작업 id 를 넣고 챕터 내용은 넣지 않는다.
 

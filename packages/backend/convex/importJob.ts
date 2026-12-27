@@ -248,7 +248,7 @@ export const reserveAssets = internalJobMutation({
   },
 });
 
-/** 편집기의 규칙에, 작업자가 정화한 본문 SVG 를 더 받는다. */
+/** 편집기와 같은 규칙이다. SVG 는 작업자가 이미 정화한 것이다. */
 function checkUpload({
   kind,
   contentType,
@@ -259,8 +259,7 @@ function checkUpload({
   byteSize: number;
 }): Infer<typeof assetUploadValidator> | Rejection {
   const { contentTypes, maxBytes } = UPLOAD_RULES[kind];
-  const allowed = kind === "image" ? ([...contentTypes, "image/svg+xml"] as const) : contentTypes;
-  const type = allowed.find((each) => each === contentType);
+  const type = contentTypes.find((each) => each === contentType);
   if (type === undefined) {
     return { error: "file-type-not-allowed" };
   }

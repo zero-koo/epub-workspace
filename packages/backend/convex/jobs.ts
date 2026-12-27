@@ -19,6 +19,7 @@ import {
   type RunningJob,
 } from "./jobAccess.js";
 import type { ReportedError } from "./lib/importErrors.js";
+import { connectWorker, type PostToWorker } from "./lib/workerCall.js";
 import { record } from "./log.js";
 
 const SECOND = 1000;
@@ -30,7 +31,6 @@ const MINUTE = 60 * SECOND;
  */
 export const JOB_TIME_LIMIT_MS = 15 * MINUTE;
 
-const CALL_TIMEOUT_MS = 30 * SECOND;
 const CALL_ATTEMPTS = 2;
 /** `callWorker` 가 해시를 적기까지 기다리는 시간. 지나면 작업자에게 닿지 않은 것으로 본다. */
 const STORE_WAIT_MS = 20 * SECOND;
@@ -40,7 +40,6 @@ const CLAIM_WAIT_MS = 75 * SECOND;
 const CALL_ROUNDS = 4;
 const ACCEPTED = 202;
 const TOKEN_BYTES = 32;
-const TRAILING_SLASHES = /\/+$/u;
 
 /** 작업 행에 남는 실패 이유. 오류의 글에는 원고나 주소가 섞일 수 있어 정해진 값만 적는다. */
 export type JobError =
@@ -188,8 +187,8 @@ export const callWorker = internalAction({
   args: callFields,
   handler: async (ctx, call): Promise<null> => {
     const { jobId } = call;
-    const { WORKER_URL: url = "", WORKER_SECRET: secret = "" } = env;
-    if (url === "" || secret === "") {
+    const post = connectWorker();
+    if (post === null) {
       record("error", "jobs.worker_not_configured", { jobs: 1 });
       await ctx.runMutation(internal.jobs.failUnclaimed, { jobId, error: "worker-not-configured" });
       return null;
@@ -203,7 +202,7 @@ export const callWorker = internalAction({
     if (job === null) {
       return null;
     }
-    const isAccepted = await post(`${url.replace(TRAILING_SLASHES, "")}/jobs/${job.kind}`, secret, {
+    const isAccepted = await callUntilAccepted(post, `/jobs/${job.kind}`, {
       jobId,
       token,
       deadlineAt: job.deadlineAt,
@@ -233,23 +232,14 @@ interface JobRequest {
 }
 
 /** 받아들여질 때까지 두 번 부른다. 같은 토큰을 보내므로 앞의 요청이 닿았어도 하나만 작업을 잡는다. */
-async function post(url: string, secret: string, body: JobRequest): Promise<boolean> {
+async function callUntilAccepted(
+  post: PostToWorker,
+  path: string,
+  body: JobRequest,
+): Promise<boolean> {
   for (let attempt = 1; attempt <= CALL_ATTEMPTS; attempt += 1) {
-    let status = 0;
-    try {
-      // biome-ignore lint/performance/noAwaitInLoops: 앞의 호출이 실패했을 때만 다시 부른다
-      const response = await fetch(url, {
-        method: "POST",
-        headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
-        body: JSON.stringify(body),
-        // 따라가면 다른 곳에 토큰을 보낸다.
-        redirect: "manual",
-        signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
-      });
-      ({ status } = response);
-    } catch {
-      // 오류의 글에 주소나 헤더가 들어갈 수 있어 버린다. 상태 0 으로 남는다.
-    }
+    // biome-ignore lint/performance/noAwaitInLoops: 앞의 호출이 실패했을 때만 다시 부른다
+    const status = await post(path, body);
     if (status === ACCEPTED) {
       return true;
     }

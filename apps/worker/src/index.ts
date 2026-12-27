@@ -3,6 +3,8 @@ import process from "node:process";
 import { validateInSandbox } from "@epub/epub-validate/sandbox";
 import { waitUntil } from "@vercel/functions";
 import { createExporter } from "./export.js";
+import { createSvgSanitizer } from "./svgSanitizer.js";
+import { createSvgUploadHandler } from "./svgUpload.js";
 import { createWorker } from "./worker.js";
 
 /** 없으면 함수가 뜨지 않는다. 비밀 없이 모두 받는 것보다 낫다. */
@@ -16,11 +18,14 @@ function required(name: "CONVEX_URL" | "EPUBCHECK_SNAPSHOT_ID" | "WORKER_SECRET"
 }
 
 const snapshotId = required("EPUBCHECK_SNAPSHOT_ID");
+/** 인스턴스에 하나다. 가져오기도 이것으로 정화한다. */
+const sanitizeSvg = createSvgSanitizer({ threadUrl: new URL("./svgThread.mjs", import.meta.url) });
 
 const fetch = createWorker({
   convexUrl: required("CONVEX_URL"),
   secret: required("WORKER_SECRET"),
   waitUntil,
+  sanitizeUpload: createSvgUploadHandler(sanitizeSvg),
   handlers: {
     // 가져오기 티켓(epub-workspace#38)이 채운다.
     import: () => Promise.resolve(),

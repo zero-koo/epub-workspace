@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SvgUploadHandler, SvgUploadResult } from "../src/svgUpload.js";
 import { createWorker, type JobHandler } from "../src/worker.js";
 
 const SECRET = "worker-secret";
@@ -8,6 +9,10 @@ const JOB = {
   token: "job-token",
   deadlineAt: 1_800_000_000_000,
   convexUrl: CONVEX_URL,
+};
+const SVG = {
+  sourceUrl: "https://store1.private.blob.vercel-storage.com/files/abc1.svg?signature=s",
+  uploadUrl: "https://vercel.com/api/blob/?pathname=files%2Fabc2.svg&signature=s",
 };
 const AUTHORIZED = { authorization: `Bearer ${SECRET}` };
 
@@ -31,13 +36,15 @@ afterEach(() => {
 function setUp(handlers: { import?: JobHandler; export?: JobHandler } = {}) {
   const importer = vi.fn<JobHandler>(handlers.import ?? (() => Promise.resolve()));
   const exporter = vi.fn<JobHandler>(handlers.export ?? (() => Promise.resolve()));
+  const sanitizer = vi.fn<SvgUploadHandler>(() => Promise.resolve("sanitized"));
   const worker = createWorker({
     convexUrl: CONVEX_URL,
     secret: SECRET,
     handlers: { import: importer, export: exporter },
+    sanitizeUpload: sanitizer,
     waitUntil: (promise) => work.push(promise),
   });
-  return { worker, importer, exporter };
+  return { worker, importer, exporter, sanitizer };
 }
 
 function post(
@@ -154,3 +161,54 @@ it.each([
     expect(logged.join("\n")).not.toMatch(/원고|job-token|worker-secret/u);
   },
 );
+
+describe("/svg/sanitize", () => {
+  it.each<[SvgUploadResult, number]>([
+    ["sanitized", 204],
+    ["rejected", 422],
+    ["failed", 502],
+    ["busy", 503],
+  ])("끝까지 기다렸다가 %s 를 %d 로 답한다", async (result, status) => {
+    const { worker, sanitizer } = setUp();
+    sanitizer.mockResolvedValue(result);
+    expect((await worker(post("/svg/sanitize", SVG))).status).toBe(status);
+    expect(sanitizer).toHaveBeenCalledExactlyOnceWith(SVG);
+    expect(work).toEqual([]);
+  });
+
+  it("비밀이 없거나 틀리면 본문을 읽지 않고 401 이다", async () => {
+    const { worker, sanitizer } = setUp();
+    for (const headers of [{}, { authorization: "Bearer worker-secreT" }]) {
+      const request = post("/svg/sanitize", SVG, headers as Record<string, string>);
+      // biome-ignore lint/performance/noAwaitInLoops: 하나씩 봐야 어느 것이 틀렸는지 안다
+      expect((await worker(request)).status).toBe(401);
+      expect(request.bodyUsed).toBe(false);
+    }
+    expect(sanitizer).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["다른 호스트의 원본", { sourceUrl: "https://evil.example/files/abc1.svg" }],
+    [
+      "호스트 앞에만 Blob 을 적은 원본",
+      { sourceUrl: "https://store1.private.blob.vercel-storage.com.evil.example/files/a.svg" },
+    ],
+    [
+      "이름 자리에 Blob 을 적은 원본",
+      { sourceUrl: "https://store1.private.blob.vercel-storage.com@evil.example/files/a.svg" },
+    ],
+    ["공개 저장소", { sourceUrl: "https://store1.public.blob.vercel-storage.com/files/a.svg" }],
+    ["암호화하지 않은 원본", { sourceUrl: SVG.sourceUrl.replace("https", "http") }],
+    ["포트가 다른 원본", { sourceUrl: SVG.sourceUrl.replace("storage.com", "storage.com:8443") }],
+    ["SVG 가 아닌 경로", { sourceUrl: SVG.sourceUrl.replace(".svg", ".epub") }],
+    ["다른 호스트로 올리기", { uploadUrl: "https://evil.example/api/blob/?pathname=a" }],
+    ["Vercel 의 다른 API 로 올리기", { uploadUrl: "https://vercel.com/api/blob/../v9/projects?a" }],
+    ["안쪽 주소", { uploadUrl: "http://169.254.169.254/latest?a" }],
+    ["주소가 아닌 글", { uploadUrl: "files/a.svg" }],
+    ["빠진 주소", { uploadUrl: undefined }],
+  ])("%s 는 400 이다", async (_, wrong) => {
+    const { worker, sanitizer } = setUp();
+    expect((await worker(post("/svg/sanitize", { ...SVG, ...wrong }))).status).toBe(400);
+    expect(sanitizer).not.toHaveBeenCalled();
+  });
+});

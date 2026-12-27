@@ -10,7 +10,9 @@ export function record(
     | "jobs.deadline_exceeded"
     | "jobs.worker_call_failed"
     | "jobs.worker_call_lost"
-    | "jobs.worker_not_configured",
+    | "jobs.worker_not_configured"
+    | "svg.worker_call_failed"
+    | "svg.worker_not_configured",
   counts: Record<string, number>,
 ): void {
   // biome-ignore lint/suspicious/noConsole: Convex 의 로그 스트림은 console 로만 쓴다
