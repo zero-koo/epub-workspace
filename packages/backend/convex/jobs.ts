@@ -24,8 +24,8 @@ const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 
 /**
- * 작업자가 쓸 수 있는 가장 긴 시간(Vercel Pro 의 800초)에 호출 두 번을 더한 860초보다 길다. 진행 중인 내보내기가 읽는
- * 버전을 지우지 않으려면 1시간보다 짧아야 한다(ADR-0023 결정 7).
+ * 작업자가 쓸 수 있는 가장 긴 시간(Vercel Pro 의 800초)에 호출 두 번을 더한 860초보다 길다. 사라져서 다시 부른 작업은
+ * 그만큼 짧게 쓴다. 진행 중인 내보내기가 읽는 버전을 지우지 않으려면 1시간보다 짧아야 한다(ADR-0023 결정 7).
  */
 export const JOB_TIME_LIMIT_MS = 15 * MINUTE;
 
@@ -145,25 +145,27 @@ export const claim = jobMutation({
   },
 });
 
-const callFields = { jobId: jobIdValidator, round: v.number() };
-/** `tokenHash` 는 확인을 예약할 때 행에 있던 값이다. */
-const lostCallFields = { ...callFields, tokenHash: v.optional(v.string()) };
+/** `tokenHash` 는 예약할 때 행에 있던 값이다. 그 뒤에 바뀌었으면 다른 호출이 이어받은 것이라 아무것도 하지 않는다. */
+const callFields = {
+  jobId: jobIdValidator,
+  round: v.number(),
+  tokenHash: v.optional(v.string()),
+};
 
 async function scheduleCall(
   { scheduler }: MutationCtx,
-  call: ObjectType<typeof lostCallFields>,
+  call: ObjectType<typeof callFields>,
 ): Promise<void> {
-  const { jobId, round } = call;
-  await scheduler.runAfter(0, internal.jobs.callWorker, { jobId, round });
+  await scheduler.runAfter(0, internal.jobs.callWorker, call);
   await scheduler.runAfter(STORE_WAIT_MS, internal.jobs.recallIfLost, call);
 }
 
 /**
  * action 은 도중에 죽어도 다시 돌지 않으므로 mutation 이 지켜본다. 해시가 그대로인 `pending` 이면 그 호출은 사라진
- * 것이다. 해시가 바뀌었으면 새 호출이 제 확인을 따로 예약했다.
+ * 것이다.
  */
 export const recallIfLost = internalMutation({
-  args: lostCallFields,
+  args: callFields,
   handler: async (ctx, call): Promise<null> => {
     const { jobId, round, tokenHash } = call;
     const job = await findRunningJob(ctx, jobId);
@@ -181,7 +183,8 @@ export const recallIfLost = internalMutation({
 /** 토큰을 만들어 해시만 행에 적고 원문은 작업자에게만 보낸다. 예약 인자는 Convex 가 보관하므로 토큰을 담지 않는다. */
 export const callWorker = internalAction({
   args: callFields,
-  handler: async (ctx, { jobId, round }): Promise<null> => {
+  handler: async (ctx, call): Promise<null> => {
+    const { jobId } = call;
     const { WORKER_URL: url = "", WORKER_SECRET: secret = "" } = env;
     if (url === "" || secret === "") {
       record("error", "jobs.worker_not_configured", { jobs: 1 });
@@ -190,7 +193,10 @@ export const callWorker = internalAction({
     }
     const token = newToken();
     const tokenHash = await hashToken(token);
-    const job = await ctx.runMutation(internal.jobs.storeTokenHash, { jobId, round, tokenHash });
+    const job = await ctx.runMutation(internal.jobs.storeTokenHash, {
+      ...call,
+      newHash: tokenHash,
+    });
     if (job === null) {
       return null;
     }
@@ -250,18 +256,18 @@ async function post(url: string, secret: string, body: JobRequest): Promise<bool
 }
 
 export const storeTokenHash = internalMutation({
-  args: { ...callFields, tokenHash: v.string() },
-  handler: async (ctx, { jobId, round, tokenHash }) => {
+  args: { ...callFields, newHash: v.string() },
+  handler: async (ctx, { jobId, round, tokenHash, newHash }) => {
     const job = await findRunningJob(ctx, jobId);
-    if (job?.row.progress.status !== "pending") {
+    if (job?.row.progress.status !== "pending" || job.row.progress.tokenHash !== tokenHash) {
       return null;
     }
     const { deadlineAt } = job.row.progress;
-    await setPending(ctx, jobId, { deadlineAt, tokenHash });
+    await setPending(ctx, jobId, { deadlineAt, tokenHash: newHash });
     await ctx.scheduler.runAfter(CLAIM_WAIT_MS, internal.jobs.recallIfLost, {
       jobId,
       round,
-      tokenHash,
+      tokenHash: newHash,
     });
     return { kind: job.kind, deadlineAt };
   },

@@ -51,15 +51,18 @@ function fakeWorker(...replies: (Error | number)[]) {
   return sent;
 }
 
-/** 정한 횟수만큼 예외로 끝난 뒤부터 제대로 도는 mutation. 배포의 초당 쓰기 한도에 걸린 것과 같다. */
-function failing(original: typeof failUnclaimed | typeof storeTokenHash, times: number) {
+/** `isDown` 이 고른 차례에만 예외로 끝나는 mutation. 배포의 초당 쓰기 한도에 걸린 것과 같다. */
+function failing(
+  original: typeof failUnclaimed | typeof storeTokenHash,
+  isDown: (nth: number) => boolean,
+) {
   const { _handler: run } = original as unknown as {
     _handler: (ctx: unknown, args: unknown) => Promise<unknown>;
   };
-  let left = times;
+  let nth = 0;
   return internalMutation(async (ctx, args) => {
-    left -= 1;
-    if (left >= 0) {
+    nth += 1;
+    if (isDown(nth)) {
       throw new Error("Too many writes per second");
     }
     return await run(ctx, args);
@@ -332,7 +335,7 @@ describe("사라진 호출", () => {
     "해시를 적다가 예외로 끝난 %s 작업을 1분 안에 다시 불러 이어 간다",
     async (kind, status) => {
       const { t, start, pass, progressOf, addImport, addExport } = await setUp({
-        storeTokenHash: failing(storeTokenHash, 1),
+        storeTokenHash: failing(storeTokenHash, (nth) => nth === 1),
       });
       const sent = fakeWorker(202);
       const jobId = kind === "import" ? (await addImport()).imports : (await addExport()).exports;
@@ -373,7 +376,7 @@ describe("사라진 호출", () => {
 
   it("action 이 해시를 적은 뒤에 사라지면 새 토큰으로 다시 부르고 앞의 토큰은 듣지 않는다", async () => {
     const { t, start, pass, progressOf, addExport } = await setUp({
-      failUnclaimed: failing(failUnclaimed, 1),
+      failUnclaimed: failing(failUnclaimed, (nth) => nth === 1),
     });
     const sent = fakeWorker(503, 503, 202);
     const { exports: jobId } = await addExport();
@@ -406,7 +409,7 @@ describe("사라진 호출", () => {
   });
 
   it("해시를 끝내 적지 못하면 네 번까지 부르고 구별되는 이유로 실패한다", async () => {
-    const store = { storeTokenHash: failing(storeTokenHash, Number.POSITIVE_INFINITY) };
+    const store = { storeTokenHash: failing(storeTokenHash, () => true) };
     const { t, start, pass, progressOf, addExport } = await setUp(store);
     const sent = fakeWorker();
     const { exports: jobId } = await addExport();
@@ -473,22 +476,34 @@ describe("사라진 호출", () => {
     expect(await progressOf(jobId)).toEqual(claimed);
   });
 
-  it("다시 부르기와 잡기가 동시에 와도 하나만 작업을 잡는다", async () => {
-    const { t, start, settle, progressOf, addExport } = await setUp();
+  it("다시 부른 호출이 해시를 적다가 또 죽어도 이어서 부른다", async () => {
+    const { start, pass, addExport } = await setUp({
+      failUnclaimed: failing(failUnclaimed, (nth) => nth === 1),
+      storeTokenHash: failing(storeTokenHash, (nth) => nth === 2),
+    });
+    const sent = fakeWorker(503, 503, 202);
+
+    await start((await addExport()).exports);
+    await pass(120);
+
+    expect(sent).toHaveLength(3);
+  });
+
+  it("다시 부른 뒤에 늦게 시작한 앞의 호출은 토큰을 바꾸지도 작업자를 부르지도 않는다", async () => {
+    const { t, start, pass, addExport } = await setUp({
+      storeTokenHash: failing(storeTokenHash, (nth) => nth === 1),
+    });
     const sent = fakeWorker(202);
     const { exports: jobId } = await addExport();
     await start(jobId);
-    const { token } = sent[0]!.body;
-    const tokenHash = await hashToken(token);
+    await pass(59);
 
-    await Promise.all([
-      t.mutation(internal.jobs.recallIfLost, { jobId, round: 1, tokenHash }),
-      t.mutation(api.jobs.claim, { jobId, token }),
-    ]);
-    await settle();
+    await t.action(internal.jobs.callWorker, { jobId, round: 1 });
 
     expect(sent).toHaveLength(1);
-    expect(await progressOf(jobId)).toEqual({ status: "packaging", deadlineAt, tokenHash });
+    expect(await t.mutation(api.jobs.claim, { jobId, token: sent[0]!.body.token })).toMatchObject({
+      ended: false,
+    });
   });
 
   it("늦게 실패한 앞의 호출은 새로 부른 작업을 실패로 바꾸지 않는다", async () => {
@@ -502,8 +517,8 @@ describe("사라진 호출", () => {
         return new Response(null, { status: token === tokens[0] ? 503 : 202 });
       }
       // 앞의 호출이 답을 기다리는 동안 새 호출이 해시를 바꾼다.
-      const tokenHash = await hashToken("새 토큰");
-      await t.mutation(internal.jobs.storeTokenHash, { jobId, round: 2, tokenHash });
+      const [tokenHash, newHash] = [await hashToken(token), await hashToken("새 토큰")];
+      await t.mutation(internal.jobs.storeTokenHash, { jobId, round: 2, tokenHash, newHash });
       return new Response(null, { status: 503 });
     });
 
@@ -520,7 +535,7 @@ describe("사라진 호출", () => {
 
   it("다시 부를 때 쓴 토큰도 데이터베이스, 예약 인자, 로그에 없다", async () => {
     const { start, pass, addExport, everything } = await setUp({
-      failUnclaimed: failing(failUnclaimed, 1),
+      failUnclaimed: failing(failUnclaimed, (nth) => nth === 1),
     });
     const sent = fakeWorker(503, 503, 202);
 
