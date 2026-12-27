@@ -1,5 +1,5 @@
 import { expect, type FrameLocator } from "@playwright/test";
-import { it, type Sites } from "./sites.js";
+import { type Sites, it as test } from "./sites.js";
 
 /** 돌면 편집기에 `ran` 을 보낸다. */
 const RUN = "parent.postMessage({ type: 'ran' }, '*')";
@@ -45,7 +45,7 @@ async function countClicks(frame: FrameLocator): Promise<() => Promise<number>> 
   return async () => Number(await html.getAttribute("data-clicks"));
 }
 
-it("악성 문서를 넣어도 스크립트가 돌지 않고 허용한 이미지만 요청한다", async ({ sites }) => {
+test("악성 문서를 넣어도 스크립트가 돌지 않고 허용한 이미지만 요청한다", async ({ sites }) => {
   const frame = await sites.open();
   await sites.render(attacks(sites));
   await expect(frame.locator("#end")).toBeVisible();
@@ -64,7 +64,7 @@ it("악성 문서를 넣어도 스크립트가 돌지 않고 허용한 이미지
 });
 
 for (const name of ["body", "documentElement", "createElement", "querySelector", "images"]) {
-  it(`본문의 name="${name}" 이 다음 글을 막지 못한다`, async ({ sites }) => {
+  test(`본문의 name="${name}" 이 다음 글을 막지 못한다`, async ({ sites }) => {
     const frame = await sites.open();
     await sites.render(`<form name="${name}"><p>앞의 글</p></form><img name="${name}" alt=""/>`);
     await expect(frame.getByText("앞의 글")).toBeVisible();
@@ -73,7 +73,7 @@ for (const name of ["body", "documentElement", "createElement", "querySelector",
   });
 }
 
-it("정책이 없으면 같은 문서의 스크립트와 요청이 잡힌다", async ({ sites }) => {
+test("정책이 없으면 같은 문서의 스크립트와 요청이 잡힌다", async ({ sites }) => {
   const frame = await sites.open({ hasPolicy: false });
   await sites.render(attacks(sites));
   await expect(frame.locator("#end")).toBeVisible();
@@ -88,7 +88,7 @@ it("정책이 없으면 같은 문서의 스크립트와 요청이 잡힌다", a
 const LEAVE = (origin: string) => `<p><a id="leave" href="${origin}/away">다른 사이트로</a></p>`;
 const SECRET = "<p id='secret'>비밀 원고</p>";
 
-it("링크를 눌러도 프레임이 옮겨 가지 않는다", async ({ sites }) => {
+test("링크를 눌러도 프레임이 옮겨 가지 않는다", async ({ sites }) => {
   const frame = await sites.open({ isLocked: false });
   await sites.render(LEAVE(sites.evil.origin));
   const clicks = await countClicks(frame);
@@ -114,7 +114,7 @@ async function leaveWithoutScriptGuard(sites: Sites, isLocked: boolean): Promise
   await link.click();
 }
 
-it("스크립트의 차단을 꺼도 편집기의 frame-src 가 막아 남의 사이트가 원고를 받지 못한다", async ({
+test("스크립트의 차단을 꺼도 편집기의 frame-src 가 막아 남의 사이트가 원고를 받지 못한다", async ({
   sites,
 }) => {
   await leaveWithoutScriptGuard(sites, true);
@@ -125,7 +125,7 @@ it("스크립트의 차단을 꺼도 편집기의 frame-src 가 막아 남의 �
   expect(sites.evil.requests).toEqual([]);
 });
 
-it("차단과 frame-src 가 모두 없으면 남의 사이트가 원고를 받는다", async ({ sites }) => {
+test("차단과 frame-src 가 모두 없으면 남의 사이트가 원고를 받는다", async ({ sites }) => {
   await leaveWithoutScriptGuard(sites, false);
   await expect.poll(() => sites.evil.requests).toContain("GET /away");
   await expect
@@ -136,7 +136,7 @@ it("차단과 frame-src 가 모두 없으면 남의 사이트가 원고를 받�
     .toContain("비밀 원고");
 });
 
-it("편집기가 아닌 창이 보낸 글은 무시한다", async ({ page, sites }) => {
+test("편집기가 아닌 창이 보낸 글은 무시한다", async ({ page, sites }) => {
   const frame = await sites.open({ isLocked: false });
   await sites.render("<p>작가의 글</p>");
   await page.evaluate("showEvilFrame()");
@@ -149,7 +149,7 @@ it("편집기가 아닌 창이 보낸 글은 무시한다", async ({ page, sites
   await expect(frame.locator("body")).toHaveText("작가의 글");
 });
 
-it("편집기가 아닌 사이트는 미리보기를 담지 못한다", async ({ page, sites }) => {
+test("편집기가 아닌 사이트는 미리보기를 담지 못한다", async ({ page, sites }) => {
   await page.route(`${sites.evil.origin}/`, async (route) => {
     const body = `<iframe sandbox="allow-scripts" src="${sites.preview.origin}/"></iframe>`;
     await route.fulfill({ contentType: "text/html", body });

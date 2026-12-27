@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import type { Block, ChapterDoc } from "@epub/chapter";
-import { expect, test as it, type Page } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { build, type PreviewServer, preview } from "vite";
@@ -32,7 +32,7 @@ const evilRequests: string[] = [];
 const originOf = (server: { address: () => AddressInfo | string | null }) =>
   `http://localhost:${(server.address() as AddressInfo).port}`;
 
-it.beforeAll(async () => {
+test.beforeAll(async () => {
   work = await mkdtemp(join(tmpdir(), "preview-"));
   const siteDir = join(work, "site");
   const editorDir = join(work, "editor");
@@ -73,7 +73,7 @@ it.beforeAll(async () => {
   }).listen(0);
 });
 
-it.afterAll(async () => {
+test.afterAll(async () => {
   await Promise.all([site.close(), editor.close()]);
   evil.close();
   await rm(work, { recursive: true });
@@ -109,7 +109,7 @@ const show = async (page: Page, chapter: ChapterDoc, imageUrls: Record<string, s
 
 const inFrame = (page: Page) => page.frameLocator("iframe");
 
-it("원고를 틀 안에 그리고, 고치면 자리를 지키며 다시 그린다", async ({ page }) => {
+test("원고를 틀 안에 그리고, 고치면 자리를 지키며 다시 그린다", async ({ page }) => {
   await connectSite(page);
   await openEditor(page);
   await expect(page.getByText("아직 쓴 글이 없습니다.")).toBeVisible();
@@ -126,14 +126,14 @@ it("원고를 틀 안에 그리고, 고치면 자리를 지키며 다시 그린�
   expect(await html.evaluate(() => scrollY)).toBe(2000);
 });
 
-it("붙여넣은 글의 제어 문자가 미리보기를 막지 않는다", async ({ page }) => {
+test("붙여넣은 글의 제어 문자가 미리보기를 막지 않는다", async ({ page }) => {
   await connectSite(page);
   await openEditor(page);
   await show(page, doc(paragraph("붙여\u0002넣은 글")));
   await expect(inFrame(page).getByText("붙여넣은 글")).toBeVisible();
 });
 
-it("틀은 290×590 이고 창이 낮으면 높이만 줄어든다", async ({ page }) => {
+test("틀은 290×590 이고 창이 낮으면 높이만 줄어든다", async ({ page }) => {
   await connectSite(page);
   await openEditor(page);
   await show(page, doc(paragraph("글")));
@@ -149,7 +149,7 @@ it("틀은 290×590 이고 창이 낮으면 높이만 줄어든다", async ({ pa
   await expect(page.getByText("글꼴과 글자 크기는 읽는 앱에 따라 달라집니다")).toBeInViewport();
 });
 
-it("기기와 고른 화면색을 따라 종이가 바뀐다", async ({ page }) => {
+test("기기와 고른 화면색을 따라 종이가 바뀐다", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await connectSite(page);
   await openEditor(page);
@@ -162,7 +162,7 @@ it("기기와 고른 화면색을 따라 종이가 바뀐다", async ({ page }) 
   await expect(html).toHaveCSS("background-color", "rgb(255, 255, 255)");
 });
 
-it("열리지 않는 이미지는 한 번만 알리고, 나중에 또 죽으면 다시 알린다", async ({ page }) => {
+test("열리지 않는 이미지는 한 번만 알리고, 나중에 또 죽으면 다시 알린다", async ({ page }) => {
   await page.clock.install();
   await connectSite(page);
   await openEditor(page);
@@ -183,7 +183,7 @@ it("열리지 않는 이미지는 한 번만 알리고, 나중에 또 죽으면 
   await expect.poll(broken).toEqual(["asset-1", "asset-1"]);
 });
 
-it("5초 안에 준비되지 않으면 알리고, 다시 시도하면 그린다", async ({ page }) => {
+test("5초 안에 준비되지 않으면 알리고, 다시 시도하면 그린다", async ({ page }) => {
   await page.clock.install();
   await page.route(`${PREVIEW}/**`, async (route) => await route.abort());
   await openEditor(page);
@@ -200,7 +200,7 @@ it("5초 안에 준비되지 않으면 알리고, 다시 시도하면 그린다"
   await expect(inFrame(page).getByText("쓰던 글")).toBeVisible();
 });
 
-it("편집기의 frame-src 가 프레임을 미리보기 사이트에 묶어 둔다", async ({ page }) => {
+test("편집기의 frame-src 가 프레임을 미리보기 사이트에 묶어 둔다", async ({ page }) => {
   await connectSite(page);
   await openEditor(page);
   await show(page, doc(paragraph("글")));
@@ -222,7 +222,7 @@ it("편집기의 frame-src 가 프레임을 미리보기 사이트에 묶어 둔
 });
 
 for (const colorScheme of ["light", "dark"] as const) {
-  it(`미리보기 칸에 WCAG 2.1 AA 위반이 없다 (${colorScheme})`, async ({ page }) => {
+  test(`미리보기 칸에 WCAG 2.1 AA 위반이 없다 (${colorScheme})`, async ({ page }) => {
     await page.emulateMedia({ colorScheme });
     await connectSite(page);
     await openEditor(page);
