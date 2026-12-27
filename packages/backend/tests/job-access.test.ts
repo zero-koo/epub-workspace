@@ -9,6 +9,7 @@ import { hashToken, type JobId } from "../convex/jobAccess.js";
 import schema from "../convex/schema.js";
 import { backendFiles, isJobFunction, publicFunctions } from "./audit.js";
 import { seedBook, twoAuthors } from "./fixtures.js";
+import { get as probeGet } from "./jobProbe.js";
 
 const { jobProbe } = anyApi as unknown as ApiFromModules<{
   jobProbe: typeof import("./jobProbe.js");
@@ -277,8 +278,21 @@ describe("getInJob", () => {
   });
 });
 
-/** 작업자가 부르는 함수마다 `jobId` 와 `token` 말고 더 필요한 인자. 함수를 새로 만들면 줄을 더한다. */
-const extraArgs: Record<string, Record<string, unknown>> = { "jobs:claim": {} };
+type Book = Awaited<ReturnType<typeof seedBook>>;
+
+/**
+ * 작업자가 부르는 함수마다 `jobId` 와 `token` 말고 더 필요한 인자. 함수를 새로 만들면 줄을 더한다.
+ *
+ * id 를 받는 함수는 받은 책의 문서로 모두 채운다. 책에 따라 달라지는 인자를 다른 책의 것으로 바꿔 불러 `getInJob` 을
+ * 빠뜨린 함수를 잡는다.
+ */
+const extraArgs: Record<string, (book: Book) => Record<string, unknown>> = {
+  "jobs:claim": () => ({}),
+};
+/** 매트릭스가 다른 책의 id 를 정말로 넣는지 보려고 두는 줄. */
+const probeArgs: typeof extraArgs = {
+  "jobProbe:get": ({ files }) => ({ target: { table: "files", id: files } }),
+};
 
 describe("작업 함수의 거부 매트릭스", async () => {
   const deployed = (await backendFiles()).flatMap((file) =>
@@ -288,19 +302,28 @@ describe("작업 함수의 거부 매트릭스", async () => {
     }),
   );
 
+  it("id 를 받는 줄은 책마다 인자가 다르다", async () => {
+    const { addBook } = await setUp();
+    const args = probeArgs["jobProbe:get"]!;
+
+    expect(args(await addBook())).not.toEqual(args(await addBook()));
+  });
+
   it("작업 함수가 모두 있다", () => {
     expect(new Set(Object.keys(extraArgs))).toEqual(new Set(deployed.map(({ name }) => name)));
   });
 
-  it.each(deployed)(
-    "$name 은 틀린 토큰, 지난 마감, 끝난 작업에 쓰지 않는다",
+  it.each([...deployed, { name: "jobProbe:get", ...(probeGet as object) }])(
+    "$name 은 다른 책의 id, 틀린 토큰, 지난 마감, 끝난 작업에 쓰지 않는다",
     async (definition) => {
       const { name } = definition;
       const { t, addBook, everything } = await setUp();
-      const { exports: jobId } = await addBook();
+      const [mine, other] = [await addBook(), await addBook()];
+      const { exports: jobId } = mine;
+      const argsOf = { ...extraArgs, ...probeArgs }[name]!;
       const isQuery = "isQuery" in definition;
-      const call = async (given: string) => {
-        const args = { ...extraArgs[name], jobId, token: given };
+      const call = async (given: string, extra = argsOf(mine)) => {
+        const args = { ...extra, jobId, token: given };
         if (isQuery) {
           return await t.query(makeFunctionReference<"query">(name), args);
         }
@@ -309,6 +332,18 @@ describe("작업 함수의 거부 매트릭스", async () => {
           : t.mutation(makeFunctionReference<"mutation">(name), args));
       };
       const before = await everything();
+
+      const foreign = Object.entries(argsOf(other)).filter(
+        ([field, value]) => JSON.stringify(value) !== JSON.stringify(argsOf(mine)[field]),
+      );
+      await Promise.all(
+        foreign.map(
+          async ([field, value]) =>
+            await expect(call(token, { ...argsOf(mine), [field]: value })).rejects.toMatchObject(
+              notFound,
+            ),
+        ),
+      );
 
       await expect(call("틀린 토큰")).rejects.toMatchObject(invalidToken);
       vi.setSystemTime(deadlineAt);

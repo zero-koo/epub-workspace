@@ -41,7 +41,7 @@ export type JobActionCtx = ActionCtx & { job: Job; credentials: Credentials };
 export const ENDED = { ended: true } as const;
 type Ended = typeof ENDED;
 
-/** 작업 함수의 답. `ended` 면 아무것도 쓰지 않았고 작업자는 멈춘다. */
+/** 작업 함수의 답. `ended` 면 작업자는 멈춘다. handler 가 `ENDED` 를 돌려줘도 그 전에 쓴 것은 남는다. */
 export type JobAnswer<Value> = Ended | { ended: false; value: Value };
 
 const credentialFields = { jobId: jobIdValidator, token: v.string() };

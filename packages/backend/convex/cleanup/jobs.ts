@@ -6,8 +6,11 @@ import { isRunning, type RunningJob } from "../jobAccess.js";
 import { failOverdue } from "../jobs.js";
 
 const FINISHED_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
-/** 행 하나가 1 MiB 까지 갈 수 있고 고치거나 지울 때 한 번 더 읽는다. 한 트랜잭션은 16 MiB 까지 읽는다. */
-const BATCH = 5;
+/**
+ * 행 하나가 1 MiB 까지 갈 수 있고, 실패로 끝낼 때 원본을 떼느라 네 번 읽는다(찾기, 고치기, 다시 찾기, 고치기). 한
+ * 트랜잭션은 16 MiB 까지 읽는다. 넘기면 매시간 같은 행에서 멈춘다.
+ */
+const BATCH = 3;
 
 /** 마감이 지난 작업을 실패로 끝내고 오래된 가져오기 행을 지운다(docs/ARCHITECTURE.md §5.7). */
 export const run = internalMutation({

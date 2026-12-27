@@ -41,12 +41,28 @@ const callErrorValidator = v.union(
   v.literal("worker-unreachable"),
 );
 
-/** 있는 행을 `pending` 으로 바꾸고 작업자 호출과 마감을 예약한다. 행을 만들거나 고친 mutation 안에서 부른다. */
+/**
+ * `awaiting-upload` 인 가져오기나 방금 `pending` 으로 만든 내보내기를 시작한다. 작업자 호출과 마감을 예약한다.
+ *
+ * 이미 시작했거나 끝난 작업이면 예외다. 되살리면 일하던 작업자의 토큰이 바뀐다.
+ */
 export async function startJob(ctx: MutationCtx, jobId: JobId): Promise<void> {
+  if (!(await isStartable(ctx, jobId))) {
+    throw new Error("시작할 수 없는 작업이다");
+  }
   const deadlineAt = Date.now() + JOB_TIME_LIMIT_MS;
   await setPending(ctx, jobId, { deadlineAt });
   await ctx.scheduler.runAfter(0, internal.jobs.callWorker, { jobId });
   await ctx.scheduler.runAt(deadlineAt, internal.jobs.expire, { jobId });
+}
+
+async function isStartable({ db }: MutationCtx, jobId: JobId): Promise<boolean> {
+  const importId = db.normalizeId("imports", jobId);
+  if (importId !== null) {
+    return (await db.get("imports", importId))?.progress.status === "awaiting-upload";
+  }
+  const progress = (await db.get("exports", jobId as Id<"exports">))?.progress;
+  return progress?.status === "pending" && progress.tokenHash === undefined;
 }
 
 async function setPending(

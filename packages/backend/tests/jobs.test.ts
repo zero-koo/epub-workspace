@@ -15,6 +15,8 @@ const { jobProbe } = anyApi as unknown as ApiFromModules<{
 const NOW = Date.UTC(2026, 11, 27);
 const DAY = 24 * 60 * 60 * 1000;
 const deadlineAt = NOW + JOB_TIME_LIMIT_MS;
+/** Convex 의 한 트랜잭션이 읽을 수 있는 크기. */
+const LIMITS = { bytesRead: 16 * 1024 * 1024 };
 const WORKER_URL = "https://worker.example";
 const WORKER_SECRET = "작업자와 나눈 비밀";
 
@@ -82,6 +84,12 @@ async function setUp() {
     await t.finishInProgressScheduledFunctions();
   };
   const start = async (jobId: JobId) => {
+    await t.run(async ({ db }) => {
+      const importId = db.normalizeId("imports", jobId);
+      if (importId !== null) {
+        await db.patch("imports", importId, { progress: { status: "awaiting-upload" } });
+      }
+    });
     vi.setSystemTime(Math.max(NOW, Date.now()));
     await t.mutation(jobProbe.start, { jobId });
     await settle();
@@ -212,6 +220,35 @@ describe("작업자 부르기", () => {
     });
   });
 
+  it("답하지 않는 작업자를 30초씩 두 번 기다리고 실패로 끝낸다", async () => {
+    const { t, start, progressOf, addExport } = await setUp();
+    const { exports: jobId } = await addExport();
+    // 원래 것은 가짜 시계를 따르지 않는다.
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), ms);
+      return controller.signal;
+    });
+    let calls = 0;
+    vi.stubGlobal("fetch", async (_url: string, { signal }: RequestInit) => {
+      calls += 1;
+      await new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new Error("끊었다")));
+      });
+    });
+
+    const started = start(jobId);
+    await vi.waitFor(() => expect(calls).toBe(1));
+    await vi.advanceTimersByTimeAsync(30_000);
+    await vi.waitFor(() => expect(calls).toBe(2));
+    await vi.advanceTimersByTimeAsync(30_000);
+    await started;
+    await t.finishInProgressScheduledFunctions();
+
+    expect(calls).toBe(2);
+    expect(await progressOf(jobId)).toMatchObject({ error: "worker-unreachable" });
+  });
+
   it("답만 잃고 작업자가 이미 잡은 작업은 실패로 바꾸지 않는다", async () => {
     const { t, start, progressOf, addExport } = await setUp();
     const { exports: jobId } = await addExport();
@@ -250,6 +287,34 @@ describe("작업자 부르기", () => {
     const kept = `${await everything()}${logs.join("\n")}`;
     expect(kept).not.toContain(WORKER_URL);
     expect(kept).not.toContain(encodeURIComponent(WORKER_SECRET));
+  });
+});
+
+describe("시작", () => {
+  it("이미 시작했거나 끝난 작업은 다시 시작하지 않는다", async () => {
+    const { t, start, progressOf, addExport, addImport } = await setUp();
+    const sent = fakeWorker(202);
+    const { exports: jobId } = await addExport();
+    await start(jobId);
+    const { imports: running } = await addImport();
+    const restart = async (id: JobId) => await t.mutation(jobProbe.start, { jobId: id });
+
+    const pending = await progressOf(jobId);
+    await expect(restart(jobId)).rejects.toThrow();
+    await expect(restart(running)).rejects.toThrow();
+    expect(await progressOf(jobId)).toEqual(pending);
+
+    await t.mutation(api.jobs.claim, { jobId, token: sent[0]!.body.token });
+    await expect(restart(jobId)).rejects.toThrow();
+    const superseded = { status: "superseded", supplantedBy: jobId } as const;
+    await t.run(async ({ db }) => await db.patch("exports", jobId, { progress: superseded }));
+    await expect(restart(jobId)).rejects.toThrow();
+    expect(await progressOf(jobId)).toEqual(superseded);
+  });
+
+  it("마감은 작업자의 가장 긴 시간과 호출 두 번보다 길고 버전을 지키는 1시간보다 짧다", () => {
+    expect(JOB_TIME_LIMIT_MS).toBeGreaterThan((800 + 2 * 30) * 1000);
+    expect(JOB_TIME_LIMIT_MS).toBeLessThan(60 * 60 * 1000);
   });
 });
 
@@ -404,6 +469,36 @@ describe("멈춘 작업 정리", () => {
     for (const progress of progresses) {
       expect(progress).toMatchObject({ status: "failed", error: "deadline-exceeded" });
     }
+  });
+
+  it("1 MB 가까운 가져오기가 쌓여도 읽기 한도 안에서 모두 끝낸다", async () => {
+    const { t, settle, progressOf, addImport } = await setUp();
+    const books = await Promise.all(Array.from({ length: 5 }, async () => await addImport()));
+    const warnings = Array.from({ length: 500 }, () => ({ code: "x", message: "a".repeat(1900) }));
+    await Promise.all(
+      books.map(
+        async ({ imports }) =>
+          await t.run(async ({ db }) => {
+            await db.patch("imports", imports, {
+              progress: { status: "persisting", deadlineAt: NOW },
+              warnings,
+            });
+          }),
+      ),
+    );
+    vi.setSystemTime(NOW);
+
+    await t.run(
+      async (ctx) =>
+        await ctx.runMutation(internal.cleanup.jobs.run, {}, { transactionLimits: LIMITS }),
+    );
+    await settle();
+    await settle();
+
+    const progresses = await Promise.all(
+      books.map(async ({ imports }) => await progressOf(imports)),
+    );
+    expect(progresses.map((progress) => progress?.status)).toEqual(books.map(() => "failed"));
   });
 
   it("프로젝트 없이 끝난 가져오기 행만 30일 뒤에 지운다", async () => {
