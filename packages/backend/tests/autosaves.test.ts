@@ -336,8 +336,6 @@ it("진행 중인 내보내기가 읽는 버전은 그 뒤에 아무리 저장�
       projectId,
       options: { includeDrafts: false, validate: false },
       baseProjectVersion: 3,
-      chapters: [{ chapterId, versionId, title: "1화", isDraft: false }],
-      book: { title: "책", language: "ko", metadata: { subjects: [], contributors: [] } },
       progress: { status: "packaging", deadlineAt: NOW + HOUR - MINUTE },
     });
   });

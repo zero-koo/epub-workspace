@@ -1,0 +1,28 @@
+{
+  "name": "@epub/svg-sanitize",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@epub/xml": "workspace:*",
+    "css-tree": "3.2.1",
+    "dompurify": "3.5.2",
+    "jsdom": "31.3.0"
+  },
+  "devDependencies": {
+    "@types/css-tree": "3.2.0",
+    "@types/jsdom": "30.0.0",
+    "@types/node": "24.0.0",
+    "fast-check": "5.0.1",
+    "typescript": "7.1.2",
+    "vitest": "4.1.12"
+  }
+}

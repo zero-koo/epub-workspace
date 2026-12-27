@@ -75,6 +75,7 @@ The matching Convex deployment has the same `WORKER_SECRET`, and `WORKER_URL` wi
 - `packages/epub-validate` — runs epubcheck on an `.epub` file and returns its issues
 - `packages/chapter` — chapter document schema, normalization, and the XHTML reader and writer
 - `packages/epub` — reads an `.epub` into a book (`parseEpub`) and writes one (`buildEpub`)
+- `packages/svg-sanitize` — removes scripts and external references from an SVG (`sanitizeSvg`)
 - `packages/xml` — XML parsing and writing with one implementation for Node and one for the browser
 - `fixtures` — sample books, their licences, and the round-trip tests
 - `apps/worker` — Vercel function that Convex calls to import and export books

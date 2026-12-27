@@ -60,6 +60,46 @@ export const tocEntryValidator = v.union(
   v.object({ depth: v.number(), title: v.string() }),
 );
 
+export const exportOptionsValidator = v.object({
+  includeDrafts: v.boolean(),
+  validate: v.boolean(),
+});
+
+/**
+ * 내보내기를 시작한 시점의 책을 나눠 담은 조각(ADR-0011). 한 문서에 담으면 챕터 제목이 모두 상한인 책이 1 MiB 를 넘는다.
+ * 다루는 곳은 lib/exportSnapshot.ts 하나다.
+ */
+export const exportPartValidator = v.union(
+  v.object({
+    kind: v.literal("book"),
+    // 책을 마지막으로 고친 시각. 시작한 시각을 쓰면 같은 책도 해시가 달라져 검증 캐시가 맞지 않는다.
+    modifiedAt: v.number(),
+    title: v.string(),
+    language: v.string(),
+    metadata: projectMetadataValidator,
+    coverAssetId: v.optional(v.id("assets")),
+    // 폰트를 지우면 에셋은 바로 없어지고 파일은 1시간 뒤에 없어진다.
+    fonts: v.array(
+      v.object({ assetId: v.id("assets"), fileId: v.id("files"), contentType: v.string() }),
+    ),
+  }),
+  // 가져온 목차가 있는 책에만 있다.
+  v.object({ kind: v.literal("toc"), entries: v.array(tocEntryValidator) }),
+  v.object({
+    kind: v.literal("chapters"),
+    // 이 조각의 첫 챕터가 책에서 몇 번째인지. 0 부터 센다.
+    first: v.number(),
+    chapters: v.array(
+      v.object({
+        chapterId: v.id("chapters"),
+        versionId: v.id("chapterVersions"),
+        title: v.string(),
+        isDraft: v.boolean(),
+      }),
+    ),
+  }),
+);
+
 export default defineSchema({
   // Convex Auth 의 createUser 가 만든다. 이메일 같은 인증 정보는 복사하지 않는다(ADR-0022).
   users: defineTable({}),
@@ -211,28 +251,24 @@ export default defineSchema({
 
   exports: defineTable({
     projectId: v.id("projects"),
-    options: v.object({ includeDrafts: v.boolean(), validate: v.boolean() }),
+    options: exportOptionsValidator,
     baseProjectVersion: v.number(),
-    // 시작한 시점의 책이다. 도중에 저장해도 바뀌지 않는다(ADR-0011).
-    chapters: v.array(
-      v.object({
-        chapterId: v.id("chapters"),
-        versionId: v.id("chapterVersions"),
-        title: v.string(),
-        isDraft: v.boolean(),
-      }),
-    ),
-    book: v.object({
-      title: v.string(),
-      language: v.string(),
-      metadata: projectMetadataValidator,
-      coverAssetId: v.optional(v.id("assets")),
-    }),
     progress: v.union(
       v.object({
-        status: v.union(v.literal("pending"), v.literal("packaging"), v.literal("validating")),
+        status: v.union(v.literal("pending"), v.literal("packaging")),
         tokenHash: v.optional(v.string()),
         deadlineAt: v.number(),
+      }),
+      v.object({
+        status: v.literal("validating"),
+        tokenHash: v.optional(v.string()),
+        deadlineAt: v.number(),
+        // 작업자가 계산한 결과물의 해시. 검증 결과를 이것으로 찾는다.
+        sha256: v.string(),
+        // 있으면 검증하지 않는다.
+        skipped: v.optional(
+          v.union(v.literal("skipped-by-user"), v.literal("skipped-rate-limited")),
+        ),
       }),
       v.object({
         status: v.literal("done"),
@@ -256,7 +292,17 @@ export default defineSchema({
     ),
   })
     .index("by_project_and_status", ["projectId", "progress.status"])
-    .index("by_status_and_deadline_at", ["progress.status", "progress.deadlineAt"]),
+    .index("by_status_and_deadline_at", ["progress.status", "progress.deadlineAt"])
+    .index("by_asset", ["progress.assetId"]),
+
+  // 작업이 끝나면 쓸 일이 없어 만든 지 1시간 뒤에 지운다.
+  exportParts: defineTable({
+    projectId: v.id("projects"),
+    exportId: v.id("exports"),
+    part: exportPartValidator,
+  })
+    .index("by_export", ["exportId", "part.kind", "part.first"])
+    .index("by_project", ["projectId"]),
 
   chapterPurges: defineTable({
     projectId: v.id("projects"),

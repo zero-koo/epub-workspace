@@ -28,7 +28,7 @@ export const run = internalMutation({
 });
 
 const IMPORT_STATUSES = ["pending", "parsing", "persisting"] as const;
-const EXPORT_STATUSES = ["pending", "packaging", "validating"] as const;
+export const EXPORT_STATUSES = ["pending", "packaging", "validating"] as const;
 
 /** 마감이 지난 작업 한 묶음. 상태 하나에 있는 것만 준다. */
 async function findOverdue({ db }: MutationCtx): Promise<RunningJob[]> {

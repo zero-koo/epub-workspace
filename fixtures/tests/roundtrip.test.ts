@@ -4,7 +4,7 @@ import { checkFixture } from "@epub/epub-validate/testing";
 import { describe, expect, it } from "vitest";
 import { comparable } from "../src/comparable.js";
 import { font as makeFont } from "../src/synthetic.js";
-import { build, READABLE, syntheticBook } from "./bookFiles.js";
+import { build, READABLE, sanitized, syntheticBook } from "./bookFiles.js";
 
 /** 목차를 `제목@챕터(하위 항목)` 으로 줄인 것. */
 const outline = (toc: readonly BookTocEntry[] = []): string =>
@@ -80,6 +80,8 @@ const EXPECTED: Record<string, Expected> = {
     text: "똠방각하 펲시콜라.",
   },
   "edge/polyglot-image.epub": { chapters: 1, titles: ["1화", "1화"], assets: 1, text: "" },
+  "edge/svg-with-script.epub": { chapters: 1, titles: ["1화", "1화"], assets: 1, text: "" },
+  "edge/malicious-svg.epub": { chapters: 1, titles: ["1화", "1화"], assets: 8, text: "" },
   "real/gutenberg-en-epub2.epub": {
     chapters: 2,
     titles: ["The Yellow Wallpaper", "THE FULL PROJECT GUTENBERG™ LICENSE"],
@@ -153,7 +155,7 @@ it("읽을 수 있는 픽스처마다 읽혀야 하는 것이 적혀 있다", ()
 
 it.concurrent.each(READABLE)("%s 를 읽고, 만들고, 다시 읽어도 같다", async (name, read) => {
   const parsed = await parseEpub(await read());
-  const { book } = parsed;
+  const book = await sanitized(parsed.book);
   const { text, ...expected } = EXPECTED[name]!;
   expect(summaryOf(parsed)).toEqual({
     tocEntries: expected.chapters,
@@ -166,7 +168,7 @@ it.concurrent.each(READABLE)("%s 를 읽고, 만들고, 다시 읽어도 같다"
 
   const epub = await build(book);
   const again = await parseEpub(epub);
-  expect(await comparable(again.book)).toEqual(await comparable(book));
+  expect(await comparable(await sanitized(again.book))).toEqual(await comparable(book));
   expect(again.warnings).toEqual([]);
   expect(await checkFixture(`built/${name}`, epub)).toEqual([]);
 });

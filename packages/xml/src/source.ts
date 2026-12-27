@@ -10,6 +10,12 @@ const KNOWN_DTDS: ReadonlySet<string> = new Set([
   "-//W3C//DTD XHTML 1.0 Frameset//EN",
   "-//W3C//DTD XHTML 1.1 plus MathML 2.0//EN",
   "-//W3C//DTD XHTML 1.1 plus MathML 2.0 plus SVG 1.1//EN",
+  // potrace 가 적는 SVG 1.0 의 이름.
+  "-//W3C//DTD SVG 20010904//EN",
+  "-//W3C//DTD SVG 1.0//EN",
+  "-//W3C//DTD SVG 1.1//EN",
+  "-//W3C//DTD SVG 1.1 Basic//EN",
+  "-//W3C//DTD SVG 1.1 Tiny//EN",
   "-//NISO//DTD ncx 2005-1//EN",
   "+//ISBN 0-9673008-1-9//DTD OEB 1.2 Document//EN",
   "+//ISBN 0-9673008-1-9//DTD OEB 1.2 Package//EN",
