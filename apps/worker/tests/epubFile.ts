@@ -17,6 +17,8 @@ export interface EpubParts {
   files?: Record<string, readonly [mediaType: string, data: Uint8Array]>;
   /** 표지로 적을 `files` 의 이름. */
   cover?: string;
+  /** `<metadata>` 에 더 적을 것. */
+  metadata?: string;
   /** 매니페스트에 더 적을 항목. */
   manifest?: string;
   /** 매니페스트에 적지 않고 넣을 파일. */
@@ -26,7 +28,7 @@ export interface EpubParts {
 /** 챕터의 `<body>` 안을 차례로 적은 책. */
 export async function epub(
   bodies: readonly string[],
-  { files = {}, cover, manifest = "", extra = {} }: EpubParts = {},
+  { files = {}, cover, metadata = "", manifest = "", extra = {} }: EpubParts = {},
 ): Promise<Uint8Array> {
   const chapters = bodies.map((body, at) => [`c${at}.xhtml`, body] as const);
   const items = [
@@ -40,7 +42,7 @@ export async function epub(
     files: () => ({
       "META-INF/container.xml": CONTAINER,
       "book.opf": `<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
-        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>비밀 제목</dc:title><dc:language>ko</dc:language></metadata>
+        <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>비밀 제목</dc:title><dc:language>ko</dc:language>${metadata}</metadata>
         <manifest>${items.join("")}${manifest}</manifest>
         <spine>${chapters.map(([name]) => `<itemref idref="${name}"/>`).join("")}</spine>
       </package>`,

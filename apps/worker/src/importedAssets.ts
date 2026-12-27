@@ -3,8 +3,9 @@
 
 import { once } from "node:events";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
-import type { Book } from "@epub/epub";
+import type { Book, NonEmpty } from "@epub/epub";
 import type { FunctionArgs } from "convex/server";
+import { isNonEmpty } from "./importedChapters.js";
 import { api, type Job } from "./job.js";
 import type { SanitizeSvg } from "./svgSanitizer.js";
 
@@ -69,11 +70,14 @@ async function* uploadsOf(
   }
 }
 
-async function* batchesOf(uploads: AsyncIterable<Upload>): AsyncGenerator<Upload[]> {
+async function* batchesOf(uploads: AsyncIterable<Upload>): AsyncGenerator<NonEmpty<Upload>> {
   let batch: Upload[] = [];
   let byteSize = 0;
   for await (const upload of uploads) {
-    if (batch.length === BATCH_FILES || byteSize + upload.bytes.length > BATCH_BYTES) {
+    if (
+      isNonEmpty(batch) &&
+      (batch.length === BATCH_FILES || byteSize + upload.bytes.length > BATCH_BYTES)
+    ) {
       yield batch;
       batch = [];
       byteSize = 0;
@@ -81,7 +85,9 @@ async function* batchesOf(uploads: AsyncIterable<Upload>): AsyncGenerator<Upload
     batch.push(upload);
     byteSize += upload.bytes.length;
   }
-  yield batch;
+  if (isNonEmpty(batch)) {
+    yield batch;
+  }
 }
 
 function kindOf(path: string, contentType: string, coverId: string | undefined): UploadKind {
@@ -125,15 +131,14 @@ function sanitizerWithin(
 
 async function storeBatch(
   job: Job,
-  batch: readonly Upload[],
+  batch: NonEmpty<Upload>,
   timeoutMs: number,
 ): Promise<[path: string, assetId: Id<"assets">][]> {
-  if (batch.length === 0) {
-    return [];
-  }
   const answers = await job.action(api.importJob.requestAssetUploads, {
     uploads: batch.map(({ kind, contentType, bytes }) => ({
-      ...{ kind, contentType, byteSize: bytes.length },
+      kind,
+      contentType,
+      byteSize: bytes.length,
     })),
   });
   const sent: { path: string; fileId: Id<"files"> }[] = [];

@@ -21,6 +21,8 @@ const MAX_BATCH_CHAPTERS = 100;
 const MAX_BATCH_BYTES = 2_000_000;
 const MAX_BATCH_IMAGES = 500;
 
+/** 이미지를 id 나 대체 텍스트로 바꾸면 커지는 것. 다른 오류는 이 코드의 잘못이다. */
+const TOO_LARGE: ReadonlySet<string> = new Set(["body-too-large", "text-too-long"]);
 const EMPTY_BODY = Buffer.from('{"type":"doc","content":[{"type":"paragraph"}]}');
 
 /**
@@ -50,7 +52,10 @@ export interface StorableChapter {
   warnings: BookWarning[];
 }
 
-/** 이미지의 이름을 저장된 에셋의 id 로 바꾼다. 바꾼 뒤에 상한을 넘으면 빈 챕터를 둔다. */
+/**
+ * 이미지의 이름을 저장된 에셋의 id 로 바꾼다. 뺀 이미지의 글 때문에 상한을 넘으면 그 글을 버리고, 그래도 넘으면 빈 챕터를
+ * 둔다.
+ */
 export function toStorable(
   { title, body, images }: PackedChapter,
   number: number,
@@ -59,30 +64,43 @@ export function toStorable(
   if (images.size === 0) {
     return { number, title, body, images: 0, warnings: [] };
   }
-  try {
-    const { doc, shown, removed } = withStoredImages(JSON.parse(body.toString()), stored);
+  const read: ChapterDoc = JSON.parse(body.toString());
+  for (const replace of [textOf, () => EMPTY_PARAGRAPH]) {
+    const { doc, shown, removed } = withStoredImages(read, stored, replace);
     const [path] = removed;
-    return {
-      ...{ number, title, images: shown },
-      body: Buffer.from(JSON.stringify(validateShape(doc))),
-      warnings: path
-        ? [{ code: "image-removed", chapter: number, path, count: removed.length }]
-        : [],
-    };
-  } catch (error) {
-    if (!(error instanceof ChapterError)) {
-      throw error;
+    if (fits(doc)) {
+      return {
+        number,
+        title,
+        body: Buffer.from(JSON.stringify(doc)),
+        images: shown,
+        warnings: path
+          ? [{ code: "image-removed", chapter: number, path, count: removed.length }]
+          : [],
+      };
     }
-    const warnings: BookWarning[] = [{ code: "chapter-too-large", chapter: number, count: 1 }];
-    return { number, title, body: EMPTY_BODY, images: 0, warnings };
+  }
+  const warnings: BookWarning[] = [{ code: "chapter-too-large", chapter: number, count: 1 }];
+  return { number, title, body: EMPTY_BODY, images: 0, warnings };
+}
+
+function fits(doc: ChapterDoc): boolean {
+  try {
+    validateShape(doc);
+    return true;
+  } catch (error) {
+    if (error instanceof ChapterError && TOO_LARGE.has(error.code)) {
+      return false;
+    }
+    throw error;
   }
 }
 
 /**
- * 저장되지 않은 이미지는 그 자리에 대체 텍스트와 캡션을 담은 문단을 둔다. 블록의 수가 그대로라 다른 경고의 `path` 가
+ * 저장되지 않은 이미지는 그 자리에 `replace` 가 준 문단을 둔다. 블록의 수가 그대로라 다른 경고의 `path` 가
  * 어긋나지 않는다.
  */
-function withStoredImages(doc: ChapterDoc, stored: StoredAssets) {
+function withStoredImages(doc: ChapterDoc, stored: StoredAssets, replace: (image: Image) => Block) {
   const shown = new Set<string>();
   const removed: (readonly number[])[] = [];
 
@@ -99,7 +117,7 @@ function withStoredImages(doc: ChapterDoc, stored: StoredAssets) {
       const src = lookUp(node.attrs.src);
       if (src === undefined) {
         removed.push(path);
-        return textOf(node) as unknown as Node;
+        return replace(node) as unknown as Node;
       }
       return { ...node, attrs: { ...node.attrs, src } };
     }
@@ -111,8 +129,11 @@ function withStoredImages(doc: ChapterDoc, stored: StoredAssets) {
   return { doc: visit(doc, []), shown: shown.size, removed };
 }
 
+const EMPTY_PARAGRAPH: Block = { type: "paragraph" };
+
 const isImage = (node: { type: string }): node is Image => node.type === "image";
 
+/** 대체 텍스트와 캡션을 담은 문단. */
 function textOf({ attrs: { alt }, content: caption = [] }: Image): Block {
   const text = alt.trim();
   const content = [
@@ -131,10 +152,12 @@ export function* batchesOf(
   let byteSize = 0;
   let images = 0;
   for (const chapter of chapters) {
+    // 제목은 백엔드가 줄이기 전이라 몇 MB 일 수 있다.
+    const size = chapter.body.length + Buffer.byteLength(chapter.title);
     if (
       isNonEmpty(batch) &&
       (batch.length === MAX_BATCH_CHAPTERS ||
-        byteSize + chapter.body.length > MAX_BATCH_BYTES ||
+        byteSize + size > MAX_BATCH_BYTES ||
         images + chapter.images > MAX_BATCH_IMAGES)
     ) {
       yield batch;
@@ -143,7 +166,7 @@ export function* batchesOf(
       images = 0;
     }
     batch.push(chapter);
-    byteSize += chapter.body.length;
+    byteSize += size;
     images += chapter.images;
   }
   if (isNonEmpty(batch)) {
@@ -151,4 +174,5 @@ export function* batchesOf(
   }
 }
 
-const isNonEmpty = <Item>(items: readonly Item[]): items is NonEmpty<Item> => items.length > 0;
+export const isNonEmpty = <Item>(items: readonly Item[]): items is NonEmpty<Item> =>
+  items.length > 0;

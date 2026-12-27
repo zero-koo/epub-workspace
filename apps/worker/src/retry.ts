@@ -34,7 +34,7 @@ export function retrying<Calls extends JobCalls>(calls: Calls, pauseMs = PAUSE_M
   };
 }
 
-/** 백엔드가 거절했거나, 작업이 끝났거나, 시간이 다 된 호출은 다시 불러도 같다. */
+/** 백엔드가 거절했거나 작업이 끝났으면 다시 불러도 같다. 제한 시간을 넘긴 호출을 또 기다리면 작업의 시간이 다 된다. */
 const isPassing = (error: unknown) =>
   !(
     error instanceof ConvexError ||

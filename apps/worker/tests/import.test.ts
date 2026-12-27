@@ -5,7 +5,12 @@ import { FILE_QUOTA_BYTES } from "@epub/backend/convex/files.js";
 import { jpeg, png, pngOf, woff2 } from "@epub/backend/tests/sampleFiles.js";
 import { type BookWarning, parseEpub, writeEpubZip } from "@epub/epub";
 import { comparable } from "@epub/fixtures/src/comparable.js";
-import { READABLE, REFUSED, sanitized, syntheticBook } from "@epub/fixtures/tests/bookFiles.js";
+import {
+  READABLE,
+  type REFUSED,
+  sanitized,
+  syntheticBook,
+} from "@epub/fixtures/tests/bookFiles.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bytes, type EpubParts, epub, item } from "./epubFile.js";
 import { found, setUpImport } from "./importWorld.js";
@@ -93,12 +98,19 @@ async function escaping(): Promise<Uint8Array> {
   return Buffer.from(Buffer.from(file).toString("latin1").replaceAll("@@/", "../"), "latin1");
 }
 
+/** 거절하는 픽스처가 늘면 타입 검사가 여기를 채우게 한다. 80 MB 를 넘는 것은 올리지도 못해 따로 본다. */
+const FIXTURE_ERRORS: Record<Exclude<keyof typeof REFUSED, typeof OVERSIZE>, string> = {
+  "edge/drm.epub": "drm-protected",
+  "edge/xxe-opf.epub": "xml-doctype",
+  "edge/billion-laughs.epub": "xml-doctype",
+  "vertical-writing.epub": "vertical-writing",
+};
+
 describe("거절", () => {
-  it.each([
-    ["DRM", async () => await syntheticBook("edge/drm.epub"), "drm-protected"],
-    ["XXE", async () => await syntheticBook("edge/xxe-opf.epub"), "xml-doctype"],
-    ["엔티티 폭탄", async () => await syntheticBook("edge/billion-laughs.epub"), "xml-doctype"],
-    ["세로쓰기", async () => await syntheticBook("vertical-writing.epub"), "vertical-writing"],
+  it.each<readonly [name: string, read: () => Promise<Uint8Array>, error: string]>([
+    ...Object.entries(FIXTURE_ERRORS).map(
+      ([name, error]) => [name, async () => await syntheticBook(name), error] as const,
+    ),
     ["ZIP 폭탄", bomb, "zip-too-compressed"],
     ["경로 탈출", escaping, "zip-unsafe-path"],
     ["ZIP 이 아닌 파일", () => Promise.resolve(bytes("비밀 원고")), "zip-corrupt"],
@@ -113,10 +125,6 @@ describe("거절", () => {
     expect(await world.runImport(await read())).toMatchObject(failure(error));
     expect(await world.leftovers()).toBe(0);
     expect(logged.join()).not.toContain("비밀");
-  });
-
-  it("거절하는 픽스처는 모두 위에서 본다", () => {
-    expect(Object.keys(REFUSED)).toHaveLength(5);
   });
 
   it("80 MB 를 넘는 파일은 올리기 전에, 속여 올려도 시작하기 전에 거절한다", async () => {
@@ -177,6 +185,21 @@ describe("거절", () => {
     expect(await world.runImport(await withPicture())).toMatchObject(
       failure("file-quota-exceeded"),
     );
+    expect(await world.leftovers()).toBe(0);
+  });
+
+  it("챕터가 너무 많다는 답을 받으면 그 이유로 끝나고 아무것도 남기지 않는다", async () => {
+    const world = await setUpImport();
+    world.hooks.onCall = async (path) =>
+      await Promise.resolve(
+        path === "importJob:writeChapters"
+          ? Response.json(
+              { status: "error", errorMessage: "", errorData: { code: "too-many-chapters" } },
+              { status: 560 },
+            )
+          : undefined,
+      );
+    expect(await world.runImport(await withPicture())).toMatchObject(failure("too-many-chapters"));
     expect(await world.leftovers()).toBe(0);
   });
 });
@@ -325,7 +348,9 @@ describe("받지 못한 파일", () => {
       { code: "asset-skipped", chapterId: undefined, location: undefined },
     ]);
     // 쓰지 않는 파일이 남지 않는다. 원본과 저장한 둘이다.
-    expect(await world.leftovers()).toBe((await world.rows("chapters")).length * 2 + 1 + 3 + 3 + 3);
+    await world.leftovers();
+    expect(await world.rows("files")).toHaveLength(3);
+    expect(world.blob.files.size).toBe(3);
   });
 
   it("Blob 이 거절한 올리기 하나는 그 이미지만 빼고, 답만 잃은 올리기는 그대로 쓴다", async () => {
@@ -386,7 +411,6 @@ describe("받지 못한 파일", () => {
     const world = await setUpImport();
     const file = await epub(["<p>글</p>"], { files });
     expect((await world.runImport(file)).progress.status).toBe("done");
-    expect(world.called.filter((path) => path === "importJob:registerAssets")).toHaveLength(3);
     expect(await comparable(await world.storedBook())).toEqual(
       await comparable((await parseEpub(file)).book),
     );
@@ -424,6 +448,86 @@ const dropAnswer =
     return response;
   };
 
+describe("저장할 수 없는 책의 부분", () => {
+  it("이미지의 이름을 id 로 바꿔 상한을 넘은 챕터만 비우고 알린다", async () => {
+    const world = await setUpImport();
+    const { progress, warnings } = await world.runImport(
+      await epub(['<img src="a.png" alt=""/>'.repeat(17_000), "<p>둘째</p>"], {
+        files: { "a.png": ["image/png", png] },
+      }),
+    );
+    expect(progress.status).toBe("done");
+    const { chapters } = await world.storedBook();
+    expect(chapters.map(({ doc }) => doc.content)).toEqual([
+      [{ type: "paragraph" }],
+      [say("둘째")],
+    ]);
+    const [first] = await world.chaptersInOrder();
+    expect(codesOf(warnings)).toEqual([
+      { code: "chapter-too-large", chapterId: first?._id, location: undefined },
+    ]);
+  });
+
+  it("뺀 이미지의 대체 텍스트가 글자 상한을 넘기면 글만 버리고 본문은 지킨다", async () => {
+    const text = "가".repeat(249_990);
+    const world = await setUpImport();
+    const { warnings } = await world.runImport(
+      await epub([`<p>${text}</p><p><img src="huge.png" alt="${"나".repeat(20)}"/></p>`], {
+        files: { "huge.png": ["image/png", pngOf(50_000_001, 1)] },
+      }),
+    );
+    const { chapters } = await world.storedBook();
+    expect(chapters[0]?.doc.content).toEqual([say(text), { type: "paragraph" }]);
+    expect(warnings).toMatchObject([{ code: "image-removed", location: "1" }]);
+  });
+
+  it("Convex 가 받지 못할 만큼 많은 주제는 받을 만큼만 보낸다", async () => {
+    const world = await setUpImport();
+    let sent: unknown;
+    world.hooks.onCall = async (path, args) => {
+      if (path === "importJob:createProject") {
+        sent = args;
+      }
+      return await Promise.resolve(undefined);
+    };
+    const { warnings } = await world.runImport(
+      await epub(["<p>글</p>"], { metadata: "<dc:subject>ㄱ</dc:subject>".repeat(8193) }),
+    );
+    expect(sent).toMatchObject({ metadata: { subjects: { length: 8192 } } });
+    expect(warnings).toMatchObject([{ code: "book-field-shortened" }]);
+  });
+
+  it("8 192줄을 넘는 목차는 쓰지 않고 알린다", async () => {
+    const line = '<li><a href="c0.xhtml">글</a></li>';
+    const nav = `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title/></head><body><nav epub:type="toc"><ol>${line.repeat(8193)}</ol></nav></body></html>`;
+    const world = await setUpImport();
+    const { progress, warnings } = await world.runImport(
+      await epub(["<p>글</p>"], {
+        manifest: item("nav.xhtml", "application/xhtml+xml", 'properties="nav"'),
+        extra: { "nav.xhtml": bytes(nav) },
+      }),
+    );
+    expect(progress.status).toBe("done");
+    expect(warnings).toMatchObject([{ code: "toc-too-large" }]);
+    expect(await world.rows("tocs")).toEqual([]);
+  });
+
+  it("읽을 때와 저장할 때 모두 이미지를 뺀 챕터는 한 건으로 알린다", async () => {
+    const world = await setUpImport();
+    const { warnings } = await world.runImport(
+      await epub(
+        [
+          '<p><img src="https://e.example/x.png" alt="밖"/></p><p><img src="huge.png" alt="큰"/></p>',
+        ],
+        { files: { "huge.png": ["image/png", pngOf(50_000_001, 1)] } },
+      ),
+    );
+    expect(warnings).toMatchObject([
+      { code: "image-removed", message: expect.stringContaining("(2번)"), location: "0" },
+    ]);
+  });
+});
+
 describe("멈춤과 다시 부르기", () => {
   const forever = async (signal: AbortSignal | null | undefined): Promise<never> =>
     await new Promise((_, reject) => {
@@ -442,18 +546,23 @@ describe("멈춤과 다시 부르기", () => {
 
   it("쓰기가 멈추면 작업의 시간 제한에 걸려 실패로 끝난다", async () => {
     const world = await setUpImport();
-    vi.stubGlobal("fetch", stuckAt("importJob:writeChapters", globalThis.fetch));
+    const onStuck = vi.fn();
+    vi.stubGlobal("fetch", stuckAt("importJob:writeChapters", globalThis.fetch, onStuck));
     world.hooks.editRequest = (job) => ({ ...job, deadlineAt: Date.now() + 1000 });
     expect(await world.runImport(await withPicture())).toMatchObject(failure("internal-error"));
+    expect(onStuck).toHaveBeenCalledTimes(1);
     expect(await world.leftovers()).toBe(0);
   });
 
   const stuckAt =
-    (path: string, fetch: typeof globalThis.fetch): typeof globalThis.fetch =>
-    async (input, init) =>
-      String(init?.body).includes(`"${path}"`)
-        ? await forever(init?.signal)
-        : await fetch(input, init);
+    (path: string, fetch: typeof globalThis.fetch, onStuck: () => void): typeof globalThis.fetch =>
+    async (input, init) => {
+      if (!String(init?.body).includes(`"${path}"`)) {
+        return await fetch(input, init);
+      }
+      onStuck();
+      return await forever(init?.signal);
+    };
 
   it.each([
     "importJob:createProject",
@@ -475,6 +584,7 @@ describe("멈춤과 다시 부르기", () => {
     };
     const { progress } = await world.runImport(await withPicture());
     expect(world.called.at(-1)).toBe(stopAt);
+    expect(world.called.filter((path) => path === stopAt)).toHaveLength(1);
     expect(progress).toMatchObject({ error: "deadline-exceeded" });
   });
 

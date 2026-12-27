@@ -29,7 +29,7 @@ const UPLOAD_MS = 30_000;
 /** 마지막 하나가 22초를 더 써도 280초 안에 읽기와 올리기와 쓰기에 150초 넘게 남는다. */
 const SANITIZE_MS = 100_000;
 /** Convex 가 배열 하나로 받는 수. */
-const MAX_TOC_ENTRIES = 8192;
+const MAX_ITEMS = 8192;
 const COVER_TYPES: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/webp"]);
 
 type ImportError = FunctionArgs<typeof api.importJob.fail>["error"];
@@ -116,13 +116,22 @@ async function importBook(
   const source = await timed("read", readSource(job, sourceTimeoutMs));
   collectGarbage();
   const { title, language, metadata, chapters, toc } = source.book;
-  await job.mutation(api.importJob.createProject, { title, language, metadata });
+  await job.mutation(api.importJob.createProject, {
+    title,
+    language,
+    metadata: {
+      ...metadata,
+      // 백엔드가 더 줄이고 알린다.
+      subjects: metadata.subjects.slice(0, MAX_ITEMS),
+      contributors: metadata.contributors.slice(0, MAX_ITEMS),
+    },
+  });
   const files = filesOf(source.book);
   const stored = await timed("assets", storeAssets(job, files, options));
   const chapterWarnings = await timed("chapters", writeChapters(job, chapters, stored));
 
   const entries = flattenToc(toc ?? []);
-  const isTocTooLong = entries.length > MAX_TOC_ENTRIES;
+  const isTocTooLong = entries.length > MAX_ITEMS;
   if (toc !== undefined && !isTocTooLong) {
     await job.mutation(api.importJob.writeToc, { entries });
   }
@@ -147,14 +156,13 @@ async function importBook(
     omittedWarnings: omittedWarnings + source.omittedWarnings,
   });
   record({
-    ...{
-      event: "import.measured",
-      kind: "import",
-      jobId: job.jobId,
-      steps: ms,
-      byteSize: source.byteSize,
-    },
-    ...{ chapters: chapters.length, assets: stored.size },
+    event: "import.measured",
+    kind: "import",
+    jobId: job.jobId,
+    steps: ms,
+    byteSize: source.byteSize,
+    chapters: chapters.length,
+    assets: stored.size,
   });
 }
 
