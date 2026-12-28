@@ -8,6 +8,7 @@ import { makeFunctionReference } from "convex/server";
 import { expectAccessible } from "./support/accessibility.js";
 import type { Author } from "./support/authors.js";
 import { paragraphs, seedBook } from "./support/books.js";
+import { failFunction } from "./support/failure.js";
 import { seedImage } from "./support/images.js";
 import { controlNetwork } from "./support/network.js";
 import { type StackAddress, test } from "./support/test.js";
@@ -404,6 +405,18 @@ test("두 창이 두 화면색과 폭 세 가지에서 접근성 위반이 없�
   await buttonOf(page, "기록 남기기…").press("Enter");
   await expect(page.getByRole("dialog", { name: "기록 남기기" })).toBeVisible();
   await atEachWidth(page, look);
+});
+
+test("챕터 목록을 받지 못해도 버전 기록이 열리고, 닫으면 이어서 쓴다", async ({ page, author }) => {
+  await failFunction(page, "chapters:list");
+  const { projectId, chapterId } = await seedVersions(author, "옛 글", "지금 글");
+  await openChapter(page, projectId, chapterId);
+  await openHistory(page);
+  await expect(windowOf(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(windowOf(page)).toBeHidden();
+  await typeAtEnd(page, " more");
+  await expect.poll(async () => (await textsOf(author, chapterId))[0]).toBe("지금 글 more");
 });
 
 test("마우스 없이 기록을 남기고, 고르고, 되돌린다", async ({ page, author, browserName }) => {
