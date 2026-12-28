@@ -1,7 +1,7 @@
 /** 연 챕터 하나. 편집기, 본문과 제목의 저장, 서버의 버전 번호를 묶는다(docs/ARCHITECTURE.md §9.1). */
 
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
-import { type ChapterDoc, ChapterError } from "@epub/chapter";
+import { type ChapterDoc, ChapterError, normalize } from "@epub/chapter";
 import type { ChapterSession, FlushResult, SaveStatus } from "../../contracts.js";
 import { type Autosaver, createAutosaver, type Rejection } from "./autosaver.js";
 import { readBody, type StoredBody, writeBody } from "./body.js";
@@ -59,13 +59,16 @@ export function openChapter({
   onChange,
   onReloaded,
 }: OpenChapterOptions): OpenChapter {
-  const editor = createManuscriptEditor(readBody(body), images);
+  const opened = readBody(body);
+  const editor = createManuscriptEditor(opened, images);
   let baseVersion = body.version;
   /** 구독으로 안 서버의 버전. */
   let serverVersion = body.version;
+  /** `baseVersion` 의 글. */
+  let baseDoc = canonical(opened);
   let seenDoc = editor.state.doc;
   let isPaused = false;
-  let isReloading = false;
+  let isCatchingUp = false;
   let isClosed = false;
   /** `replaceBody` 를 부른 횟수. 그 전에 보낸 저장의 답은 버린다. */
   let replacements = 0;
@@ -74,16 +77,21 @@ export function openChapter({
   const bodySaver: Autosaver = createAutosaver({
     send: async () => {
       const sentAt = replacements;
-      const { stale, version } = await server.save({
-        chapterId,
-        doc: writeBody(editor),
-        baseVersion,
-      });
-      if (stale) {
-        return "stale";
+      const doc = writeBody(editor);
+      let saved = await server.save({ chapterId, doc, baseVersion });
+      if (saved.stale) {
+        const latest = await server.getBody(chapterId);
+        if (replacements !== sentAt || !isBaseDoc(latest)) {
+          return "stale";
+        }
+        saved = await server.save({ chapterId, doc, baseVersion: latest.version });
+        if (saved.stale) {
+          return "stale";
+        }
       }
       if (replacements === sentAt) {
-        baseVersion = version;
+        baseVersion = saved.version;
+        baseDoc = doc;
       }
       return "saved";
     },
@@ -110,49 +118,66 @@ export function openChapter({
     },
   });
 
+  /**
+   * 서버가 앞섰어도 글은 이 화면이 바탕으로 삼은 그대로인지. 버전 기록을 남기면 글은 그대로이고 번호만 오른다. 그때는 덮을
+   * 남의 글이 없다.
+   */
+  const isBaseDoc = (latest: StoredBody): boolean => {
+    try {
+      return canonical(readBody(latest)) === baseDoc;
+    } catch (error) {
+      if (error instanceof ChapterError) {
+        return false;
+      }
+      throw error;
+    }
+  };
+
   const replaceBody = (doc: ChapterDoc, version: number) => {
     replacements += 1;
     baseVersion = version;
     replaceDoc(editor, doc);
+    baseDoc = canonical(doc);
     seenDoc = editor.state.doc;
     bodySaver.reset();
   };
 
-  /** 서버가 앞섰으면 고친 것이 없을 때만 따라간다. 보내는 중이면 그 저장이 올린 번호일 수 있어 답을 기다린다. */
+  /** 서버가 앞섰으면 따라간다. 보내는 중이면 그 저장이 올린 번호일 수 있어 답을 기다린다. */
+  const canFollow = () => !(isClosed || isPaused || bodySaver.isSending());
   const followServer = () => {
-    if (isClosed || isPaused || bodySaver.isSending() || serverVersion <= baseVersion) {
-      return;
-    }
-    if (!bodySaver.isUnsaved()) {
-      void reload();
-    } else if (bodySaver.status().kind !== "stale") {
-      bodySaver.markStale();
+    if (canFollow() && serverVersion > baseVersion && bodySaver.status().kind !== "stale") {
+      void catchUp();
     }
   };
 
-  const reload = async () => {
-    if (isReloading) {
+  const catchUp = async () => {
+    if (isCatchingUp) {
       return;
     }
-    isReloading = true;
+    isCatchingUp = true;
     try {
       const latest = await server.getBody(chapterId);
-      const doc = readBody(latest);
       await new Promise<void>((resolve) => afterComposition(editor, resolve));
-      if (!(isClosed || isPaused || bodySaver.isUnsaved()) && latest.version > baseVersion) {
-        replaceBody(doc, latest.version);
-        onReloaded();
-      } else if (!bodySaver.isUnsaved()) {
+      if (!canFollow() || latest.version <= baseVersion) {
         return;
+      }
+      if (isBaseDoc(latest)) {
+        baseVersion = latest.version;
+        publish();
+      } else if (bodySaver.isUnsaved()) {
+        bodySaver.markStale();
+      } else {
+        replaceBody(readBody(latest), latest.version);
+        onReloaded();
       }
     } catch (error) {
       if (error instanceof ChapterError) {
         bodySaver.reject({ kind: "rejected", code: error.code });
       }
-      // 나머지는 다시 이어지거나 다음 저장이 번호를 올릴 때 또 불러온다.
+      // 나머지는 다음 저장이 번호를 올리거나 어긋날 때 또 묻는다.
       return;
     } finally {
-      isReloading = false;
+      isCatchingUp = false;
     }
     followServer();
   };
@@ -250,6 +275,9 @@ export function openChapter({
     },
   };
 }
+
+/** `writeBody` 가 쓰는 꼴. 글이 같으면 글자도 같다. */
+const canonical = (doc: ChapterDoc): string => JSON.stringify(normalize(doc));
 
 function isWorse(next: SaveStatus, than: SaveStatus): boolean {
   if (next.kind === "saved" && than.kind === "saved") {

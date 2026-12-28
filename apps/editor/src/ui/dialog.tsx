@@ -73,6 +73,10 @@ function Window({
   const { popupRef, finalFocus } = useReturnFocus(open);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  // 버릴지 묻는 동안 부모가 창을 닫을 수 있다.
+  if (!open && isAsking) {
+    setIsAsking(false);
+  }
 
   return (
     <BaseDialog.Root
