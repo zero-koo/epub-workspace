@@ -212,9 +212,19 @@ const expectFocusKept = async (page: Page): Promise<void> =>
 /** 폭 세 가지, 두 화면색에서 가로로 밀리지 않고 접근성 위반이 없다. */
 async function expectFits(page: Page): Promise<void> {
   // 창이 떠오르는 동안에는 반쯤 비쳐 명암비를 잴 수 없다.
-  await page.evaluate(
-    async () => await Promise.all(document.getAnimations().map(({ finished }) => finished)),
-  );
+  // 전환은 창이 붙고 한 프레임 뒤에 시작하므로 투명도까지 본다.
+  await expect
+    .poll(
+      async () =>
+        await page.evaluate(
+          () =>
+            document.getAnimations().length === 0 &&
+            [...document.querySelectorAll("[role=dialog]")].every(
+              (dialog) => getComputedStyle(dialog).opacity === "1",
+            ),
+        ),
+    )
+    .toBe(true);
   await atEachWidth(page, async (width) => {
     const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
     expect(scrollWidth, `${width}`).toBeLessThanOrEqual(width);
@@ -711,13 +721,14 @@ test("「찾을 수 없습니다」 화면에도 그 챕터의 글이 있다", a
   await expect(banner(page, "에 쓰던 챕터가 지워졌습니다.")).toBeVisible();
 
   await author.convex.mutation(api.trash.move, { projectId: opened.projectId });
-  await page.goto(opened.address);
-  await expect(page.getByRole("heading", { name: "찾을 수 없습니다." })).toBeVisible();
-  await expect(banner(page, "쓰던 책이 휴지통에 있거나 지워졌습니다.")).toBeVisible();
-  await expectFits(page);
-  await press(page, "버리기");
-  await expect(page.getByText("쓰던 글을 버렸습니다.")).toBeVisible();
-  await expectFocusKept(page);
+  const again = await context.newPage();
+  await again.goto(opened.address);
+  await expect(again.getByRole("heading", { name: "찾을 수 없습니다." })).toBeVisible();
+  await expect(banner(again, "쓰던 책이 휴지통에 있거나 지워졌습니다.")).toBeVisible();
+  await expectFits(again);
+  await press(again, "버리기");
+  await expect(again.getByText("쓰던 글을 버렸습니다.")).toBeVisible();
+  await expectFocusKept(again);
 });
 
 test("다른 작가에게는 보이지 않는다", async ({ context, author, stranger, openAs }) => {
