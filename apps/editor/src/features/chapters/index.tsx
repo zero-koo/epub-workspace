@@ -2,9 +2,9 @@ import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import { Plus } from "lucide-react";
 import { type ReactNode, type Ref, useRef } from "react";
 import type { BookSession } from "../../contracts.js";
+import type { Live } from "../../lib/liveQuery.js";
 import { IconButton } from "../../ui/button.js";
 import { Empty, Failure, Loading, Skeleton } from "../../ui/states.js";
-import type { Live } from "../exporting/liveQuery.js";
 import { type Chapter, type ChapterActions, useChapterActions } from "./actions.js";
 import { Rows } from "./rows.js";
 
@@ -27,8 +27,8 @@ export interface ChapterListProps {
 
 /** 챕터 목록(docs/SCREENS.md §10). */
 export function ChapterList({ book, chapterId, listing }: ChapterListProps) {
-  const { hasFailed, retry } = listing;
-  const chapters = hasFailed ? undefined : listing.value;
+  const { error, retry } = listing;
+  const chapters = error === null ? listing.value : undefined;
   const actions = useChapterActions(book, chapters ?? NONE, chapterId);
   const areaRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLElement>(null);
@@ -36,10 +36,10 @@ export function ChapterList({ book, chapterId, listing }: ChapterListProps) {
   return (
     <div className="flex-1 pb-2" ref={areaRef}>
       <Header actions={actions} isReady={chapters !== undefined} ref={headerRef} />
-      {hasFailed ? (
-        <Failure message="챕터 목록을 불러오지 못했습니다." onRetry={retry} />
-      ) : (
+      {error === null ? (
         chapters === undefined && <LoadingRows />
+      ) : (
+        <Failure message="챕터 목록을 불러오지 못했습니다." onRetry={retry} />
       )}
       {chapters?.length === 0 && <Empty title="챕터가 없습니다." />}
       {chapters !== undefined && chapters.length > 0 && (

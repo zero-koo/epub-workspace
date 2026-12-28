@@ -2,6 +2,7 @@ import { ConvexAuthProvider, useAuthActions } from "@convex-dev/auth/react";
 import { api } from "@epub/backend/convex/_generated/api.js";
 import { ConvexReactClient, useConvexAuth } from "convex/react";
 import { createContext, type ReactNode, use, useMemo, useState } from "react";
+import { endLeaving, forgetSession } from "./leaving.js";
 import { forgetReturnTo } from "./returnTo.js";
 
 const client = new ConvexReactClient(import.meta.env.VITE_CONVEX_URL);
@@ -36,7 +37,9 @@ function PhaseProvider({ children }: { children: ReactNode }) {
       signOut: async () => {
         setIsLeaving(true);
         forgetReturnTo();
+        void forgetSession();
         await signOut();
+        endLeaving();
         setIsLeaving(false);
       },
     }),

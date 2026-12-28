@@ -2,23 +2,26 @@ import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Doc, Id } from "@epub/backend/convex/_generated/dataModel.js";
 import { Link } from "@tanstack/react-router";
 import { useMutation } from "convex/react";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import type { BookSession, PanelProps } from "../../contracts.js";
 import { formatCount } from "../../lib/format.js";
+import { useLiveQuery } from "../../lib/liveQuery.js";
 import { type ErrorCode, errorCode, errorMessage } from "../../lib/messages.js";
 import { Banner } from "../../ui/banner.js";
 import { Button } from "../../ui/button.js";
 import { Dialog } from "../../ui/dialog.js";
 import { SwitchField } from "../../ui/field.js";
+import { notify } from "../../ui/notices.js";
 import { type DownloadStep, useDownload } from "./download.js";
-import { isRunning } from "./exportRow.js";
+import { type ExportRow, isRunning } from "./exportRow.js";
 import { LatestExport } from "./latestExport.js";
-import { useLiveQuery } from "./liveQuery.js";
 import { PastFiles } from "./pastFiles.js";
 import { Refusal } from "./refusal.js";
 
 export interface ExportingProps extends PanelProps {
   book: BookSession;
+  /** 다른 창이 떠 있다. 알림의 「열기」가 그 창의 입력을 버리지 않도록 닫힐 때까지 알림을 미룬다. */
+  isBehind: boolean;
 }
 
 /** 내보내기(docs/SCREENS.md §13.2). 창을 닫아도 진행과 내려받기가 이어지도록 늘 그려 둔다. */
@@ -39,7 +42,7 @@ const DOWNLOAD_NEWS: Partial<Record<DownloadStep["kind"], string>> = {
   saved: "파일을 내려받았습니다.",
 };
 
-function ExportWindow({ book, open, onClose }: ExportingProps) {
+function ExportWindow({ book, open, isBehind, onClose }: ExportingProps) {
   const { projectId } = book;
   const exports = useLiveQuery(api.exports.list, { projectId });
   const { value: project } = useLiveQuery(api.projects.get, { projectId });
@@ -57,7 +60,8 @@ function ExportWindow({ book, open, onClose }: ExportingProps) {
   if (!isFollowing && newest !== undefined && isRunning(newest.progress)) {
     setIsFollowing(true);
   }
-  const latest = isFollowing && !exports.hasFailed ? newest : undefined;
+  useFinishedNotice(newest, { open, isBehind, book });
+  const latest = isFollowing && exports.error === null ? newest : undefined;
   const isStarting = press.kind === "starting";
   const drafts = chapters?.filter(({ isDraft }) => isDraft).length ?? 0;
 
@@ -147,6 +151,41 @@ function ExportWindow({ book, open, onClose }: ExportingProps) {
         {DOWNLOAD_NEWS[download.step.kind]}
       </p>
     </Dialog>
+  );
+}
+
+/** 알릴 것. `held` 는 다른 창이 떠 있어 미룬 것이다. */
+type News = "none" | "held" | "shown";
+
+/** 창을 닫은 사이 지켜보던 내보내기가 다 만들어지면 알린다. 창을 열거나 책을 떠나면 알림을 거둔다. */
+function useFinishedNotice(
+  newest: ExportRow | undefined,
+  { open: isOpen, isBehind, book }: Pick<ExportingProps, "open" | "isBehind" | "book">,
+): void {
+  const status = newest?.progress.status;
+  const isWorking = newest !== undefined && isRunning(newest.progress);
+  const [wasWorking, setWasWorking] = useState(false);
+  const [news, setNews] = useState<News>("none");
+  let next = news;
+  if (status !== undefined && isWorking !== wasWorking) {
+    setWasWorking(isWorking);
+    next = status === "done" ? "held" : "none";
+  }
+  if (isOpen || (next === "shown" && isBehind)) {
+    next = "none";
+  } else if (next === "held" && !isBehind) {
+    next = "shown";
+  }
+  if (next !== news) {
+    setNews(next);
+  }
+  const open = useEffectEvent(() => book.openExport());
+  useEffect(
+    () =>
+      news === "shown"
+        ? notify("책을 다 만들었습니다.", { label: "열기", run: () => open() })
+        : undefined,
+    [news],
   );
 }
 

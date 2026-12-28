@@ -2,15 +2,15 @@
 
 import type { Doc } from "@epub/backend/convex/_generated/dataModel.js";
 import { countCharacters } from "../../lib/format.js";
+import { LISTED_LANGUAGES, type ListedLanguage } from "../../lib/languages.js";
 import { codeMessage } from "../../lib/messages.js";
 
 /** `projects.save` 에 보내는 것. 표지는 따로 바로 저장한다. */
 export type BookFields = Pick<Doc<"projects">, "title" | "language" | "metadata">;
 
-export const LISTED_LANGUAGES = ["ko", "en", "ja", "zh-Hans", "zh-Hant"] as const;
 /** 고르는 칸의 「직접 입력」. */
 export const WRITTEN = "written";
-export type LanguageChoice = (typeof LISTED_LANGUAGES)[number] | typeof WRITTEN;
+export type LanguageChoice = ListedLanguage | typeof WRITTEN;
 
 /** MARC 의 역할 코드. 전자책에는 이 코드를 적는 것이 표준이다. */
 export const LISTED_ROLES = { trl: "옮긴이", ill: "그린이", edt: "엮은이" } as const;

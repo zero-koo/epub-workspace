@@ -124,7 +124,7 @@ function Phone({ onRetry, onImageError, ...chapter }: PreviewProps & { onRetry: 
   return (
     <div
       aria-busy={state === "loading"}
-      className="min-h-0 w-[290px] max-w-full shrink basis-[590px] overflow-hidden rounded-[38px] border-[#111111] border-[9px] bg-[light-dark(#ffffff,#1e1f22)]"
+      className="min-h-0 w-[290px] max-w-full shrink basis-[590px] overflow-hidden rounded-[38px] border-[9px] border-phone bg-paper"
     >
       <iframe
         className={`h-full w-full ${state === "loading" ? "invisible" : ""}`}

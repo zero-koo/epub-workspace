@@ -251,6 +251,8 @@ test("계정 메뉴에서 화면색을 바꾸고 단축키 표를 열고 로그�
   await account.press("Enter");
   await page.getByRole("menuitem", { name: "로그아웃" }).press("Enter");
   await expect(page).toHaveURL("/login");
+  // 주소가 바뀌자마자 옮기면 webkit 이 두 이동을 겹친 것으로 본다.
+  await expect(page.getByRole("button", { name: "Google로 계속하기" })).toBeVisible();
   await page.goto("/");
   await expect(page).toHaveURL("/login");
 });

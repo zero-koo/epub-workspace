@@ -408,8 +408,6 @@ async function expectInside(page: Page, target: Locator, width: number): Promise
 }
 
 test("메뉴, 묻는 칸, 넣기 메뉴, 각주가 WCAG 2.1 AA 를 지킨다", async ({ page, author }) => {
-  // 나타나는 도중의 반투명한 색을 재지 않는다.
-  await page.emulateMedia({ reducedMotion: "reduce" });
   await openChapter(page, author, paragraphs("무림의 고수"));
   await selectFromStart(page, 2);
   await expect(toolbar(page)).toBeVisible();

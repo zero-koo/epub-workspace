@@ -15,7 +15,6 @@
   "dependencies": {
     "@atlaskit/pragmatic-drag-and-drop": "4.0.2",
     "@atlaskit/pragmatic-drag-and-drop-auto-scroll": "3.2.3",
-    "@atlaskit/pragmatic-drag-and-drop-hitbox": "3.0.1",
     "@base-ui/react": "1.10.0",
     "@convex-dev/auth": "2.1.0",
     "@epub/backend": "workspace:*",

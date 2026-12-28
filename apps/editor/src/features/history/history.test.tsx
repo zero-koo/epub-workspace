@@ -29,7 +29,7 @@ vi.mock("convex/react", () => {
     action: send,
     connectionState: () => ({ isWebSocketConnected: fake.isConnected }),
   };
-  return { useConvex: () => convex, useQueries: () => ({ latest: undefined }) };
+  return { useConvex: () => convex, useQueries: () => ({}) };
 });
 
 const OPEN = "open" as Id<"chapters">;

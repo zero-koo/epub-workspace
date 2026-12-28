@@ -2,10 +2,10 @@ import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import { useState } from "react";
 import { formatCount } from "../../lib/format.js";
+import { useLiveQuery } from "../../lib/liveQuery.js";
 import { Button } from "../../ui/button.js";
 import { Failure, Loading, Skeleton } from "../../ui/states.js";
 import type { Validation } from "./exportRow.js";
-import { useLiveQuery } from "./liveQuery.js";
 
 function summaryOf({ status, errors, warnings }: Validation): string {
   switch (status) {
@@ -71,8 +71,8 @@ const SEVERITIES = {
 } as const;
 
 function Issues({ exportId }: { exportId: Id<"exports"> }) {
-  const { value, hasFailed, retry } = useLiveQuery(api.exports.get, { exportId });
-  if (hasFailed) {
+  const { value, error, retry } = useLiveQuery(api.exports.get, { exportId });
+  if (error !== null) {
     return <Failure message="문제 목록을 불러오지 못했습니다." onRetry={retry} />;
   }
   if (value?.progress.status !== "done") {

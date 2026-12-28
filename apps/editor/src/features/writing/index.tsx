@@ -3,13 +3,13 @@ import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import { CatchBoundary, type ErrorComponentProps, useRouter } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
 import { type ReactNode, useEffect, useState } from "react";
+import { useLiveQuery, valueOrThrow } from "../../lib/liveQuery.js";
 import { errorCode } from "../../lib/messages.js";
 import { MANUSCRIPT_FONT, rememberChapter, useSetting } from "../../lib/settings.js";
 import { ShortcutsDialog } from "../../ui/shortcutsDialog.js";
 import { BookInfo } from "../bookInfo/index.js";
 import { ChapterList } from "../chapters/index.js";
 import { Exporting } from "../exporting/index.js";
-import { useLiveQuery } from "../exporting/liveQuery.js";
 import { ExportingMark } from "../exporting/mark.js";
 import { Find } from "../find/index.js";
 import { History, KeepVersion } from "../history/index.js";
@@ -18,7 +18,6 @@ import { Recovery } from "../recovery/index.js";
 import { Stats } from "../stats/index.js";
 import { charactersOf, useDocValue } from "./editorValue.js";
 import { WritingFrame } from "./frame.js";
-import { useKeptQuery } from "./keptQuery.js";
 import { LivePreview } from "./livePreview.js";
 import { Manuscript } from "./manuscript.js";
 import { NewerEditor } from "./newerEditor.js";
@@ -37,7 +36,7 @@ export interface WritingProps {
 /** 집필 화면(docs/SCREENS.md §9). */
 export function Writing({ projectId, chapterId, at }: WritingProps) {
   const router = useRouter();
-  const project = useKeptQuery(api.projects.get, { projectId });
+  const project = valueOrThrow(useLiveQuery(api.projects.get, { projectId }));
   const listing = useLiveQuery(api.chapters.list, { projectId });
   const { value: chapters } = listing;
   const [window, setWindow] = useState<WritingWindow | null>(null);
@@ -73,7 +72,7 @@ export function Writing({ projectId, chapterId, at }: WritingProps) {
           </Beside>
         }
         characters={characters}
-        exportingMark={<ExportingMark key={projectId} projectId={projectId} />}
+        exportingMark={<ExportingMark projectId={projectId} />}
         hasLocalBackup={hasLocalBackup}
         manuscript={
           chapterId === null ? (
@@ -134,7 +133,12 @@ export function Writing({ projectId, chapterId, at }: WritingProps) {
       />
       <Beside>
         <BookInfo onClose={closeWindow} open={window?.kind === "bookInfo"} projectId={projectId} />
-        <Exporting book={book} onClose={closeWindow} open={window?.kind === "export"} />
+        <Exporting
+          book={book}
+          isBehind={window !== null && window.kind !== "export"}
+          onClose={closeWindow}
+          open={window?.kind === "export"}
+        />
         <Images
           editor={editor}
           onClose={closeWindow}

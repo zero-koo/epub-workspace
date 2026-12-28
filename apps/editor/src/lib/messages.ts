@@ -10,6 +10,8 @@ import type { ReportedError } from "@epub/backend/convex/lib/importErrors.js";
 import type { PublicErrorCode } from "@epub/backend/convex/lib/publicErrors.js";
 import type { ChapterErrorCode } from "@epub/chapter";
 import { ConvexError, type Infer } from "convex/values";
+import { PROJECT_LIMIT } from "./limits.js";
+import { particleAfter } from "./particle.js";
 
 type RegistrationError = Extract<Registration, { error: string }>["error"];
 type ExportError = Infer<typeof exportErrorValidator>;
@@ -68,7 +70,7 @@ const ERRORS: Record<ErrorCode, Message> = {
   ...CHAPTER_ERRORS,
   unauthenticated: "로그인이 풀렸습니다. 쓰던 글은 이 기기에 남아 있습니다.",
   "not-found": "찾을 수 없습니다. 지웠거나 볼 수 없는 책입니다.",
-  "project-limit-reached": "책은 20권까지 둘 수 있습니다. 쓰지 않는 책을 휴지통으로 옮겨 주세요.",
+  "project-limit-reached": `책은 ${PROJECT_LIMIT}권까지 둘 수 있습니다. 쓰지 않는 책을 휴지통으로 옮겨 주세요.`,
   "import-limit-reached":
     "한 번에 세 권까지 가져올 수 있습니다. 앞의 책이 끝난 뒤 다시 골라 주세요.",
   "file-quota-exceeded": QUOTA_EXCEEDED,
@@ -87,9 +89,10 @@ const ERRORS: Record<ErrorCode, Message> = {
   "file-not-uploaded": "파일이 다 올라가지 않았습니다. 다시 시도해 주세요.",
   "too-many-files": TOO_MANY_FILES,
   "too-many-assets": TOO_MANY_FILES,
-  "field-too-long": ({ field }) => `${withParticle(fieldName(field), "이", "가")} 너무 깁니다.`,
+  "field-too-long": ({ field }) =>
+    `${fieldName(field)}${particleAfter(fieldName(field), "이", "가")} 너무 깁니다.`,
   "too-many-items": ({ field }) =>
-    `${withParticle(fieldName(field), "은", "는")} 40개까지 넣을 수 있습니다.`,
+    `${fieldName(field)}${particleAfter(fieldName(field), "은", "는")} 40개까지 넣을 수 있습니다.`,
   "memo-too-long": "메모는 500자까지 쓸 수 있습니다.",
   "invalid-cover": "표지로 쓸 수 없는 이미지입니다.",
   "too-many-images": "한 챕터에 이미지는 500장까지 넣을 수 있습니다.",
@@ -248,18 +251,6 @@ function stringIn(data: unknown, key: string): string | undefined {
 const fieldName = (field: string | undefined): string => FIELD_NAMES[field ?? ""] ?? "입력한 글";
 
 const DAY = 24 * 60 * 60 * 1000;
-
-const FIRST_SYLLABLE = 0xac_00;
-const LAST_SYLLABLE = 0xd7_a3;
-const FINALS = 28;
-
-/** 받침에 맞는 조사를 붙인다. 한글로 끝나지 않는 칸은 ISBN 뿐이고 「엔」으로 읽어 받침이 있다. */
-function withParticle(word: string, afterConsonant: string, afterVowel: string): string {
-  const last = word.codePointAt(word.length - 1) ?? 0;
-  const isHangul = last >= FIRST_SYLLABLE && last <= LAST_SYLLABLE;
-  const endsWithVowel = isHangul && (last - FIRST_SYLLABLE) % FINALS === 0;
-  return `${word}${endsWithVowel ? afterVowel : afterConsonant}`;
-}
 
 const HOUR_FORMAT = { hour: "numeric", minute: "numeric" } as const;
 

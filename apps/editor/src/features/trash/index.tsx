@@ -3,6 +3,7 @@ import type { TrashedProject } from "@epub/backend/convex/trash.js";
 import { useMutation, useQuery_experimental as useQueryResult } from "convex/react";
 import { useState } from "react";
 import { formatDay } from "../../lib/format.js";
+import { titleAsObject } from "../../lib/particle.js";
 import { Button, ButtonLink } from "../../ui/button.js";
 import { ConfirmDialog } from "../../ui/dialog.js";
 import { notify } from "../../ui/notices.js";
@@ -10,7 +11,6 @@ import { SkipLinks } from "../../ui/skipLinks.js";
 import { Empty, Failure, Loading, Skeleton } from "../../ui/states.js";
 import { useTitleFocus } from "./focus.js";
 import { restoreFailure } from "./restore.js";
-import { titleAsObject } from "./title.js";
 
 const MAIN = "trash";
 const DAY = 24 * 60 * 60 * 1000;

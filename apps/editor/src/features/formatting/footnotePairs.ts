@@ -1,12 +1,11 @@
 /** 각주의 참조와 블록을 짝짓는 규칙(docs/ARCHITECTURE.md §5.4). 문서만 보고 화면은 모른다. */
 
+import { FOOTNOTE_ID } from "@epub/chapter";
 import type { Node } from "@tiptap/pm/model";
 import { TextSelection, type Transaction } from "@tiptap/pm/state";
 import { type MarkRun, markRuns, type Range } from "./markRuns.js";
 import { markType } from "./schema.js";
 
-/** `validateShape` 가 받는 id. XHTML 의 `id` 로 그대로 쓴다. */
-const VALID_ID = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u;
 /** 편집기가 매기는 번호. 원본에서 온 `*` 나 `[1]`, 낱말에 붙은 참조는 작가의 글이라 고치거나 지우지 않는다. */
 const NUMBER = /^\d{1,9}$/u;
 
@@ -66,7 +65,7 @@ const idsOf = (references: readonly Reference[]): string[] => [
 export function repairPairs(tr: Transaction, arriving: ReadonlyMap<string, Node>): void {
   const seen = new Set<string>();
   for (const { id, position } of pairsIn(tr.doc).blocks) {
-    if (seen.has(id) || !VALID_ID.test(id)) {
+    if (seen.has(id) || !FOOTNOTE_ID.test(id)) {
       tr.setNodeAttribute(position, "id", newId());
     } else {
       seen.add(id);

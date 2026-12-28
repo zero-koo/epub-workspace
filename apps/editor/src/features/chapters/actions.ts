@@ -13,17 +13,6 @@ export type Chapter = Doc<"chapters">;
 
 export const titleOf = ({ title }: Pick<Chapter, "title">): string => title || "제목 없음";
 
-/** 받침이 있는 한글, 또는 「영, 일, 삼, 육, 칠, 팔」로 끝난다. */
-const ENDS_WITH_CONSONANT = /[\u11a8-\u11c2013678]$/u;
-const NOT_READ = /[^\p{L}\p{N}]+$/u;
-
-/** 「『12화』를」, 「『봄밤』을」. */
-export function titleAsObject(chapter: Pick<Chapter, "title">): string {
-  const title = titleOf(chapter);
-  const read = title.normalize("NFD").replace(NOT_READ, "");
-  return `『${title}』${ENDS_WITH_CONSONANT.test(read) ? "을" : "를"}`;
-}
-
 /** 마지막으로 한 일의 결과. `moved` 는 읽어 주기만 하고 `failed` 는 목록 위에 남는다. */
 export interface Outcome {
   kind: "moved" | "failed";

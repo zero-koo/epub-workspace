@@ -5,6 +5,7 @@ import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import type { Registration } from "@epub/backend/convex/assets.js";
 import { type ConvexReactClient, useConvex } from "convex/react";
 import { type RefObject, useState } from "react";
+import { insist } from "../../lib/insist.js";
 import { codeMessage, type ErrorCode, errorMessage } from "../../lib/messages.js";
 import { uploadFile } from "../../lib/upload.js";
 import { notify } from "../../ui/notices.js";
@@ -144,18 +145,19 @@ async function register(
   file: File,
   onProgress: (ratio: number) => void,
 ): Promise<Registration> {
-  const [reserved] = await convex.action(api.assets.requestUploads, {
-    projectId,
-    uploads: [{ kind: "cover", contentType: file.type, byteSize: file.size }],
-  });
+  const [reserved] = await insist(() =>
+    convex.action(api.assets.requestUploads, {
+      projectId,
+      uploads: [{ kind: "cover", contentType: file.type, byteSize: file.size }],
+    }),
+  );
   if (reserved === undefined) {
     return { error: "file-not-reserved" };
   }
   // 답을 잃었어도 다 올라갔을 수 있다. 올라갔는지는 등록이 알려 준다.
   await uploadFile(reserved.uploadUrl, file, { onProgress }).catch(() => undefined);
-  const [answer] = await convex.action(api.assets.register, {
-    projectId,
-    fileIds: [reserved.fileId],
-  });
+  const [answer] = await insist(() =>
+    convex.action(api.assets.register, { projectId, fileIds: [reserved.fileId] }),
+  );
   return answer ?? { error: "file-not-uploaded" };
 }

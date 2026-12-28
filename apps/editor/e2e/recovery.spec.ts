@@ -116,6 +116,34 @@ const readDrafts = async (page: Page, added: Stored[] = []): Promise<Stored[]> =
 const localDrafts = async (page: Page): Promise<string[]> =>
   (await readDrafts(page)).map(({ doc }) => doc);
 
+/** 기록을 읽거나 지우려는 다른 탭을 기다리게 한다. 돌려준 것을 부르면 풀린다. */
+async function holdDrafts(page: Page): Promise<() => Promise<void>> {
+  await page.evaluate(
+    async () =>
+      await new Promise<void>((resolve) => {
+        const opening = indexedDB.open("epub-drafts");
+        opening.onsuccess = () => {
+          const store = opening.result.transaction("drafts", "readwrite").objectStore("drafts");
+          // 물음이 이어지는 동안 트랜잭션이 끝나지 않는다.
+          const hold = () => {
+            if (document.title === "풀기") {
+              opening.result.close();
+            } else {
+              store.count().onsuccess = hold;
+            }
+          };
+          hold();
+          resolve();
+        };
+      }),
+  );
+  return async () => {
+    await page.evaluate(() => {
+      document.title = "풀기";
+    });
+  };
+}
+
 /** 남은 기록의 끝에 캡션이 있는 이미지를 넣는다. */
 async function leaveImage(page: Page, assetId: Id<"assets">): Promise<void> {
   const image = {
@@ -474,6 +502,142 @@ test("로그아웃하면 이 기기에 원고가 없다", async ({ page, context
   expect(await localDrafts(page)).toEqual([]);
 });
 
+test("로그아웃의 답이 오기 전에 다시 열어도 로그인 화면이고, 이 기기에 원고와 파일 이름이 없다", async ({
+  page,
+  context,
+  author,
+}) => {
+  const opened = await seedChapter(author);
+  await dieWriting(context, opened, { text: "남은 글. " });
+  await page.goto("/");
+  await expect(banner(page, "저장하지 못한 글이 1개 있습니다")).toBeVisible();
+  await page.evaluate(() =>
+    localStorage.setItem(
+      "imports",
+      JSON.stringify({ i1: { fileName: "봄밤.epub", at: Date.now() } }),
+    ),
+  );
+  let asked = 0;
+  // 끝내 답하지 않는다.
+  await context.route("**/api/mutation", () => {
+    asked += 1;
+  });
+  await press(page, "계정");
+  await page.getByRole("menuitem", { name: "로그아웃" }).press("Enter");
+  await press(page, "지우고 로그아웃");
+  await expect(page).toHaveURL("/login");
+  await expect.poll(() => asked).toBe(1);
+
+  // 이 탭을 새로고침하면 요청이 끊기면서 로그인이 지워지기도 한다. 새 탭은 남은 로그인을 그대로 쓴다.
+  const again = await context.newPage();
+  await again.goto("/");
+  await expect(again).toHaveURL("/login");
+  expect(await localDrafts(page)).toEqual([]);
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain("봄밤");
+});
+
+/** 첫 로그인 갱신의 답을 `answer` 할 때까지 잡아 둔다. 로그아웃에는 끝내 답하지 않는다. */
+async function holdRefresh(context: BrowserContext) {
+  const refreshing = Promise.withResolvers<void>();
+  const answered = Promise.withResolvers<void>();
+  let revoked = 0;
+  await context.route(/\/api\/(?:mutation|action)$/u, async (route) => {
+    const isRefresh = /refresh/iu.test(JSON.parse(route.request().postData() ?? "{}").path);
+    if (isRefresh) {
+      const response = await route.fetch();
+      refreshing.resolve();
+      await answered.promise;
+      await route.fulfill({ response });
+    } else {
+      revoked += 1;
+    }
+  });
+  return { refreshing: refreshing.promise, answer: answered.resolve, revoked: () => revoked };
+}
+
+const leftSession = async (page: Page): Promise<string[]> =>
+  await page.evaluate(() => Object.keys(localStorage).filter((key) => /convexAuth/u.test(key)));
+
+test("로그인을 갱신하던 중에 로그아웃해도, 늦게 온 새 로그인이 이 기기에 남지 않는다", async ({
+  page,
+  context,
+  author,
+}) => {
+  await seedChapter(author);
+  const { refreshing, answer, revoked } = await holdRefresh(context);
+  await page.goto("/");
+  await refreshing;
+  await press(page, "계정");
+  await page.getByRole("menuitem", { name: "로그아웃" }).press("Enter");
+  await expect(page).toHaveURL("/login");
+  answer();
+  // 로그아웃은 갱신의 답을 받은 뒤에 나간다.
+  await expect.poll(revoked).toBe(1);
+
+  const again = await context.newPage();
+  await again.goto("/");
+  await expect(again).toHaveURL("/login");
+  await expect.poll(async () => await leftSession(again)).toEqual([]);
+});
+
+test("다른 탭이 로그인을 갱신하던 중에 로그아웃하고 닫아도, 새로 연 화면이 다시 로그인되지 않는다", async ({
+  page,
+  context,
+  author,
+}) => {
+  await seedChapter(author);
+  const { refreshing, answer } = await holdRefresh(context);
+  const other = await context.newPage();
+  await other.goto("/");
+  await refreshing;
+  await page.goto("/");
+  await press(page, "계정");
+  await page.getByRole("menuitem", { name: "로그아웃" }).press("Enter");
+  await expect(page).toHaveURL("/login");
+  await page.close();
+
+  const again = await context.newPage();
+  await again.goto("/");
+  await expect(again).toHaveURL("/login");
+  const written = again.evaluate(
+    async () =>
+      await new Promise((resolve) => addEventListener("storage", resolve, { once: true })),
+  );
+  answer();
+  // 화면을 곧바로 새로 읽으면 기다리던 것이 끊긴다.
+  await written.catch(() => undefined);
+  await expect(again.getByRole("button", { name: "Google로 계속하기" })).toBeVisible();
+  await expect.poll(async () => await leftSession(again)).toEqual([]);
+  await again.reload();
+  await expect(again.getByRole("button", { name: "Google로 계속하기" })).toBeVisible();
+});
+
+test("원고를 지우는 도중에 탭을 닫아도 다시 열면 로그인 화면이고, 원고를 마저 지운다", async ({
+  page,
+  context,
+  author,
+}) => {
+  const opened = await seedChapter(author);
+  await dieWriting(context, opened, { text: "남은 글. " });
+  const holder = await context.newPage();
+  await holder.goto("/login");
+  await page.goto("/");
+  await expect(banner(page, "저장하지 못한 글이 1개 있습니다")).toBeVisible();
+  await press(page, "계정");
+  await page.getByRole("menuitem", { name: "로그아웃" }).press("Enter");
+  await expect(page.getByRole("button", { name: "지우고 로그아웃" })).toBeVisible();
+  const release = await holdDrafts(holder);
+  await press(page, "지우고 로그아웃");
+  await expect(page.getByRole("button", { name: "지우고 로그아웃" })).toBeDisabled();
+  await page.close();
+
+  const again = await context.newPage();
+  await again.goto("/");
+  await expect(again).toHaveURL("/login");
+  await release();
+  await expect.poll(async () => await localDrafts(again)).toEqual([]);
+});
+
 test("챕터 목록을 받지 못해 제목을 몰라도 쓴 글이 이 기기에 남는다", async ({
   page,
   context,
@@ -511,6 +675,56 @@ test("버린 글은 로그아웃한 뒤에 되돌려도 이 기기에 남지 않
   await press(other, "되돌리기");
   await expect(other.getByRole("button", { name: "되돌리기" })).toBeHidden();
   expect(await localDrafts(page)).toEqual([]);
+});
+
+const libraryNotice = (page: Page) => banner(page, "저장하지 못한 글이");
+
+async function moveToTrash(page: Page): Promise<void> {
+  await page
+    .getByRole("banner")
+    .getByRole("button", { name: "책 정보", exact: true })
+    .press("Enter");
+  await press(page, "휴지통으로 옮기기");
+  await expect(page).toHaveURL("/");
+}
+
+test("쓰자마자 책을 휴지통으로 옮겨도 쓴 글이 서버에 있고, 되돌리면 이어서 쓴다", async ({
+  page,
+  author,
+}) => {
+  const opened = await seedChapter(author);
+  await page.goto(opened.address);
+  await write(page, "옮기기 직전의 글. ");
+  await moveToTrash(page);
+  await expect(page.getByRole("button", { name: "되돌리기" })).toBeVisible();
+  await expect.poll(async () => await localDrafts(page)).toEqual([]);
+  await expect(libraryNotice(page)).toBeHidden();
+  await press(page, "되돌리기");
+  await expect
+    .poll(async () => await bodyOf(author, opened.chapterId).catch(() => ""))
+    .toContain("옮기기 직전의 글.");
+  await page.getByRole("link", { name: /봄밤/u }).press("Enter");
+  await write(page, "이어 쓴 글. ");
+  await expect.poll(async () => await bodyOf(author, opened.chapterId)).toContain("이어 쓴 글.");
+});
+
+test("다른 기기에서 책을 휴지통으로 옮기면 못 보낸 글이 이 기기에 남고, 되살린 책을 열면 저장한다", async ({
+  page,
+  author,
+}) => {
+  const opened = await seedChapter(author);
+  await page.goto(opened.address);
+  await expect(manuscript(page)).toBeVisible();
+  await write(page, "늦은 글. ");
+  // 다른 기기에서 옮겼다. 이 탭의 글은 저장할 곳이 없어진다.
+  await author.convex.mutation(api.trash.move, { projectId: opened.projectId });
+  await expect(page.getByText("찾을 수 없습니다.")).toBeVisible();
+  await expect.poll(async () => (await localDrafts(page)).join("")).toContain("늦은 글.");
+  await author.convex.mutation(api.trash.restore, { projectId: opened.projectId });
+  await page.getByRole("link", { name: "서재로" }).press("Enter");
+  await page.getByRole("link", { name: /봄밤/u }).press("Enter");
+  await expect(manuscript(page)).toBeVisible();
+  await expect.poll(async () => await bodyOf(author, opened.chapterId)).toContain("늦은 글.");
 });
 
 test("쓰는 도중 챕터가 지워지면 이 탭의 글을 새 챕터로 되살린다", async ({ page, author }) => {
