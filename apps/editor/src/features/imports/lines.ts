@@ -12,12 +12,12 @@ type WorkingStatus = "pending" | "parsing" | "persisting";
 
 const DAY = 24 * 60 * 60 * 1000;
 
-export const WORKING: Record<WorkingStatus, string> = {
+const WORKING: Record<WorkingStatus, string> = {
   pending: "차례를 기다리는 중",
   parsing: "책을 읽는 중",
   persisting: "챕터를 저장하는 중",
 };
-export const CUT = "다른 탭에서 올리는 중이거나 올리기가 끊겼습니다.";
+const CUT = "다른 탭에서 올리는 중이거나 올리기가 끊겼습니다.";
 
 /** 같은 파일을 다시 고르면 될 수 있는 이유(docs/SCREENS.md §16.2). */
 const RETRYABLE: ReadonlySet<string> = new Set<ImportFailure>([
@@ -61,15 +61,18 @@ export interface LineSources extends UploadsState {
   summaries: readonly ImportSummary[];
   /** 앞의 가져오기에 밀린 것과 그 앞의 것. */
   repeats: ReadonlyMap<ImportId, ImportId>;
+  /** 이 화면이 서버의 상태를 본 적이 있는 가져오기. 목록에 없으면 보일 책이 없다. */
+  seen: ReadonlySet<ImportId>;
   notes: Notes;
   now: number;
 }
 
 export function linesOf(sources: LineSources): Line[] {
-  const { summaries, uploads, repeats, notes, now } = sources;
+  const { summaries, uploads, repeats, seen, notes, now } = sources;
   const listed = new Set(summaries.map(({ importId }) => importId));
   const loose = uploads.filter(
-    ({ importId }) => importId === null || !(listed.has(importId) || repeats.has(importId)),
+    ({ importId }) =>
+      importId === null || !(listed.has(importId) || repeats.has(importId) || seen.has(importId)),
   );
   const isShown = (summary: ImportSummary): boolean =>
     !("finishedAt" in summary) ||
@@ -83,10 +86,7 @@ export function linesOf(sources: LineSources): Line[] {
     ...summaries.filter(isShown).flatMap((summary) => {
       const { importId } = summary;
       const upload = uploads.find((candidate) => candidate.importId === importId);
-      const state =
-        upload === undefined || upload.step.kind === "begun"
-          ? serverState(summary, upload !== undefined, sources)
-          : uploadState(upload);
+      const state = stateOf(summary, sources);
       if (state === null) {
         return [];
       }
@@ -96,6 +96,17 @@ export function linesOf(sources: LineSources): Line[] {
         : lineOfUpload(upload, state);
     }),
   ];
+}
+
+/** 서버의 상태를 이 탭의 올리기와 합친다. 보일 때가 아니면 `null` 이다. */
+export function stateOf(
+  summary: ImportSummary,
+  sources: Pick<LineSources, "uploads" | "leftovers" | "repeats">,
+): LineState | null {
+  const upload = sources.uploads.find(({ importId }) => importId === summary.importId);
+  return upload === undefined || upload.step.kind === "begun"
+    ? serverState(summary, upload !== undefined, sources)
+    : uploadState(upload);
 }
 
 const lineOfUpload = ({ key, importId, file }: Upload, state: LineState): Line => ({
@@ -143,6 +154,20 @@ function serverState(
       };
     default:
       return { kind: "working", status: summary.status, isOurs, isRepeated };
+  }
+}
+
+/** 지금 하는 일을 한 줄로 적는다. */
+export function stageOf(
+  state: Extract<LineState, { kind: "sending" | "cut" | "working" }>,
+): string {
+  switch (state.kind) {
+    case "sending":
+      return "올리는 중";
+    case "cut":
+      return CUT;
+    default:
+      return WORKING[state.status];
   }
 }
 

@@ -2,12 +2,12 @@ import type { Buffer } from "node:buffer";
 import { open, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { api } from "@epub/backend/convex/_generated/api.js";
-import { type BrowserContext, expect, type Page, type Route } from "@playwright/test";
+import { type BrowserContext, expect, type Locator, type Page, type Route } from "@playwright/test";
 import { FIXTURES, toEpub } from "../../../fixtures/src/synthetic.js";
-import { expectAccessible } from "./support/accessibility.js";
 import type { Author } from "./support/authors.js";
+import { failFunction } from "./support/failure.js";
+import { expectSoundScreen, tabTo } from "./support/screen.js";
 import { test } from "./support/test.js";
-import { atEachWidth } from "./support/widths.js";
 
 const SYNTHETIC = join(import.meta.dirname, "../../../fixtures/synthetic");
 const MINIMAL = join(SYNTHETIC, "minimal-3.epub");
@@ -32,13 +32,20 @@ async function seedFailure({ convex }: Author) {
 
 type PickedFile = string | { name: string; mimeType: string; buffer: Buffer };
 
-/** 창에서 파일을 고른다. 서재의 「가져오기」와 같은 `start` 로 이어진다. */
-async function pick(page: Page, author: Author, file: PickedFile) {
-  await seedFailure(author);
+/** `button` 을 눌러 뜬 창에서 파일을 고른다. */
+async function choose(page: Page, button: Locator, file: PickedFile) {
   const choosing = page.waitForEvent("filechooser");
-  await progress(page).getByRole("button", { name: "다시 고르기" }).first().press("Enter");
+  await button.press("Enter");
   await (await choosing).setFiles(file);
 }
+
+/** 서재의 「가져오기」로 고른다. */
+const pick = async (page: Page, file: PickedFile) =>
+  await choose(
+    page,
+    page.getByRole("banner").getByRole("button", { name: "가져오기", exact: true }),
+    file,
+  );
 
 /** 화면을 거치지 않고 가져온다. */
 async function importBook({ convex }: Author, bytes: Uint8Array) {
@@ -95,11 +102,6 @@ async function bigBook(): Promise<Buffer> {
 const TABLE = "<table><tr><td>표</td></tr></table>";
 const LOSSY = `<p>넷째 <a href="javascript:x">링크</a></p>${TABLE}<video src="a.mp4"></video>`;
 
-const noSidewaysScroll = async (page: Page) =>
-  expect(
-    await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
-  ).toBeLessThanOrEqual(0);
-
 /** 올린 것처럼 저장소에 넣는다. Playwright 는 고른 파일의 내용을 요청에서 읽지 못해 따로 준다. */
 const store = async (route: Route) => await route.fetch({ postData: await readFile(MINIMAL) });
 
@@ -122,18 +124,25 @@ async function onUpload(
 
 test("마우스 없이 파일을 고르고, 보고서를 거쳐 그 책을 연다", async ({ page, author }) => {
   await page.goto("/");
-  await pick(page, author, MINIMAL);
+  await page.getByRole("heading", { level: 1, name: "서재" }).waitFor();
+  const importButton = page.getByRole("banner").getByRole("button", { name: "가져오기" });
+  await tabTo(page, importButton);
+  const choosing = page.waitForEvent("filechooser");
+  await page.keyboard.press("Enter");
+  await (await choosing).setFiles(MINIMAL);
   const report = progress(page).getByRole("link", { name: "보고서 보기" });
   await expect(report).toBeVisible({ timeout: 30_000 });
   await expect(progress(page)).toContainText("minimal-3.epub");
   await expect(progress(page)).toContainText(`『${CLOSED_TITLE}』을 가져왔습니다.`);
-  await report.press("Enter");
+  await tabTo(page, report);
+  await page.keyboard.press("Enter");
 
   await expect(page).toHaveURL(/\/imports\/\w+$/u);
-  await expect(page.getByRole("heading", { level: 1, name: CLOSED_TITLE })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: CLOSED_TITLE })).toBeFocused();
   await expect(page.getByText("빠지거나 바뀐 내용이 없습니다.")).toBeVisible();
   const [book] = await author.convex.query(api.projects.list, {});
-  await page.getByRole("link", { name: "편집기에서 열기" }).press("Enter");
+  await tabTo(page, page.getByRole("link", { name: "편집기에서 열기" }));
+  await page.keyboard.press("Enter");
   await expect(page).toHaveURL(new RegExp(`/books/${book?._id}/`, "u"));
 });
 
@@ -146,7 +155,7 @@ test("큰 책은 새로고침해도 다른 브라우저에서도 진행이 보�
   const buffer = await bigBook();
   const file = { name: "긴 책.epub", mimeType: "application/epub+zip", buffer };
   await page.goto("/");
-  await pick(page, author, file);
+  await pick(page, file);
   const stage = /책을 읽는 중|챕터를 저장하는 중/u;
   await expect(progress(page)).toContainText(stage, { timeout: 20_000 });
   await expect(progress(page)).toContainText("이제 이 탭을 닫아도 됩니다.");
@@ -160,7 +169,7 @@ test("큰 책은 새로고침해도 다른 브라우저에서도 진행이 보�
   await expect(lines(elsewhere).filter({ hasText: stage })).toHaveCount(1);
   await other.close();
 
-  await pick(page, author, file);
+  await pick(page, file);
   await expect(progress(page)).toContainText("같은 파일을 이미 가져오는 중입니다.", {
     timeout: 20_000,
   });
@@ -194,7 +203,7 @@ test("올리다 새로고침하면 끊긴 줄이 보이고, 그만두면 한도�
   page.on("dialog", async (dialog) => await dialog.accept());
   const count = await onUpload(context, () => undefined);
   await page.goto("/");
-  await pick(page, author, MINIMAL);
+  await pick(page, MINIMAL);
   await expect(progress(page)).toContainText("올리는 중");
   // 자리를 받은 뒤에야 파일 이름이 이 기기에 남는다.
   await expect.poll(count).toBe(1);
@@ -229,30 +238,26 @@ test("올리다 새로고침하면 끊긴 줄이 보이고, 그만두면 한도�
 test("올리는 중에 그만두면 줄이 없어지고 자리가 돌아온다", async ({ page, context, author }) => {
   await onUpload(context, () => undefined);
   await page.goto("/");
-  await pick(page, author, MINIMAL);
+  await pick(page, MINIMAL);
   await progress(page).getByRole("button", { name: "그만두기" }).press("Enter");
   await expect(progress(page)).toBeHidden();
   await expect
     .poll(async () => (await author.convex.query(api.imports.list, {})).map((row) => row.status))
-    .toEqual(["failed", "failed"]);
+    .toEqual(["failed"]);
 });
 
-test("올리기의 답만 잃으면 다시 올리지 않고 끝까지 간다", async ({ page, context, author }) => {
+test("올리기의 답만 잃으면 다시 올리지 않고 끝까지 간다", async ({ page, context }) => {
   const count = await onUpload(context, async (route) => {
     await store(route);
     await route.abort("connectionreset");
   });
   await page.goto("/");
-  await pick(page, author, MINIMAL);
+  await pick(page, MINIMAL);
   await expect(progress(page)).toContainText("가져왔습니다.", { timeout: 30_000 });
   expect(count()).toBe(1);
 });
 
-test("다 올린 뒤 시작하기 전에 탭을 닫았다 열면 이어서 시작한다", async ({
-  page,
-  context,
-  author,
-}) => {
+test("다 올린 뒤 시작하기 전에 탭을 닫았다 열면 이어서 시작한다", async ({ page, context }) => {
   const uploaded = Promise.withResolvers<void>();
   const count = await onUpload(context, async (route) => {
     // 답은 주지 않는다.
@@ -260,7 +265,7 @@ test("다 올린 뒤 시작하기 전에 탭을 닫았다 열면 이어서 시�
     uploaded.resolve();
   });
   await page.goto("/");
-  await pick(page, author, MINIMAL);
+  await pick(page, MINIMAL);
   await uploaded.promise;
   await page.close();
 
@@ -283,7 +288,7 @@ test("가져올 수 없는 책은 까닭을 남기고, 닫으면 새로고침해
     ["vertical-writing.epub", "세로쓰기 책은 가져올 수 없습니다."],
   ] as const) {
     // biome-ignore-start lint/performance/noAwaitInLoops: 한 창에서 차례로 고른다
-    await pick(page, author, join(SYNTHETIC, name));
+    await pick(page, join(SYNTHETIC, name));
     await expect(progress(page)).toContainText(message, { timeout: 30_000 });
     // biome-ignore-end lint/performance/noAwaitInLoops: 위에서 연 것을 닫는다
   }
@@ -292,10 +297,12 @@ test("가져올 수 없는 책은 까닭을 남기고, 닫으면 새로고침해
   const file = await open(huge, "w");
   await file.truncate(81_000_000);
   await file.close();
-  await pick(page, author, huge);
-  await expect(lines(page).filter({ hasText: "큰 책.epub" })).toContainText(
-    "책이 너무 큽니다. 80 MB, 풀었을 때 200 MB까지 가져올 수 있습니다.",
-  );
+  await pick(page, huge);
+  const tooLarge = "책이 너무 큽니다. 80 MB, 풀었을 때 200 MB까지 가져올 수 있습니다.";
+  await expect(page.getByRole("main").getByRole("alert")).toContainText(tooLarge);
+  await seedFailure(author);
+  await choose(page, progress(page).getByRole("button", { name: "다시 고르기" }), huge);
+  await expect(progress(page).getByRole("alert")).toContainText(`큰 책.epub: ${tooLarge}`);
   expect(count()).toBe(2);
 
   const drm = lines(page).filter({ hasText: "drm.epub" });
@@ -335,6 +342,17 @@ test("휴지통에 있는 책과 없는 보고서를 알린다", async ({ page, 
   await expect(other.getByRole("heading", { name: "찾을 수 없습니다." })).toBeVisible();
 });
 
+test("가져온 책을 휴지통으로 옮기면 창의 줄이 없어진다", async ({ page, author }) => {
+  await page.goto("/");
+  await pick(page, MINIMAL);
+  await expect(progress(page)).toContainText("가져왔습니다.", { timeout: 30_000 });
+  const [book] = await author.convex.query(api.projects.list, {});
+  await author.convex.mutation(api.trash.move, { projectId: book!._id });
+  await expect(progress(page)).toBeHidden();
+  await author.convex.mutation(api.trash.restore, { projectId: book!._id });
+  await expect(progress(page)).toContainText("가져왔습니다.");
+});
+
 test("집필 화면에서 미리보기를 켜면 접힌 채로 있다", async ({ page, author }) => {
   const { projectId } = await importBook(author, await withMarkup("minimal-3.epub", ""));
   await page.goto(`/books/${projectId}`);
@@ -344,35 +362,70 @@ test("집필 화면에서 미리보기를 켜면 접힌 채로 있다", async ({
   await expect(lines(page)).toHaveCount(0);
 });
 
-test("두 화면색과 폭 세 가지에서 접근성 위반이 없고 옆으로 밀리지 않는다", async ({
+test("진행 창은 줄이 여럿이거나 접혀도 접근성 위반이 없고 옆으로 밀리지 않는다", async ({
   page,
   context,
   author,
 }) => {
-  test.setTimeout(90_000);
-  const { importId } = await importBook(author, await withMarkup("minimal-3.epub", LOSSY));
+  test.setTimeout(LONG);
+  await importBook(author, await withMarkup("minimal-3.epub", LOSSY));
   await author.convex.action(api.imports.requestUpload, { byteSize: 1, requestKey: "cut" });
   await seedFailure(author);
   await onUpload(context, () => undefined);
   await page.goto("/");
-  await pick(page, author, MINIMAL);
+  await pick(page, MINIMAL);
   await expect(progress(page)).toContainText(CUT);
   await expect(lines(page)).toHaveCount(4);
-  const look = async () => {
-    // 말풍선이 나타나는 도중에는 대비가 낮다.
-    await page.evaluate(async () => {
-      await Promise.all(document.getAnimations().map(({ finished }) => finished));
-    });
-    await expectAccessible(page);
-    await noSidewaysScroll(page);
-  };
-  await atEachWidth(page, look);
+  await expectSoundScreen(page);
+  await progress(page).getByRole("button", { name: "가져오기 접기" }).press("Enter");
+  await expectSoundScreen(page);
+});
 
-  page.on("dialog", async (dialog) => await dialog.accept());
+test("보고서는 어느 상태에서도 접근성 위반이 없고 옆으로 밀리지 않는다", async ({
+  page,
+  author,
+}) => {
+  test.setTimeout(LONG);
+  const { convex } = author;
+  const { importId, projectId } = await importBook(
+    author,
+    await withMarkup("minimal-3.epub", LOSSY),
+  );
+  const { importId: waiting } = await convex.action(api.imports.requestUpload, {
+    byteSize: 1,
+    requestKey: "cut",
+  });
+  await page.goto(`/imports/${waiting}`);
+  const main = page.getByRole("main");
+  await expect(main).toContainText(CUT);
+  await expectSoundScreen(page);
+  await convex.mutation(api.imports.cancel, { importId: waiting });
+  await expect(main).toContainText("올리기가 끝나지 않았습니다.");
+  await expectSoundScreen(page);
+
   await page.goto(`/imports/${importId}`);
-  for (const group of await page.getByRole("main").getByRole("button").all()) {
+  const groups = main.getByRole("button");
+  // 문서마다 링크, 표, 영상을 하나씩 잃는다.
+  await expect(groups).toHaveCount(3);
+  for (const group of await groups.all()) {
     // biome-ignore lint/performance/noAwaitInLoops: 묶음을 차례로 펼친다
     await group.press("Enter");
   }
-  await atEachWidth(page, look);
+  await expect(main.getByRole("listitem").first()).toBeVisible();
+  await expect(main.locator("[aria-expanded=false]")).toHaveCount(0);
+  await expectSoundScreen(page);
+  await convex.mutation(api.trash.move, { projectId });
+  await expect(main).toContainText("휴지통에 있는 책입니다.");
+  await expectSoundScreen(page);
+});
+
+test("목록을 불러오지 못하면 알리고, 다시 시도하면 나온다", async ({ page, author }) => {
+  await importBook(author, await withMarkup("minimal-3.epub", ""));
+  const failure = await failFunction(page, "imports:list");
+  await page.goto("/trash");
+  await expect(progress(page).getByRole("alert")).toContainText("가져오기는 계속됩니다.");
+  await expectSoundScreen(page);
+  failure.repair();
+  await progress(page).getByRole("button", { name: "다시 시도" }).press("Enter");
+  await expect(progress(page)).toContainText("가져왔습니다.");
 });

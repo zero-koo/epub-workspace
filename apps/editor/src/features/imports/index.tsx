@@ -23,6 +23,7 @@ export function ImportReport({ importId }: ImportReportProps) {
   return (
     <ReportScreen
       importId={importId}
+      isRetry={attempt > 0}
       key={`${importId} ${attempt}`}
       onRetry={() => setAttempt(attempt + 1)}
     />

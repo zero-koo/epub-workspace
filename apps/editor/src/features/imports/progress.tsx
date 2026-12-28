@@ -9,11 +9,12 @@ import { PREVIEW, useSetting } from "../../lib/settings.js";
 import { Button, ButtonLink, IconButton } from "../../ui/button.js";
 import { ProgressBar } from "../../ui/progressBar.js";
 import { Failure } from "../../ui/states.js";
+import { chooseFiles } from "../library/files.js";
+import { titleAsObject } from "../trash/title.js";
 import { useAnswers } from "./answers.js";
 import { closeImport, useNotes } from "./device.js";
-import { CUT, isRunning, type Line, type LineState, linesOf, summaryOf, WORKING } from "./lines.js";
+import { isRunning, type Line, type LineState, linesOf, stageOf, summaryOf } from "./lines.js";
 import { uploads, useImportServer, useUploads } from "./server.js";
-import { titleAsObject } from "./title.js";
 
 type ImportId = Id<"imports">;
 
@@ -27,6 +28,7 @@ export function ProgressWindow({ onRetry }: { onRetry: () => void }) {
   useResume();
   useLeaveWarning();
   const toggleRef = useRef<HTMLButtonElement>(null);
+  const focusEvents = useKeptFocus(toggleRef, reported);
   const [isOpen, setIsOpen] = useOpenState(chapterId !== undefined);
 
   // 보고서가 같은 것을 크게 보인다. 올리는 줄에는 그만두기가 있어 남긴다.
@@ -44,6 +46,7 @@ export function ProgressWindow({ onRetry }: { onRetry: () => void }) {
     <section
       aria-label="가져오기"
       className="fixed right-4 bottom-12 z-30 flex max-h-[calc(100dvh-8rem)] w-80 max-w-[calc(100vw-2rem)] flex-col rounded-panel border border-line bg-panel shadow-floating"
+      {...focusEvents}
     >
       <header className="flex shrink-0 items-center gap-2 py-2 pr-2 pl-4">
         <p className="min-w-0 flex-1 font-semibold" role={isOpen ? undefined : "status"}>
@@ -61,13 +64,57 @@ export function ProgressWindow({ onRetry }: { onRetry: () => void }) {
       {isOpen ? (
         <div className="min-h-0 overflow-y-auto border-line border-t" id={BODY}>
           {hasFailed ? (
-            <Failure message="가져오는 책의 상태를 불러오지 못했습니다." onRetry={onRetry} />
+            <Failure
+              message="가져오는 책의 상태를 불러오지 못했습니다. 가져오기는 계속됩니다."
+              onRetry={() => {
+                focusTitle();
+                onRetry();
+              }}
+            />
           ) : null}
-          <Lines lines={shown} toggleRef={toggleRef} />
+          <Lines lines={shown} />
         </div>
       ) : null}
     </section>
   );
+}
+
+function focusTitle(): void {
+  const title = document.querySelector<HTMLElement>("h1");
+  if (title !== null) {
+    title.tabIndex = -1;
+    title.focus();
+  }
+}
+
+/**
+ * 초점을 가진 버튼이 줄과 함께 사라지면 창의 버튼으로 옮긴다. 창도 사라졌거나 보고서로 옮겼으면 화면의 제목으로 간다.
+ */
+function useKeptFocus(toggleRef: RefObject<HTMLButtonElement | null>, reported?: string) {
+  const isInside = useRef(false);
+  const before = useRef(reported);
+  useEffect(() => {
+    const hasMoved = before.current !== reported;
+    before.current = reported;
+    if (!isInside.current || document.activeElement !== document.body) {
+      return;
+    }
+    isInside.current = false;
+    if (hasMoved || toggleRef.current === null) {
+      focusTitle();
+    } else {
+      toggleRef.current.focus();
+    }
+  });
+  // 사라지는 요소의 `blur` 는 오지 않는다. 그래서 잃은 것과 옮긴 것이 갈린다.
+  return {
+    onFocus: () => {
+      isInside.current = true;
+    },
+    onBlur: () => {
+      isInside.current = false;
+    },
+  };
 }
 
 /** 집필 화면에서 미리보기를 켜면 휴대폰을 가리므로 접어 둔다. 거기서 펼친 것은 거기서만 남는다. */
@@ -97,15 +144,20 @@ function useLines(): { lines: Line[]; hasFailed: boolean } {
   const listed = list?.kind === "ready" ? list.value : [];
   const listedIds = new Set(listed.map(({ importId }) => importId));
 
-  // 목록은 올리기를 요청한 때로 최근 다섯만 준다. 오래 걸린 것은 끝나는 순간 빠질 수 있다.
-  const [watched, setWatched] = useState<ReadonlySet<ImportId>>(new Set());
-  const running = listed.filter(({ status }) => status !== "done" && status !== "failed");
-  if (running.some(({ importId }) => !watched.has(importId))) {
-    setWatched(new Set([...watched, ...running.map(({ importId }) => importId)]));
-  }
   const ours = state.uploads.flatMap(({ importId, step }) =>
     importId !== null && step.kind === "begun" ? importId : [],
   );
+
+  // 목록은 올리기를 요청한 때로 최근 다섯만 준다. 오래 걸린 것은 끝나는 순간 빠질 수 있다.
+  const [watched, setWatched] = useState<ReadonlySet<ImportId>>(new Set());
+  const fresh = listed.filter(
+    ({ importId, status }) =>
+      !watched.has(importId) &&
+      (ours.includes(importId) || !(status === "done" || status === "failed")),
+  );
+  if (fresh.length > 0) {
+    setWatched(new Set([...watched, ...fresh.map(({ importId }) => importId)]));
+  }
   const missing =
     list?.kind === "ready"
       ? [...new Set([...watched, ...ours])].filter((importId) => !listedIds.has(importId))
@@ -124,8 +176,10 @@ function useLines(): { lines: Line[]; hasFailed: boolean } {
   );
   const followed = useSummaries(new Map([...views, ...views2]));
 
+  const summaries = [...listed, ...followed];
+  const seen = new Set([...watched, ...views.keys()]);
   return {
-    lines: linesOf({ ...state, summaries: [...listed, ...followed], repeats, notes, now }),
+    lines: linesOf({ ...state, summaries, repeats, seen, notes, now }),
     hasFailed: list?.kind === "error",
   };
 }
@@ -179,7 +233,7 @@ function useNow(): number {
   return now;
 }
 
-/** 새로고침하기 전에 올리던 것을 이어서 시작한다. */
+/** 새로고침하기 전에 올리던 것은 이어서 시작하고, 다른 탭에서 그만둔 것은 여기서도 멈춘다. */
 function useResume(): void {
   const server = useImportServer();
   const { uploads: ours } = useUploads();
@@ -191,7 +245,16 @@ function useResume(): void {
   const unknown = waiting
     .map(({ importId }) => importId)
     .filter((importId) => !ours.some((upload) => upload.importId === importId));
+  const failed =
+    list?.kind === "ready" ? list.value.filter(({ status }) => status === "failed") : [];
+  const stoppedElsewhere = ours.filter(
+    ({ importId, step }) =>
+      step.kind === "sending" && failed.some((summary) => summary.importId === importId),
+  );
   useEffect(() => {
+    for (const { key } of stoppedElsewhere) {
+      uploads.drop(key);
+    }
     if (!isUnsure) {
       for (const importId of unknown) {
         void uploads.resume(importId, server);
@@ -213,44 +276,48 @@ function useLeaveWarning(): void {
   }, [isSending]);
 }
 
-interface LinesProps {
-  lines: readonly Line[];
-  toggleRef: RefObject<HTMLButtonElement | null>;
-}
+const NOTHING_REFUSED: ReadonlyMap<string, string[]> = new Map();
 
-function Lines({ lines, toggleRef }: LinesProps) {
+function Lines({ lines }: { lines: readonly Line[] }) {
   const server = useImportServer();
   const fileInput = useRef<HTMLInputElement>(null);
   const [replaced, setReplaced] = useState<Line | null>(null);
+  const [refused, setRefused] = useState(NOTHING_REFUSED);
 
-  /** 누른 버튼이 줄과 함께 사라진다. 창도 사라지면 화면의 제목으로 간다. */
-  const keepFocus = () => {
-    const title = document.querySelector<HTMLElement>("h1");
-    if (lines.length > 1) {
-      toggleRef.current?.focus();
-    } else if (title !== null) {
-      title.tabIndex = -1;
-      title.focus();
-    }
-  };
   const close = ({ key, importId }: Line) => {
-    keepFocus();
+    setRefused(NOTHING_REFUSED);
     uploads.forget(key);
     if (importId !== null) {
       closeImport(importId);
     }
   };
   const stop = ({ key, importId, state }: Line) => {
-    keepFocus();
     if (state.kind === "sending") {
       uploads.stop(key);
     } else if (importId !== null) {
       void uploads.stopLeftover(importId, server);
     }
   };
+  const pickAgain = (files: File[]) => {
+    const chosen = chooseFiles(files);
+    if (chosen.accepted.length > 0 && replaced !== null) {
+      uploads.start(chosen.accepted, server);
+      close(replaced);
+    }
+    setRefused(chosen.refused);
+  };
 
   return (
     <>
+      {[...refused].map(([reason, names]) => (
+        <p
+          className="wrap-anywhere border-line border-b px-4 py-3 text-danger text-status"
+          key={reason}
+          role="alert"
+        >
+          {names.join(", ")}: {reason}
+        </p>
+      ))}
       <ul>
         {lines.map((line) => (
           <LineItem
@@ -270,12 +337,9 @@ function Lines({ lines, toggleRef }: LinesProps) {
         aria-label="다시 가져올 EPUB"
         hidden={true}
         onChange={({ currentTarget }) => {
-          const files = [...(currentTarget.files ?? [])];
+          pickAgain([...(currentTarget.files ?? [])]);
+          // 같은 파일을 다시 골라도 바뀐 것으로 본다.
           currentTarget.value = "";
-          if (files.length > 0 && replaced !== null) {
-            uploads.start(files, server);
-            close(replaced);
-          }
         }}
         ref={fileInput}
         type="file"
@@ -369,18 +433,18 @@ function Stage({ state }: { state: LineState }) {
 function StageText({ state }: { state: LineState }) {
   switch (state.kind) {
     case "sending":
-      return "올리는 중";
+      return stageOf(state);
     case "cut":
       return (
         <>
-          <p>{CUT}</p>
+          <p>{stageOf(state)}</p>
           {state.problem !== undefined && <p className="text-danger">{state.problem}</p>}
         </>
       );
     case "working":
       return (
         <>
-          <p>{WORKING[state.status]}</p>
+          <p>{stageOf(state)}</p>
           {state.isRepeated ? <p>같은 파일을 이미 가져오는 중입니다.</p> : null}
           {state.isOurs ? <p>이제 이 탭을 닫아도 됩니다.</p> : null}
         </>
@@ -388,7 +452,7 @@ function StageText({ state }: { state: LineState }) {
     case "done":
       return (
         <>
-          <p className="wrap-anywhere">{titleAsObject(state.title)} 가져왔습니다.</p>
+          <p className="wrap-anywhere">{titleAsObject(state.title || "제목 없음")} 가져왔습니다.</p>
           {state.warningCount > 0 && <p>확인할 것 {formatCount(state.warningCount)}건</p>}
         </>
       );

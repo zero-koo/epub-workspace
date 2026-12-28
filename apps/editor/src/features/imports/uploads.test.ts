@@ -15,8 +15,7 @@ vi.mock("../../lib/upload.js", async (original) => ({
 const ID = "i1" as Id<"imports">;
 const coded = (code: string) => new ConvexError({ code });
 const lost = (reason: UploadFailure) => async () => await Promise.reject(new UploadError(reason));
-const book = (name = "봄밤.epub", size = 3) =>
-  Object.defineProperty(new File(["abc"], name), "size", { value: size });
+const book = () => new File(["abc"], "봄밤.epub");
 
 let calls: string[];
 let server: { [Name in keyof ImportServer]: ReturnType<typeof vi.fn<ImportServer[Name]>> };
@@ -88,7 +87,7 @@ it("두 번째도 안 되면 취소하고 까닭을 남긴다", async () => {
   });
 });
 
-it("도는 중에 연결이 끊긴 begin 은 다시 묻고, 끝내 모르면 취소하지 않고 올리다 끊긴 줄로 남긴다", async () => {
+it("도는 중에 연결이 끊긴 begin 은 다시 묻고, 끝내 모르면 취소하지 않고 끊긴 줄로 둔 채 얼마 뒤에 또 묻는다", async () => {
   server.begin.mockRejectedValueOnce(new Error("Connection lost"));
   uploads.start([book()], server);
   await settle();
@@ -102,6 +101,46 @@ it("도는 중에 연결이 끊긴 begin 은 다시 묻고, 끝내 모르면 취
   expect(server.cancel).not.toHaveBeenCalled();
   expect(uploads.state().uploads).toEqual([]);
   expect(uploads.state().leftovers.get(ID)).toEqual({ kind: "cut" });
+
+  server.begin.mockResolvedValue("pending");
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(uploads.state().leftovers.get(ID)).toEqual({ kind: "begun" });
+});
+
+it("끊긴 줄을 그만두면 더 묻지 않는다", async () => {
+  server.begin.mockRejectedValue(new Error("Connection lost"));
+  void uploads.resume(ID, server);
+  await settle();
+  await uploads.stopLeftover(ID, server);
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(server.begin).toHaveBeenCalledTimes(3);
+});
+
+it("다 올린 뒤 서버를 기다리는 동안에는 얼마나 올랐는지 말하지 않는다", async () => {
+  send.mockImplementation(async (_url, _file, { onProgress } = {}) => {
+    onProgress?.(1);
+    await Promise.resolve();
+  });
+  server.begin.mockReturnValue(new Promise(() => undefined));
+  uploads.start([book()], server);
+  await settle();
+  expect(step()).toEqual({ kind: "sending", ratio: null });
+});
+
+it("begin 이 까닭을 말하며 거절하면 취소하지 않고 그 문구를 남긴다", async () => {
+  server.begin.mockRejectedValue(coded("project-limit-reached"));
+  uploads.start([book()], server);
+  await settle();
+  expect(server.cancel).not.toHaveBeenCalled();
+  expect(step()).toMatchObject({ kind: "failed", canRetry: false });
+});
+
+it("취소하려니 서버가 이미 시작했으면 서버의 상태를 본다", async () => {
+  server.begin.mockRejectedValue(coded("file-not-uploaded"));
+  server.cancel.mockResolvedValue("pending");
+  uploads.start([book()], server);
+  await settle();
+  expect(step()).toEqual({ kind: "begun" });
 });
 
 it("서버가 자리를 주지 않으면 그 문구를 남긴다", async () => {
@@ -113,17 +152,6 @@ it("서버가 자리를 주지 않으면 그 문구를 남긴다", async () => {
     message: "한 번에 세 권까지 가져올 수 있습니다. 앞의 책이 끝난 뒤 다시 골라 주세요.",
     canRetry: true,
   });
-});
-
-it.each([
-  ["큰.epub", 81_000_000, "책이 너무 큽니다. 80 MB, 풀었을 때 200 MB까지 가져올 수 있습니다."],
-  ["빈.epub", 0, "빈 파일입니다."],
-  ["글.pdf", 3, "EPUB 파일이 아니거나 파일이 깨졌습니다."],
-])("%s 은 서버를 부르지 않고 막는다", async (name, size, message) => {
-  uploads.start([book(name, size)], server);
-  await settle();
-  expect(calls).toEqual([]);
-  expect(step()).toEqual({ kind: "failed", message, canRetry: false });
 });
 
 it("같은 파일을 두 번 넘기면 하나만 올린다", async () => {
@@ -177,6 +205,7 @@ it("로그아웃하면 올리던 것을 멈추고 잊는다", async () => {
   uploads.reset();
   await settle();
   expect(uploads.state()).toEqual({ uploads: [], leftovers: new Map() });
+  expect(send.mock.calls[0]?.[2]?.signal?.aborted).toBe(true);
   expect(server.cancel).not.toHaveBeenCalled();
 });
 
@@ -184,7 +213,7 @@ it("남은 가져오기는 한 번만 이어서 시작해 본다", async () => {
   server.begin.mockRejectedValue(coded("file-not-uploaded"));
   void uploads.resume(ID, server);
   void uploads.resume(ID, server);
-  await settle();
+  await vi.advanceTimersByTimeAsync(120_000);
   expect(server.begin).toHaveBeenCalledTimes(1);
   expect(uploads.state().leftovers.get(ID)).toEqual({ kind: "cut" });
 });

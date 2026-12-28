@@ -101,6 +101,7 @@ async function show(screen: ReactNode) {
   });
   const routeTree = rootRoute.addChildren([
     createRoute({ getParentRoute: () => rootRoute, path: "/" }),
+    createRoute({ getParentRoute: () => rootRoute, path: "/imports/$importId" }),
   ]);
   const router = createRouter({
     routeTree,
@@ -133,7 +134,11 @@ const control = (label: string) => {
   }
   return found;
 };
-const press = async (label: string) => await settle(() => control(label).click());
+const press = async (label: string) =>
+  await settle(() => {
+    control(label).focus();
+    control(label).click();
+  });
 
 const done = (name: string, over: object = {}): ImportSummary => ({
   importId: id(name),
@@ -151,6 +156,13 @@ const failed = (name: string, error: string): ImportSummary => ({
   error,
 });
 
+const finished = { status: "done", finishedAt: Date.now(), projectId: PROJECT } as const;
+const viewOf = (value: ImportView["progress"]): ImportView => ({
+  progress: value,
+  warnings: [],
+  omittedWarnings: 0,
+});
+
 it("불러오는 중이거나 가져오기가 없으면 창이 없다", async () => {
   await showProgress();
   expect(document.querySelector("section")).toBeNull();
@@ -162,11 +174,12 @@ it("목록을 못 받으면 알리고 다시 시도한다", async () => {
   await showProgress();
   await reply("imports:list", {}, new Error("비밀"));
   expect(document.querySelector("[role=alert]")?.textContent).toBe(
-    "가져오는 책의 상태를 불러오지 못했습니다.",
+    "가져오는 책의 상태를 불러오지 못했습니다. 가져오기는 계속됩니다.",
   );
   answers.set(keyOf("imports:list", {}), [done("a")]);
   await press("다시 시도");
   expect(lines()).toEqual(["가져온 책『봄밤』을 가져왔습니다.보고서 보기"]);
+  expect(document.activeElement?.textContent).toBe("서재");
 });
 
 it("서버의 상태마다 S §7 의 문구를 보인다", async () => {
@@ -283,14 +296,102 @@ it("닫은 줄과 하루가 지난 줄은 다시 나오지 않고, 초점은 창
   expect(document.querySelector("section")).toBeNull();
 });
 
+it("켜 둔 채 하루가 지난 줄은 사라진다", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  await showProgress();
+  await list(done("a", { finishedAt: Date.now() }));
+  await settle(() => vi.advanceTimersByTime(23 * HOUR));
+  expect(lines()).toHaveLength(1);
+  await settle(() => vi.advanceTimersByTime(HOUR));
+  expect(document.querySelector("section")).toBeNull();
+  vi.useRealTimers();
+});
+
 it("접으면 한 줄로 알리고, 새로 고르면 다시 펼친다", async () => {
   await showProgress();
   await list({ importId: id("b"), status: "parsing" });
   await press("가져오기 접기");
   expect(lines()).toEqual([]);
   expect(document.querySelector("section [role=status]")?.textContent).toBe("1권 가져오는 중");
-  await settle(() => startImport([new File(["x"], "글.pdf")]));
+  send.mockReturnValue(new Promise(() => undefined));
+  await settle(() => startImport([new File(["x"], "봄밤.epub")]));
   expect(lines()).toHaveLength(2);
+});
+
+it("이 탭에서 가져온 책을 휴지통으로 옮기거나 영구히 지우면 줄이 없어진다", async () => {
+  await showProgress();
+  await list();
+  await settle(() => startImport([new File(["x"], "봄밤.epub")]));
+  await list(done("a"));
+  expect(lines()).toEqual(["봄밤.epub『봄밤』을 가져왔습니다.보고서 보기"]);
+  await list();
+  expect(document.querySelector("section")).toBeNull();
+  await reply("imports:get", { importId: "a" }, viewOf(finished));
+  await reply("projects:get", { projectId: PROJECT }, new ConvexError({ code: "not-found" }));
+  expect(document.querySelector("section")).toBeNull();
+  await reply("imports:get", { importId: "a" }, new ConvexError({ code: "not-found" }));
+  expect(document.querySelector("section")).toBeNull();
+});
+
+it("다른 탭에서 그만둔 올리기는 이 탭에서도 멈춘다", async () => {
+  send.mockReturnValue(new Promise(() => undefined));
+  await showProgress();
+  await list();
+  await settle(() => startImport([new File(["x"], "봄밤.epub")]));
+  await list({ importId: id("a"), status: "awaiting-upload" });
+  await list(failed("a", "upload-not-finished"));
+  expect(send.mock.calls[0]?.[2]?.signal?.aborted).toBe(true);
+  expect(lines()).toEqual(["봄밤.epub올리기가 끝나지 않았습니다. 다시 골라 주세요.다시 고르기"]);
+  expect(actions["imports:cancel"]).not.toHaveBeenCalled();
+});
+
+it("다시 고른 파일을 가져올 수 없으면 까닭을 알리고 줄을 둔다. 되면 줄을 바꾸고 초점은 창에 남는다", async () => {
+  send.mockReturnValue(new Promise(() => undefined));
+  await showProgress();
+  await list(failed("b", "worker-failed"));
+  const input = () => document.querySelector<HTMLInputElement>("input[type=file]")!;
+  const choose = async (name: string) => {
+    await press("다시 고르기");
+    Object.defineProperty(input(), "files", {
+      value: [new File(["x"], name)],
+      configurable: true,
+    });
+    await settle(() => input().dispatchEvent(new Event("change", { bubbles: true })));
+  };
+  await choose("글.pdf");
+  expect(document.querySelector("section [role=alert]")?.textContent).toBe(
+    "글.pdf: EPUB 파일이 아니거나 파일이 깨졌습니다.",
+  );
+  expect(lines()).toHaveLength(1);
+  await choose("새.epub");
+  expect(document.querySelector("section [role=alert]")).toBeNull();
+  expect(lines()).toEqual(["새.epub올리는 중그만두기"]);
+  expect(document.activeElement?.ariaLabel).toBe("가져오기 접기");
+});
+
+it("누르던 버튼이 저절로 사라지면 초점은 창에 남고, 보고서로 가면 그 제목으로 간다", async () => {
+  const sending = Promise.withResolvers<void>();
+  send.mockReturnValue(sending.promise);
+  await showProgress();
+  await list(done("b"));
+  await settle(() => startImport([new File(["x"], "봄밤.epub")]));
+  await settle(() => control("그만두기").focus());
+  await settle(() => sending.resolve());
+  expect(document.activeElement?.ariaLabel).toBe("가져오기 접기");
+  await press("보고서 보기");
+  expect(lines()).toHaveLength(1);
+  expect(document.activeElement?.tagName).toBe("H1");
+});
+
+it("많으면 모두 보이고 접힌 머리글이 권수를 센다", async () => {
+  await showProgress();
+  await list(
+    ...["a", "b", "c"].map((name) => ({ importId: id(name), status: "parsing" }) as const),
+    ...["d", "e", "f", "g", "h"].map((name) => done(name)),
+    ...["i", "j", "k", "l", "m"].map((name) => failed(name, "file-empty")),
+  );
+  expect(lines()).toHaveLength(13);
+  expect(document.querySelector("section p")?.textContent).toBe("3권 가져오는 중");
 });
 
 it("로그인이 풀려도 던지지 않고 마지막 줄을 둔다", async () => {
@@ -330,14 +431,49 @@ it("보고서는 불러오는 동안 200ms 뒤에 회색 판을 보인다", asyn
 it("끝나지 않은 가져오기는 단계를 보이다가 그 자리에서 보고서가 된다", async () => {
   await showReport();
   await progress({ status: "awaiting-upload" });
-  expect(text()).toContain("다른 탭에서 올리는 중이거나 올리기가 끊겼습니다.");
+  expect(text()).not.toContain("끊겼습니다");
+  const status = document.querySelector("main [role=status]");
   await progress({ status: "persisting" });
   expect(text()).toContain("챕터를 저장하는 중");
   await report([]);
   expect(document.querySelector("h1")?.textContent).toBe("봄밤");
   expect(document.querySelector("[role=status]")?.textContent).toBe("챕터 2개");
+  expect(document.querySelector("[role=status]")).toBe(status);
   expect(text()).toContain("빠지거나 바뀐 내용이 없습니다.");
   expect(control("편집기에서 열기").getAttribute("href")).toBe("/books/p");
+});
+
+it("이 탭이 올리는 중이면 보고서도 퍼센트를, 끊겼으면 그 말을 보인다", async () => {
+  const sending = Promise.withResolvers<void>();
+  send.mockImplementation(async (_url, _file, { onProgress } = {}) => {
+    onProgress?.(0.42);
+    await sending.promise;
+  });
+  await show(
+    <>
+      <Starter />
+      <ImportProgress />
+      <ImportReport importId={id("a")} />
+    </>,
+  );
+  await list();
+  await settle(() => startImport([new File(["x"], "봄밤.epub")]));
+  await progress({ status: "awaiting-upload" });
+  expect(document.querySelector("main")?.textContent).toContain("올리는 중 42%");
+
+  actions["imports:cancel"].mockRejectedValue(new Error("비밀"));
+  await press("그만두기");
+  await settle(() => sending.resolve());
+  expect(document.querySelector("main")?.textContent).toContain(
+    "다른 탭에서 올리는 중이거나 올리기가 끊겼습니다.",
+  );
+});
+
+it("제목이 없는 책은 「제목 없음」이라고 적는다", async () => {
+  await showReport();
+  await report([]);
+  await reply("projects:get", { projectId: PROJECT }, { title: "" });
+  expect(document.querySelector("h1")?.textContent).toBe("제목 없음");
 });
 
 it("실패, 없음, 휴지통, 못 불러옴을 저마다 알린다", async () => {
@@ -354,6 +490,9 @@ it("실패, 없음, 휴지통, 못 불러옴을 저마다 알린다", async () =
   await reply("imports:get", IMPORT, new ConvexError({ code: "not-found" }));
   expect(text()).toContain("찾을 수 없습니다.");
 
+  await reply("imports:get", IMPORT, new ConvexError({ code: "invalid-arguments" }));
+  expect(text()).toContain("찾을 수 없습니다.");
+
   await reply("imports:get", IMPORT, new Error("비밀"));
   expect(text()).toContain("보고서를 불러오지 못했습니다.");
   expect(text()).not.toContain("비밀");
@@ -365,6 +504,7 @@ it("실패, 없음, 휴지통, 못 불러옴을 저마다 알린다", async () =
   answers.set(keyOf("imports:get", IMPORT), again);
   answers.set(keyOf("projects:get", { projectId: PROJECT }), { title: "봄밤" });
   await press("다시 시도");
+  expect(document.activeElement).toBe(document.querySelector("h1"));
   expect(document.querySelector("h1")?.textContent).toBe("봄밤");
 });
 
@@ -391,6 +531,8 @@ it("경고를 종류별로 묶고, 줄은 그 챕터의 자리로 간다", async
     { code: "formatting-removed", message: "서식을 뺐습니다 (3번)", ...at("c1"), location: "3.10" },
     { code: "formatting-removed", message: "서식을 뺐습니다", ...at("c2") },
     { code: "formatting-removed", message: "서식을 뺐습니다 (2번)", ...at("gone") },
+    { code: "table-lowered", message: "표를 풀었습니다", ...at("c1") },
+    { code: "link-removed", message: "링크를 뺐습니다", ...at("c1") },
     { code: "image-removed", message: "이미지를 뺐습니다", ...at("c1") },
     { code: "chapter-broken", message: "읽을 수 없습니다", ...at("c1") },
     { code: "처음 보는 코드", message: "모르는 일" },
@@ -398,6 +540,8 @@ it("경고를 종류별로 묶고, 줄은 그 챕터의 자리로 간다", async
   expect(groups()).toEqual([
     "읽을 수 없어 비워 둔 챕터1건",
     "뺀 이미지1건",
+    "뺀 링크1건",
+    "문단으로 푼 표1건",
     "뺀 글자 서식3건",
     "알 수 없는 책의 언어1건",
     "읽을 수 없는 목차1건",
@@ -440,4 +584,10 @@ it("500건은 50줄씩 보이고 넘친 수를 적는다", async () => {
   await press("50건 더 보기");
   expect(rows()).toHaveLength(100);
   expect(document.activeElement).toBe(rows()[50]);
+  for (let shown = 100; shown < 500; shown += 50) {
+    // biome-ignore lint/performance/noAwaitInLoops: 한 번에 50건씩 나온다
+    await press("50건 더 보기");
+  }
+  expect(rows()).toHaveLength(500);
+  expect(text()).not.toContain("더 보기");
 });

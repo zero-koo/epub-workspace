@@ -4,13 +4,16 @@
  * 무엇을 하다 끊겼든 `imports.begin` 에 먼저 묻는다. 파일은 다 올라갔는데 답만 잃었을 수 있다.
  */
 
+import type { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
+import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
-import { errorCode, errorMessage, importFailureMessage } from "../../lib/messages.js";
+import { errorCode, errorMessage } from "../../lib/messages.js";
 import { uploadFile } from "../../lib/upload.js";
 import { closeImport, rememberFileName } from "./device.js";
 
 type ImportId = Id<"imports">;
+type Status = FunctionReturnType<typeof api.imports.begin>;
 
 /** `imports.ts` 의 공개 함수 셋. `begin` 과 `cancel` 은 가져오기의 지금 상태를 준다. */
 export interface ImportServer {
@@ -18,8 +21,8 @@ export interface ImportServer {
     byteSize: number;
     requestKey: string;
   }) => Promise<{ importId: ImportId; uploadUrl: string | null }>;
-  begin: (args: { importId: ImportId }) => Promise<string>;
-  cancel: (args: { importId: ImportId }) => Promise<string>;
+  begin: (args: { importId: ImportId }) => Promise<Status>;
+  cancel: (args: { importId: ImportId }) => Promise<Status>;
 }
 
 export interface Problem {
@@ -64,29 +67,17 @@ interface Job {
   readonly signal: AbortSignal;
 }
 
-/** 압축한 책의 상한(docs/REQUIREMENTS.md §7.2). */
-const MAX_BYTES = 80_000_000;
-const EPUB = /\.epub$/iu;
 const UPLOAD_TRIES = 2;
 const ASK_TRIES = 3;
 const ASK_AGAIN_MS = 1000;
+/** 서버의 답을 끝내 듣지 못했을 때 다시 묻기까지. */
+const ASK_LATER_MS = 60_000;
 const NOTHING: UploadsState = { uploads: [], leftovers: new Map() };
 
 const UPLOAD_FAILED: Problem = {
   message: "올리지 못했습니다. 연결을 확인하고 다시 골라 주세요.",
   canRetry: true,
 };
-
-/** 올리기 전에 막을 까닭. 서버도 다시 본다. */
-function problemOf({ name, size }: File): string | null {
-  if (!EPUB.test(name)) {
-    return importFailureMessage("not-epub");
-  }
-  if (size === 0) {
-    return importFailureMessage("file-empty");
-  }
-  return size > MAX_BYTES ? importFailureMessage("file-too-large") : null;
-}
 
 export class Uploads {
   #state = NOTHING;
@@ -100,6 +91,7 @@ export class Uploads {
 
   readonly state = (): UploadsState => this.#state;
 
+  /** 가져올 수 있는 파일만 받는다. 고르는 일은 `library/files.ts` 의 `chooseFiles` 가 한다. */
   start(files: readonly File[], server: ImportServer): void {
     for (const file of files) {
       const isGoing = this.#state.uploads.some(
@@ -114,19 +106,17 @@ export class Uploads {
 
   #startOne(file: File, server: ImportServer): void {
     const key = crypto.randomUUID();
-    const message = problemOf(file);
-    const step: Upload["step"] =
-      message === null
-        ? { kind: "sending", ratio: null }
-        : { kind: "failed", message, canRetry: false };
-    this.#set({ uploads: [...this.#state.uploads, { key, file, importId: null, step }] });
-    if (message === null) {
-      const stop = new AbortController();
-      this.#stops.set(key, stop);
-      void this.#run({ key, file, server, signal: stop.signal }).finally(() =>
-        this.#stops.delete(key),
-      );
-    }
+    const stop = new AbortController();
+    this.#stops.set(key, stop);
+    this.#set({
+      uploads: [
+        ...this.#state.uploads,
+        { key, file, importId: null, step: { kind: "sending", ratio: null } },
+      ],
+    });
+    void this.#run({ key, file, server, signal: stop.signal }).finally(() =>
+      this.#stops.delete(key),
+    );
   }
 
   /** 올리기를 그만둔다. 이미 시작한 가져오기면 줄이 다시 나온다. */
@@ -140,6 +130,12 @@ export class Uploads {
     this.#set({ uploads: this.#state.uploads.filter((upload) => upload.key !== key) });
   }
 
+  /** 다른 탭에서 그만둔 올리기를 멈춘다. 서버의 자리는 이미 없다. */
+  drop(key: string): void {
+    this.forget(key);
+    this.#stops.get(key)?.abort();
+  }
+
   /** 로그아웃했다. 남은 자리는 서버가 정리한다. */
   reset(): void {
     this.#set(NOTHING);
@@ -148,17 +144,35 @@ export class Uploads {
     }
   }
 
-  /** 새로고침하기 전에 다 올라간 파일이면 이어서 시작한다. 가져오기마다 한 번만 묻는다. */
+  /** 새로고침하기 전에 다 올라간 파일이면 이어서 시작한다. 가져오기마다 한 번만 시작한다. */
   async resume(importId: ImportId, server: ImportServer): Promise<void> {
     if (this.#state.leftovers.has(importId)) {
       return;
     }
     this.#setLeftover(importId, { kind: "asking" });
+    await this.#ask(importId, server);
+  }
+
+  async #ask(importId: ImportId, server: ImportServer): Promise<void> {
     try {
       await insist(() => server.begin({ importId }));
       this.#setLeftover(importId, { kind: "begun" });
-    } catch {
-      this.#setLeftover(importId, { kind: "cut" });
+    } catch (error) {
+      await this.#cut(importId, server, error);
+    }
+  }
+
+  /** 끊긴 줄로 둔다. 파일이 없다는 답이 아니면 올라가 있을 수 있어 얼마 뒤에 다시 묻는다. */
+  async #cut(importId: ImportId, server: ImportServer, error: unknown): Promise<void> {
+    const cut: Leftover = { kind: "cut" };
+    this.#setLeftover(importId, cut);
+    if (errorCode(error) === "file-not-uploaded") {
+      return;
+    }
+    await wait(ASK_LATER_MS);
+    // 그동안 그만두었거나 로그아웃했으면 묻지 않는다.
+    if (this.#state.leftovers.get(importId) === cut) {
+      await this.#ask(importId, server);
     }
   }
 
@@ -223,8 +237,9 @@ export class Uploads {
       });
     } catch {
       signal.throwIfAborted();
-      this.#change(key, { step: { kind: "sending", ratio: null } });
     }
+    // 서버가 이어받기를 기다린다. 남은 양을 모른다.
+    this.#change(key, { step: { kind: "sending", ratio: null } });
   }
 
   async #afterError(
@@ -249,7 +264,7 @@ export class Uploads {
     } else {
       // 시작했는지 모른다. 취소하면 멀쩡한 파일을 지울 수 있다.
       this.#handOver(key, importId);
-      this.#setLeftover(importId, { kind: "cut" });
+      await this.#cut(importId, server, error);
     }
   }
 
@@ -312,6 +327,9 @@ async function hasBegun(importId: ImportId, server: ImportServer): Promise<boole
   }
 }
 
+const wait = async (ms: number): Promise<void> =>
+  await new Promise((resolve) => setTimeout(resolve, ms));
+
 /** 서버가 이유를 말하지 않은 실패만 다시 묻는다. Convex 는 도는 중에 연결이 끊긴 action 을 다시 부르지 않는다. */
 async function insist<Answer>(ask: () => Promise<Answer>): Promise<Answer> {
   for (let tries = 1; ; tries++) {
@@ -323,7 +341,7 @@ async function insist<Answer>(ask: () => Promise<Answer>): Promise<Answer> {
         throw error;
       }
     }
-    await new Promise((resolve) => setTimeout(resolve, tries * ASK_AGAIN_MS));
+    await wait(tries * ASK_AGAIN_MS);
     // biome-ignore-end lint/performance/noAwaitInLoops: 위에서 연 것을 닫는다
   }
 }
