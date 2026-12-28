@@ -1,5 +1,5 @@
 /**
- * 로그아웃을 시작한 작가. 원고를 지우는 동안 새로고침하거나 새 탭을 열어도 이어서 끝낼 수 있게 이 기기에 적어 둔다
+ * 로그아웃을 시작한 작가. 다 끝나기 전에 새로고침하거나 새 탭을 열어도 이어서 끝낼 수 있게 이 기기에 적어 둔다
  * (docs/SCREENS.md §5).
  */
 
@@ -9,17 +9,38 @@ import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 const KEY = "leaving";
 const NOT_ALPHANUMERIC = /[^a-zA-Z0-9]/gu;
 
-export const startLeaving = (userId: Id<"users">): void => localStorage.setItem(KEY, userId);
-export const endLeaving = (): void => localStorage.removeItem(KEY);
-export const leavingAuthor = () => localStorage.getItem(KEY) as Id<"users"> | null;
+/** 저장 공간을 막은 브라우저에는 지울 것도 이어서 할 것도 없다. */
+function attempt<Value>(run: () => Value): Value | null {
+  try {
+    return run();
+  } catch {
+    return null;
+  }
+}
+
+export const startLeaving = (userId: Id<"users">): void => {
+  attempt(() => localStorage.setItem(KEY, userId));
+};
+export const endLeaving = (): void => {
+  attempt(() => localStorage.removeItem(KEY));
+};
+export const leavingAuthor = () => attempt(() => localStorage.getItem(KEY)) as Id<"users"> | null;
 
 /**
- * 이 기기의 로그인을 지운다. `@convex-dev/auth` 는 서버의 답을 받은 뒤에야 지워, 그 사이에 연 화면은 로그인된 채다. 열쇠의
- * 이름은 그 라이브러리가 짓는 것과 같다.
+ * 이 기기의 로그인을 지운다. `@convex-dev/auth` 는 서버의 답을 받은 뒤에야 지워, 그 사이에 연 화면은 로그인된 채다.
+ *
+ * 부르자마자 한 번 지우고, 어느 탭에서든 하던 로그인 갱신이 새 로그인을 적고 나면 또 지운다. 열쇠와 잠금의 이름은 그
+ * 라이브러리가 짓는 것과 같다(ADR-0022).
  */
-export function forgetSession(): void {
+export async function forgetSession(): Promise<void> {
   const deployment = import.meta.env.VITE_CONVEX_URL.replace(NOT_ALPHANUMERIC, "");
-  for (const key of [JWT_STORAGE_KEY, REFRESH_TOKEN_STORAGE_KEY]) {
-    localStorage.removeItem(`${key}_${deployment}`);
-  }
+  const refreshToken = `${REFRESH_TOKEN_STORAGE_KEY}_${deployment}`;
+  const erase = () => {
+    attempt(() => {
+      localStorage.removeItem(`${JWT_STORAGE_KEY}_${deployment}`);
+      localStorage.removeItem(refreshToken);
+    });
+  };
+  erase();
+  await navigator.locks.request(refreshToken, erase);
 }

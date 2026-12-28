@@ -95,9 +95,13 @@ export const closeImport = (importId: ImportId): void => write(importId, { isClo
 
 /** 로그아웃했다. */
 export function forgetNotes(): void {
-  localStorage.removeItem(KEY);
   text = null;
   notes = new Map();
+  try {
+    localStorage.removeItem(KEY);
+  } catch {
+    // 적어 둔 것이 없다.
+  }
   notifyAll();
 }
 

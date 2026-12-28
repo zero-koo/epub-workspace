@@ -19,6 +19,8 @@ vi.mock("@convex-dev/auth/react", () => ({
   useAuthActions: () => ({ signOut: convex.signOut }),
 }));
 
+const request = vi.fn<(name: string, run: () => void) => Promise<void>>();
+
 let root: Root;
 let auth: Auth;
 
@@ -41,6 +43,7 @@ function phaseWhen(state: typeof convex.state) {
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("navigator", { locks: { request: request.mockResolvedValue() } });
   sessionStorage.clear();
   root = createRoot(document.createElement("div"));
 });
@@ -55,10 +58,20 @@ it("Convex 의 상태를 화면이 쓰는 단계로 바꾼다", () => {
 
 it("서버의 답을 기다리지 않고 이 기기의 로그인을 지운다", () => {
   convex.signOut.mockReturnValue(new Promise(() => undefined));
-  localStorage.setItem("__convexAuthJWT_http1270011", "a");
-  localStorage.setItem("__convexAuthRefreshToken_http1270011", "b");
+  const writeSession = () => {
+    localStorage.setItem("__convexAuthJWT_http1270011", "a");
+    localStorage.setItem("__convexAuthRefreshToken_http1270011", "b");
+  };
+  writeSession();
   phaseWhen({ isLoading: false, isAuthenticated: true });
   act(() => void auth.signOut());
+  expect(localStorage).toHaveLength(0);
+
+  // 하던 갱신이 새 로그인을 적고 잠금을 놓는다.
+  writeSession();
+  const [name, erase] = request.mock.lastCall ?? [];
+  expect(name).toBe("__convexAuthRefreshToken_http1270011");
+  erase?.();
   expect(localStorage).toHaveLength(0);
 });
 
