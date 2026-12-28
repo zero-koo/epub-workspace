@@ -213,6 +213,8 @@ test("마우스 없이 찾고, 고치고, 다른 챕터를 연다", async ({ pag
   await expect(field(page)).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(manuscript(page)).toBeFocused();
+  // Safari 에서 TipTap 은 원고에 초점을 곧바로 주고 다음 프레임에 한 번 더 준다. 그 전에 누르면 초점을 도로 가져간다.
+  await page.evaluate(() => new Promise(requestAnimationFrame));
 
   await railButton(page, "통계").press("Enter");
   await expect(statOf(page, "단어 수")).toHaveText("2");
