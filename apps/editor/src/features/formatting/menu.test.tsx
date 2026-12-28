@@ -82,6 +82,25 @@ it("원고를 고칠 수 없는 동안 낸 주소는 넣지 않고 칸에 남긴
   expect(document.querySelector("input")?.value).toBe("example.com");
 });
 
+it("캡션이 있는 이미지를 고르면 글의 메뉴는 뜨지 않고 Alt+F10 을 이미지에 맡긴다", async () => {
+  const editor = await show({
+    type: "image",
+    attrs: { src: "asset", alt: "" },
+    content: [{ type: "text", text: "설명" }],
+  });
+  const openMenu = vi.fn(() => true);
+  editor.storage.imageEditing.openMenu = openMenu;
+  await settle(() => editor.commands.setNodeSelection(0));
+  await later();
+  await settle(() => {
+    editor.view.someProp("handleKeyDown", (handle) =>
+      handle(editor.view, new KeyboardEvent("keydown", { key: "F10", altKey: true })),
+    );
+  });
+  expect(openMenu).toHaveBeenCalledOnce();
+  expect(document.querySelector("[role=toolbar]")).toBeNull();
+});
+
 it("「+」에서 Esc 로 원고에 돌아온다", async () => {
   const editor = await show({ type: "paragraph" });
   const button = document.querySelector<HTMLElement>('[aria-label="넣기"]');

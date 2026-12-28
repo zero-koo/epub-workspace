@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { emptyParagraph, INSERTS, KINDS, kindOf, setKind } from "./blocks.js";
 import { insertFootnote } from "./footnotes.js";
 import { hrefFrom, linkTarget, rubyTarget, setLink, setRuby } from "./rubyAndLink.js";
-import { open, paste, press, saved, select, type } from "./testEditor.js";
+import { open, paste, pasteText, press, saved, select, type } from "./testEditor.js";
 
 const { notify } = vi.hoisted(() => ({ notify: vi.fn() }));
 vi.mock("../../ui/notices.js", () => ({ notify }));
@@ -384,6 +384,21 @@ describe("붙여 넣기", () => {
     const editor = open(paragraph());
     paste(editor, dom.innerHTML);
     expect(saved(editor)).toEqual(saved(from));
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("이미지를 파일로 받은 뒤 글을 붙여도 앞의 이미지를 알리지 않는다", () => {
+    notify.mockClear();
+    const editor = open(paragraph());
+    editor.storage.imageEditing.connect(
+      new Proxy({}, { get: () => () => new Promise(() => {}) }) as never,
+    );
+    paste(
+      editor,
+      '<img src="https://example.com/a.png">',
+      new File(["a"], "a.png", { type: "image/png" }),
+    );
+    pasteText(editor, "글");
     expect(notify).not.toHaveBeenCalled();
   });
 

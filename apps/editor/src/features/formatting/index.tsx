@@ -1,7 +1,7 @@
 import "./formatting.css";
 import type { Editor } from "@tiptap/core";
 import { keydownHandler } from "@tiptap/pm/keymap";
-import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { NodeSelection, Plugin, PluginKey } from "@tiptap/pm/state";
 import { useEffect, useEffectEvent, useRef } from "react";
 import { flushSync } from "react-dom";
 import { InsertMenu } from "./insertMenu.js";
@@ -17,6 +17,9 @@ export interface FormattingProps {
 
 const KEYS = new PluginKey("formattingKeys");
 
+/** 고른 이미지에는 제 메뉴가 있다(`features/images`). */
+const isImageChosen = ({ state }: Editor): boolean => state.selection instanceof NodeSelection;
+
 /** 고른 글의 메뉴와 넣기 메뉴(docs/SCREENS.md §9.2, §9.3). */
 export function Formatting({ editor, onOpenImages }: FormattingProps) {
   const menu = useMenuStage(editor);
@@ -25,6 +28,9 @@ export function Formatting({ editor, onOpenImages }: FormattingProps) {
 
   /** 빈 문단이면 「+」로, 아니면 메뉴로 간다. 고른 글이 없어도 문단 종류와 각주는 쓸 수 있다. */
   const enter = useEffectEvent(() => {
+    if (isImageChosen(editor)) {
+      return false;
+    }
     if (insertRef.current === null) {
       // 숨은 버튼은 초점을 받지 못한다. 고른 글과 함께 화면 밖으로 밀려난 메뉴면 보이는 자리에 새로 띄운다.
       flushSync(() => menu.setStage("hidden"));
@@ -37,7 +43,7 @@ export function Formatting({ editor, onOpenImages }: FormattingProps) {
     return true;
   });
   const askLink = useEffectEvent(() => {
-    if (linkTarget(editor.state) !== null) {
+    if (!isImageChosen(editor) && linkTarget(editor.state) !== null) {
       // 이 키 바로 뒤에 친 글자가 고른 글을 덮지 않게 칸이 곧바로 초점을 받는다.
       flushSync(() => menu.setStage("link"));
     }

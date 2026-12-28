@@ -96,12 +96,17 @@ export const CleanPaste = Extension.create({
       if (images > 0) {
         notify(`밖에 있는 이미지 ${images}장은 붙이지 않았습니다. 파일로 넣어 주세요.`);
       }
+      return false;
+    };
+    /** 앞의 것을 다른 확장이 파일로 받았으면 센 것이 남아 있다. */
+    const reset = (): boolean => {
       images = 0;
       return false;
     };
     return [
       new Plugin({
         props: {
+          handleDOMEvents: { paste: reset, drop: reset },
           transformPastedHTML: (html) => {
             const cleaned = cleanHtml(html);
             ({ images } = cleaned);

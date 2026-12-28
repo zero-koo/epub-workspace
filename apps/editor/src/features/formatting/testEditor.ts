@@ -60,6 +60,21 @@ export function press(editor: Editor, key: string): void {
   editor.view.someProp("handleKeyDown", (handle) => handle(editor.view, event));
 }
 
-/** jsdom 에는 `ClipboardEvent` 가 없다. */
-export const paste = ({ view }: Editor, html: string): boolean =>
-  view.pasteHTML(html, new Event("paste") as ClipboardEvent);
+/** 붙여 넣는다. jsdom 에는 `ClipboardEvent` 가 없다. */
+export function paste({ view }: Editor, html: string, ...files: readonly File[]): void {
+  send(view, { "text/html": html }, files);
+}
+
+/** 글자만 붙여 넣는다. */
+export const pasteText = ({ view }: Editor, text: string): void =>
+  send(view, { "text/plain": text }, []);
+
+function send(
+  { dom }: Editor["view"],
+  data: Partial<Record<string, string>>,
+  files: readonly File[],
+): void {
+  const event = new Event("paste", { bubbles: true, cancelable: true });
+  const getData = (kind: string) => data[kind] ?? "";
+  dom.dispatchEvent(Object.assign(event, { clipboardData: { getData, files } }));
+}

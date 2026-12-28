@@ -1,4 +1,5 @@
 import type { Editor } from "@tiptap/core";
+import { NodeSelection } from "@tiptap/pm/state";
 import { type RefObject, useEffect, useEffectEvent, useRef, useState } from "react";
 import { textIn } from "./markRuns.js";
 
@@ -26,7 +27,11 @@ export function useMenuStage(editor: Editor): MenuStage {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const isPointerDown = useRef(false);
 
-  const hasText = () => textIn(editor.state.doc, editor.state.selection) !== null;
+  const hasText = () => {
+    const { doc, selection } = editor.state;
+    // 이미지를 고르면 캡션이 있어도 이미지의 메뉴가 뜬다.
+    return !(selection instanceof NodeSelection) && textIn(doc, selection) !== null;
+  };
   const hide = () => {
     clearTimeout(timer.current);
     setStage("hidden");
