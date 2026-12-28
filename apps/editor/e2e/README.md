@@ -7,7 +7,13 @@ pnpm --filter @epub/editor test:browser
 
 두 번째 명령 하나가 나머지를 모두 준비한다. 계정과 `.env` 가 필요 없고, 처음에만 브라우저와 로컬 Convex 백엔드(약 60 MB)를 받는다. 받은 압축본은 `apps/editor/.convex/` 에 두고 돌릴 때마다 sha256 을 확인한다.
 
-파일이나 브라우저를 고르려면 뒤에 붙인다: `pnpm --filter @epub/editor test:browser signed-in --project=webkit`. 다른 워크트리의 테스트와 함께 돌리려면 `E2E_PORT=4174` 처럼 편집기의 포트를 다르게 준다. 나머지는 빈 포트를 쓴다.
+로컬에서는 chromium 만 돈다. WebKit 은 CI 가 돌린다. macOS 에서는 WebKit 이 켜지고 꺼질 때마다 Dock 에 아이콘이 깜빡인다. WebKit 에서만 나는 문제를 볼 때는 그 테스트 하나만 켠다.
+
+```sh
+E2E_WEBKIT=1 pnpm --filter @epub/editor test:browser signed-in --project=webkit -g "테스트 이름"
+```
+
+파일을 고르려면 뒤에 붙인다: `pnpm --filter @epub/editor test:browser signed-in`. 다른 워크트리의 테스트와 함께 돌리려면 `E2E_PORT=4174` 처럼 편집기의 포트를 다르게 준다. 나머지는 빈 포트를 쓴다.
 
 리눅스에서는 `flows.spec.ts` 가 고정한 Calibre(약 240 MB)도 받아 `apps/editor/.calibre/` 에 둔다. 푸는 데 `xz` 가, 돌리는 데 `tzdata` 가 있어야 한다. macOS 에서는 받지 않고 우리 파서로 대신 읽는다. epubcheck 와 JRE 는 어디서나 처음에 받아 `packages/epub-validate/.toolchain/` 에 둔다.
 

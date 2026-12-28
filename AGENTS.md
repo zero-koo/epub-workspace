@@ -20,6 +20,10 @@ Biome 이 본다. 안정된 규칙은 모두 켜져 있고, 끈 규칙과 이유
 - 규칙을 어겨야 하면 바로 윗줄에 `// biome-ignore <규칙>: <이유>` 를 적는다. 파일 전체에서 이유가 같으면 맨 위에 `// biome-ignore-all <규칙>: <이유>` 하나로 적는다. Convex 의 `"use node"` 파일은 `lint/correctness/noNodejsModules` 를 이렇게 연다.
 - 상대 경로로 `.ts`, `.tsx` 를 import 할 때는 `.js` 로 적는다(`./ids.js`). CSS 같은 다른 파일은 제 확장자를 적는다.
 
+## 브라우저 테스트
+
+로컬에서는 chromium 만 돈다. macOS 의 WebKit 은 켜지고 꺼질 때마다 Dock 에 아이콘이 깜빡여 쓰는 사람을 방해하므로 CI 에 맡긴다. WebKit 에서만 나는 문제를 직접 봐야 할 때만 그 테스트 하나를 `E2E_WEBKIT=1` 과 `--project=webkit` 으로 돌린다. 방법은 `apps/editor/e2e/README.md` 에 있다.
+
 ## Agent skills
 
 ### Issue tracker
