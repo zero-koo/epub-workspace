@@ -8,7 +8,6 @@ import { formatCount } from "../../lib/format.js";
 import { importFailureMessage } from "../../lib/messages.js";
 import { Button, ButtonLink } from "../../ui/button.js";
 import { ProgressBar } from "../../ui/progressBar.js";
-import { SkipLinks } from "../../ui/skipLinks.js";
 import { Failure, Loading, NotFound, Skeleton } from "../../ui/states.js";
 import { BookInfo } from "../bookInfo/index.js";
 import { useAnswers } from "./answers.js";
@@ -16,7 +15,6 @@ import { CUT, WORKING } from "./lines.js";
 import { useUploads } from "./server.js";
 import { groupWarnings, isInBookInfo, type Warning, type WarningGroup } from "./warnings.js";
 
-const MAIN = "import-report";
 /** 묶음을 펼치면 한 번에 보이는 줄. */
 const PAGE = 50;
 
@@ -94,24 +92,17 @@ const Broken = ({ onRetry }: Retryable) => (
 
 function Page({ title = "가져오기 보고서", children }: { title?: string; children: ReactNode }) {
   return (
-    <>
-      <SkipLinks links={[{ id: MAIN, label: "본문으로 건너뛰기" }]} />
-      <main
-        className="mx-auto flex max-w-180 flex-col items-start gap-4 p-4 pb-24 outline-none *:max-w-full md:p-6 md:pb-24"
-        id={MAIN}
-        tabIndex={-1}
-      >
-        <div className="-ml-3">
-          <ButtonLink to="/" variant="quiet">
-            ← 서재
-          </ButtonLink>
-        </div>
-        <h1 className="wrap-anywhere font-semibold text-title outline-none" tabIndex={-1}>
-          {title}
-        </h1>
-        {children}
-      </main>
-    </>
+    <main className="mx-auto flex max-w-180 flex-col items-start gap-4 p-4 pb-24 *:max-w-full md:p-6 md:pb-24">
+      <div className="-ml-3">
+        <ButtonLink to="/" variant="quiet">
+          ← 서재
+        </ButtonLink>
+      </div>
+      <h1 className="wrap-anywhere font-semibold text-title outline-none" tabIndex={-1}>
+        {title}
+      </h1>
+      {children}
+    </main>
   );
 }
 

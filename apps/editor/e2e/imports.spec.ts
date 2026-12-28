@@ -73,16 +73,15 @@ async function withMarkup(name: string, extra: string): Promise<Buffer> {
 }
 
 const BIG_CHAPTERS = 300;
-const TABLES = 3;
 
-/** 도는 모습을 볼 만큼 크고 경고가 500건을 넘는 책. 챕터마다 표가 있다. */
+/** 도는 모습을 볼 만큼 크고 경고가 500건을 넘는 책. 챕터마다 세 가지를 잃는다. */
 async function bigBook(): Promise<Buffer> {
   const minimal = FIXTURES.find(({ name }) => name === "minimal-3.epub")?.files() ?? {};
   const names = Array.from({ length: BIG_CHAPTERS }, (_, index) => `big${index + 1}`);
   const items = names.map(
     (name) => `<item id="${name}" href="${name}.xhtml" media-type="application/xhtml+xml"/>`,
   );
-  const chapter = `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>화</title></head><body>${TABLE.repeat(TABLES)}${"<p>별이 떠올랐다.</p>".repeat(200)}</body></html>`;
+  const chapter = `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>화</title></head><body>${LOSSY}${"<p>별이 떠올랐다.</p>".repeat(200)}</body></html>`;
   const files = {
     ...minimal,
     "EPUB/package.opf": `${minimal["EPUB/package.opf"]}`
@@ -193,11 +192,12 @@ test("올리다 새로고침하면 끊긴 줄이 보이고, 그만두면 한도�
   author,
 }) => {
   page.on("dialog", async (dialog) => await dialog.accept());
-  await onUpload(context, () => undefined);
+  const count = await onUpload(context, () => undefined);
   await page.goto("/");
   await pick(page, author, MINIMAL);
   await expect(progress(page)).toContainText("올리는 중");
-  await expect(progress(page).getByRole("button", { name: "그만두기" })).toBeVisible();
+  // 자리를 받은 뒤에야 파일 이름이 이 기기에 남는다.
+  await expect.poll(count).toBe(1);
 
   await page.reload();
   await expect(progress(page)).toContainText(CUT);
@@ -359,6 +359,10 @@ test("두 화면색과 폭 세 가지에서 접근성 위반이 없고 옆으로
   await expect(progress(page)).toContainText(CUT);
   await expect(lines(page)).toHaveCount(4);
   const look = async () => {
+    // 말풍선이 나타나는 도중에는 대비가 낮다.
+    await page.evaluate(async () => {
+      await Promise.all(document.getAnimations().map(({ finished }) => finished));
+    });
     await expectAccessible(page);
     await noSidewaysScroll(page);
   };

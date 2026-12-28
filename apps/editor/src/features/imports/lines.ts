@@ -27,6 +27,7 @@ const RETRYABLE: ReadonlySet<string> = new Set<ImportFailure>([
   "deadline-exceeded",
   "worker-unreachable",
   "worker-never-claimed",
+  "worker-failed",
   "internal-error",
 ]);
 
