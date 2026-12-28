@@ -8,6 +8,7 @@ import type { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
+import { insist, wait } from "../../lib/insist.js";
 import { errorCode, errorMessage } from "../../lib/messages.js";
 import { uploadFile } from "../../lib/upload.js";
 import { closeImport, rememberFileName } from "./device.js";
@@ -68,8 +69,6 @@ interface Job {
 }
 
 const UPLOAD_TRIES = 2;
-const ASK_TRIES = 3;
-const ASK_AGAIN_MS = 1000;
 /** 서버의 답을 끝내 듣지 못했을 때 다시 묻기까지. */
 const ASK_LATER_MS = 60_000;
 const NOTHING: UploadsState = { uploads: [], leftovers: new Map() };
@@ -327,25 +326,6 @@ async function hasBegun(importId: ImportId, server: ImportServer): Promise<boole
       return false;
     }
     throw error;
-  }
-}
-
-const wait = async (ms: number): Promise<void> =>
-  await new Promise((resolve) => setTimeout(resolve, ms));
-
-/** 서버가 이유를 말하지 않은 실패만 다시 묻는다. Convex 는 도는 중에 연결이 끊긴 action 을 다시 부르지 않는다. */
-async function insist<Answer>(ask: () => Promise<Answer>): Promise<Answer> {
-  for (let tries = 1; ; tries++) {
-    // biome-ignore-start lint/performance/noAwaitInLoops: 앞의 물음이 실패한 뒤에 다시 묻는다
-    try {
-      return await ask();
-    } catch (error) {
-      if (error instanceof ConvexError || tries === ASK_TRIES) {
-        throw error;
-      }
-    }
-    await wait(tries * ASK_AGAIN_MS);
-    // biome-ignore-end lint/performance/noAwaitInLoops: 위에서 연 것을 닫는다
   }
 }
 

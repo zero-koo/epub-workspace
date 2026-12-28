@@ -538,7 +538,7 @@ it("본 표지 실패는 닫으면 치우고, 닫힌 동안 난 실패는 알리
   on.set("assets:requestUploads", () => promise);
   await drop(png());
   await press("그만두기");
-  await settle(() => reject(new Error("비밀")));
+  await settle(() => reject(new ConvexError({ code: "invalid-arguments" })));
   expect(text()).toContain("표지를 올리지 못했습니다.");
   await press("다시 열기");
   expect(alerts()).toEqual(["문제가 생겼습니다. 잠시 뒤에 다시 시도해 주세요."]);
