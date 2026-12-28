@@ -9,5 +9,13 @@
     "rootDir": "../..",
     "outDir": "dist/types"
   },
-  "include": ["src/**/*", "e2e/**/*", "scripts/**/*", "tests/**/*", "*.ts", "../../vercel.ts"]
+  "include": [
+    "src/**/*",
+    "e2e/**/*",
+    "scripts/**/*",
+    "tests/**/*",
+    "*.ts",
+    "../../vercel.ts",
+    "../../fixtures/src/synthetic.ts"
+  ]
 }
