@@ -8,6 +8,7 @@ import { openToolchain, validateEpub } from "../src/index.js";
 import { type SandboxOutcome, validateInSandbox } from "../src/sandbox.js";
 import { createSnapshot } from "../src/snapshot.js";
 import { apiError, type Faults, fakeVercel } from "./fakeSandbox.js";
+import { processesOn } from "./processes.js";
 import { writeEpub } from "./sampleEpub.js";
 
 const vercel = vi.hoisted(() => ({
@@ -33,7 +34,7 @@ beforeAll(async () => {
   snapshotId = await createSnapshot();
 });
 
-/** 어떤 테스트도 Sandbox 를 남기지 않는다. */
+/** 어떤 테스트도 Sandbox 와 그 안의 프로세스를 남기지 않는다. */
 afterEach(async () => {
   await Promise.all(handedOver.splice(0));
   const left = fake.running;
@@ -45,10 +46,14 @@ afterEach(async () => {
   if (left > 0) {
     throw new Error(`멈추지 않은 Sandbox 가 ${left}개 있다`);
   }
+  // 함께 끝낸 JVM 이 사라지는 데 잠깐 걸린다.
+  await vi.waitUntil(
+    async () => (await processesOn(join(tmpdir(), "fake-sandbox-"))).length === 0,
+    { timeout: 5000 },
+  );
 });
 
 afterAll(async () => {
-  await fake.clear();
   await rm(folder, { recursive: true, force: true });
 });
 

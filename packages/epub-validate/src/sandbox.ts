@@ -56,7 +56,8 @@ class SetupError extends Error {
 }
 
 /**
- * `.epub` 의 바이트를 Sandbox 에 넣어 검증한다. 어떻게 끝나도 Sandbox 를 멈춘다.
+ * `.epub` 의 바이트를 Sandbox 에 넣어 검증한다. 만든 Sandbox 는 어떻게 끝나도 멈춘다. 만드는 도중에 중단하면 이름을 몰라
+ * 멈추지 못하고 `SANDBOX_MS` 가 멈춘다.
  *
  * 실행 실패는 결과로 주고, `epub` 을 열거나 읽다 난 오류만 그대로 던진다. `epub` 은 보낼 준비가 끝난 뒤에 한 번 부른다.
  */

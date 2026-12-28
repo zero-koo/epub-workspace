@@ -8,18 +8,26 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createReadStream } from "node:fs";
-import { cp, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import process from "node:process";
-import { Readable } from "node:stream";
+import { Readable, type Writable } from "node:stream";
 import { text } from "node:stream/consumers";
 import { APIError } from "@vercel/sandbox";
 
 const HOME = "/vercel/sandbox";
 const INSTALLED = join(import.meta.dirname, "../.toolchain");
 const PORT = 3000;
+
+/**
+ * 모든 명령이 먼저 돌리는 코드. 표준 입력이 닫히면 제 프로세스 그룹을 JVM 까지 함께 끝낸다.
+ *
+ * 띄운 쪽이 갑자기 죽어도 표준 입력은 닫힌다. `unref` 는 명령이 스스로 끝나는 것을 막지 않게 한다.
+ */
+const DIE_WITH_SANDBOX =
+  'process.stdin.resume().once("end", () => process.kill(0, "SIGKILL")).unref();';
 
 interface CreateParams extends Signalled {
   source?: { type: "snapshot"; snapshotId: string };
@@ -61,7 +69,6 @@ interface Signalled {
 export type FakeVercel = ReturnType<typeof fakeVercel>;
 
 export function fakeVercel() {
-  const folders: string[] = [];
   const state = {
     faults: {} as Faults,
     /** `create` 가 받은 것. */
@@ -83,11 +90,7 @@ export function fakeVercel() {
       }
     },
 
-    folder: async () => {
-      const folder = await mkdtemp(join(tmpdir(), "fake-sandbox-"));
-      folders.push(folder);
-      return folder;
-    },
+    folder: () => mkdtemp(join(tmpdir(), "fake-sandbox-")),
 
     create: async (params: CreateParams) => {
       state.created.push(params);
@@ -110,8 +113,6 @@ export function fakeVercel() {
       state.running += 1;
       return new FakeSandbox(state, folder, params.ports ?? []);
     },
-
-    clear: () => Promise.all(folders.map((folder) => rm(folder, { recursive: true, force: true }))),
   };
   return state;
 }
@@ -123,6 +124,7 @@ export const apiError = (status: number) =>
 class FakeSandbox {
   readonly #vercel: FakeVercel;
   readonly #folder: string;
+  readonly #processes: { stdin: Writable; exited: Promise<unknown> }[] = [];
   #ports: number[];
   #isRunning = true;
   #localPort = 0;
@@ -182,7 +184,7 @@ class FakeSandbox {
       this.#ports = ports;
     }
     if (this.#vercel.faults.diesAfterUpdate) {
-      this.#shutDown();
+      await this.#shutDown();
     }
   }
 
@@ -222,14 +224,22 @@ class FakeSandbox {
     const child = spawn(
       process.execPath,
       [
-        ...(faults.preload === undefined
-          ? []
-          : ["--import", `data:text/javascript,${encodeURIComponent(faults.preload)}`]),
+        ...[DIE_WITH_SANDBOX, faults.preload ?? ""].flatMap((code) => [
+          "--import",
+          `data:text/javascript,${encodeURIComponent(code)}`,
+        ]),
         ...args.map((arg) => (arg === String(PORT) ? String(this.#localPort) : this.#local(arg))),
       ],
-      // biome-ignore lint/style/noProcessEnv: 압축을 푸는 도구를 찾을 길만 준다
-      { cwd: this.#folder, env: { PATH: process.env.PATH }, stdio: ["ignore", "pipe", "pipe"] },
+      {
+        cwd: this.#folder,
+        // biome-ignore lint/style/noProcessEnv: 압축을 푸는 도구를 찾을 길만 준다
+        env: { PATH: process.env.PATH, TMPDIR: this.#folder },
+        stdio: "pipe",
+        // 제 프로세스 그룹을 갖는다.
+        detached: true,
+      },
     );
+    this.#processes.push({ stdin: child.stdin, exited: once(child, "exit") });
     const closed = once(child, "close");
     const stderr = text(child.stderr);
     const running = {
@@ -252,13 +262,13 @@ class FakeSandbox {
     const copy = await this.#vercel.folder();
     await cp(this.#folder, copy, { recursive: true, verbatimSymlinks: true });
     this.#vercel.snapshots.set(id, copy);
-    this.#shutDown();
+    await this.#shutDown();
     return { snapshotId: id };
   }
 
   async stop() {
     await this.#vercel.faults.stop?.();
-    this.#shutDown();
+    await this.#shutDown();
   }
 
   #resume() {
@@ -268,11 +278,18 @@ class FakeSandbox {
     }
   }
 
-  #shutDown() {
+  /** 실제 Sandbox 는 VM 이 꺼지며 안의 프로세스도 모두 끝난다. */
+  async #shutDown() {
     if (this.#isRunning) {
       this.#isRunning = false;
       this.#vercel.running -= 1;
     }
+    await Promise.all(
+      this.#processes.splice(0).map(({ stdin, exited }) => {
+        stdin.destroy();
+        return exited;
+      }),
+    );
   }
 
   #local(path: string) {

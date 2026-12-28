@@ -1,9 +1,7 @@
-import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
-import { promisify } from "node:util";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   assertNoUnexpectedIssues,
@@ -12,9 +10,8 @@ import {
   type Toolchain,
   validateEpub,
 } from "../src/index.js";
+import { processesOn } from "./processes.js";
 import { writeEpub } from "./sampleEpub.js";
-
-const run = promisify(execFile);
 
 const EMPTY_REPORT = '{"messages":[],"checker":{"path":"a"}}';
 
@@ -46,15 +43,6 @@ const fakeJava = async (name: string, script: string): Promise<Toolchain> => {
   const java = join(folder, name);
   await writeFile(java, `#!/bin/sh\n${script}\n`, { mode: 0o755 });
   return { ...toolchain, java };
-};
-
-/** 이 경로를 인자로 받은 프로세스의 번호. */
-const processesOn = async (path: string) => {
-  const { stdout } = await run("ps", ["-A", "-ww", "-o", "pid=,args="]);
-  return stdout
-    .split("\n")
-    .filter((line) => line.includes(path))
-    .map((line) => Number.parseInt(line, 10));
 };
 
 /** `vi.waitUntil` 은 가짜 시계를 함께 돌려서 쓸 수 없다. */
