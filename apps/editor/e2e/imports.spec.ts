@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { api } from "@epub/backend/convex/_generated/api.js";
 import { type BrowserContext, expect, type Locator, type Page, type Route } from "@playwright/test";
 import { FIXTURES, toEpub } from "../../../fixtures/src/synthetic.js";
+import { expectAccessible } from "./support/accessibility.js";
 import type { Author } from "./support/authors.js";
 import { failFunction } from "./support/failure.js";
 import { expectSoundScreen, tabTo } from "./support/screen.js";
@@ -144,6 +145,41 @@ test("마우스 없이 파일을 고르고, 보고서를 거쳐 그 책을 연�
   await tabTo(page, page.getByRole("link", { name: "편집기에서 열기" }));
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(new RegExp(`/books/${book?._id}/`, "u"));
+});
+
+test("보고서의 「책 정보 열기」가 서랍을 열고, 거기서 고친 언어가 저장된다", async ({
+  page,
+  author,
+}) => {
+  const files = FIXTURES.find(({ name }) => name === "minimal-3.epub")?.files() ?? {};
+  const unknown = {
+    ...files,
+    "EPUB/package.opf": `${files["EPUB/package.opf"]}`.replace(
+      /<dc:language>[^<]*<\/dc:language>/u,
+      "<dc:language>모름</dc:language>",
+    ),
+  };
+  const { importId, projectId } = await importBook(
+    author,
+    await toEpub({ name: "unknown", files: () => unknown }),
+  );
+  await page.goto(`/imports/${importId}`);
+  await page.getByRole("button", { name: "알 수 없는 책의 언어" }).press("Enter");
+  const opener = page.getByRole("button", { name: "책 정보 열기" });
+  await opener.press("Enter");
+  const drawer = page.getByRole("dialog", { name: "책 정보", exact: true });
+  await expect(drawer.getByRole("textbox", { name: "제목", exact: true })).toHaveValue(
+    CLOSED_TITLE,
+  );
+  await expectAccessible(page);
+  await drawer.getByRole("combobox", { name: "언어" }).press("Enter");
+  await page.getByRole("option", { name: "일본어" }).press("Enter");
+  await drawer.getByRole("button", { name: "저장", exact: true }).press("Enter");
+  await expect(drawer).toBeHidden();
+  await expect(opener).toBeFocused();
+  expect(await author.convex.query(api.projects.get, { projectId })).toMatchObject({
+    language: "ja",
+  });
 });
 
 test("큰 책은 새로고침해도 다른 브라우저에서도 진행이 보이고, 같은 파일은 앞의 것을 따라가며, 경고는 500건까지 보인다", async ({
