@@ -98,13 +98,22 @@ export function SelectionMenu({
     <Floating
       className="z-30 max-w-[calc(100vw-1rem)] rounded-control border border-line bg-panel p-1 text-text shadow-floating"
       editor={editor}
-      place={(size) => besideSelection(selectionBox(editor.view), size, visibleBox(editor.view))}
+      place={(size) =>
+        besideSelection(selectionBox(editor.view), size, visibleBox(editor.view), {
+          // 쓰던 메뉴나 칸을 숨기면 초점과 적던 글을 잃는다.
+          isKept: stage !== "tools" || isFocusInside.current,
+        })
+      }
       ref={ref}
     >
       {/* biome-ignore lint/a11y/noStaticElementInteractions: 안의 버튼과 칸에서 올라온 키와 초점을 듣는다 */}
       {/* biome-ignore lint/a11y/noNoninteractiveElementInteractions: 위와 같다 */}
       <div
-        onBlur={() => {
+        onBlur={({ target }) => {
+          // 다른 창이나 탭에 다녀올 때도 오지만, 그때는 초점이 그대로 여기 있다.
+          if (target === document.activeElement) {
+            return;
+          }
           isFocusInside.current = false;
           leave();
         }}
@@ -224,6 +233,9 @@ function RubyForm({ editor, close }: FormProps) {
     <MarkForm
       label="읽기(예: 무림)"
       onSubmit={(reading) => {
+        if (!editor.isEditable) {
+          return null;
+        }
         setRuby(editor, reading);
         close();
         return null;
@@ -242,6 +254,9 @@ function LinkForm({ editor, close }: FormProps) {
         const href = address.trim() === "" ? "" : hrefFrom(address);
         if (href === null) {
           return "웹 주소나 메일 주소만 넣을 수 있습니다.";
+        }
+        if (!editor.isEditable) {
+          return null;
         }
         setLink(editor, href === "" ? null : href);
         close();

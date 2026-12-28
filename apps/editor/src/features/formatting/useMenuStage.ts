@@ -48,11 +48,6 @@ export function useMenuStage(editor: Editor): MenuStage {
       showAfter(KEYBOARD_PAUSE);
     }
   });
-  const onUpdate = useEffectEvent(() => {
-    if (!editor.isEditable) {
-      hide();
-    }
-  });
   const onPointerDown = useEffectEvent(({ button }: PointerEvent) => {
     if (button === 0) {
       isPointerDown.current = true;
@@ -78,7 +73,6 @@ export function useMenuStage(editor: Editor): MenuStage {
   useEffect(() => {
     const { dom } = editor.view;
     editor.on("selectionUpdate", onSelect);
-    editor.on("update", onUpdate);
     editor.on("blur", onBlur);
     dom.addEventListener("pointerdown", onPointerDown);
     addEventListener("pointerup", onPointerUp);
@@ -86,7 +80,6 @@ export function useMenuStage(editor: Editor): MenuStage {
     return () => {
       clearTimeout(timer.current);
       editor.off("selectionUpdate", onSelect);
-      editor.off("update", onUpdate);
       editor.off("blur", onBlur);
       dom.removeEventListener("pointerdown", onPointerDown);
       removeEventListener("pointerup", onPointerUp);

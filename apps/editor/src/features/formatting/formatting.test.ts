@@ -147,6 +147,17 @@ describe("문단 종류", () => {
     expect(saved(other)).toEqual([{ type: "blockquote", content: [list] }]);
   });
 
+  it("모두 골라 바꿔도 각주의 글은 그대로다", () => {
+    const note = { type: "footnote_block", attrs: { id: "a" }, content: [paragraph(text("각주"))] };
+    const editor = open(heading(1, "가"), quote(paragraph(text("나"))), note);
+    editor.commands.selectAll();
+    setKind(editor, "quote");
+    expect(saved(editor)).toEqual([quote(paragraph(text("가")), paragraph(text("나"))), note]);
+    editor.commands.selectAll();
+    setKind(editor, "heading1");
+    expect(saved(editor)).toEqual([heading(1, "가"), heading(1, "나"), note]);
+  });
+
   it("이미지를 함께 골라도 이미지와 캡션은 그대로다", () => {
     const image = { type: "image", attrs: { src: "asset", alt: "" }, content: [text("설명")] };
     const editor = open(paragraph(text("가")), image, paragraph(text("나")));
@@ -343,6 +354,37 @@ describe("붙여 넣기", () => {
     expect(notify).toHaveBeenLastCalledWith(
       "밖에 있는 이미지 2장은 붙이지 않았습니다. 파일로 넣어 주세요.",
     );
+  });
+
+  it("읽기가 같은 루비가 맞붙어 있으면 읽기도 잇는다", () => {
+    const editor = open(paragraph());
+    paste(
+      editor,
+      "<p><ruby>各<rt>각</rt>各<rt>각</rt></ruby> <ruby>佳<rt>가</rt></ruby><ruby>家<rt>가</rt></ruby></p>",
+    );
+    expect(saved(editor)).toEqual([
+      paragraph(text("各各", ruby("각각")), text(" "), text("佳家", ruby("가가"))),
+    ]);
+  });
+
+  it("다른 사이트의 ProseMirror 편집기에서 온 이미지도 빼고 알린다", () => {
+    notify.mockClear();
+    const editor = open(paragraph());
+    paste(editor, '<p data-pm-slice="1 1 []">앞<img src="https://example.com/a.png">뒤</p>');
+    expect(saved(editor)).toEqual([paragraph(text("앞뒤"))]);
+    expect(notify).toHaveBeenCalledOnce();
+  });
+
+  it("이 편집기에서 복사한 이미지는 대체 텍스트와 함께 남고 알리지 않는다", () => {
+    notify.mockClear();
+    const image = { type: "image", attrs: { src: "asset", alt: "검" }, content: [text("설명")] };
+    const from = open(paragraph(text("가")), image, paragraph(text("나")));
+    from.commands.selectAll();
+    const { dom } = from.view.serializeForClipboard(from.state.selection.content());
+    const editor = open(paragraph());
+    paste(editor, dom.innerHTML);
+    expect(saved(editor)).toEqual(saved(from));
+    expect(notify).not.toHaveBeenCalled();
   });
 
   it("이미지가 없으면 알리지 않는다", () => {

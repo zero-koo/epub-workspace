@@ -4,8 +4,10 @@ import { Extension } from "@tiptap/core";
 import { Plugin } from "@tiptap/pm/state";
 import { notify } from "../../ui/notices.js";
 
-/** 이 편집기가 복사한 HTML 에 ProseMirror 가 붙이는 표시. */
-const OURS = "[data-pm-slice]";
+/** ProseMirror 편집기가 복사한 HTML 에 붙는 표시. 다른 사이트의 편집기도 붙인다. */
+const SLICE = "[data-pm-slice]";
+/** 이 편집기가 쓰는 본문 이미지. 안의 `<img>` 는 대체 텍스트만 읽는다. */
+const OUR_IMAGE = "figure[data-asset]";
 
 export interface PastedHtml {
   html: string;
@@ -16,10 +18,10 @@ export interface PastedHtml {
 /** `DOMParser` 가 만든 문서는 이미지를 요청하지 않고 스크립트를 돌리지 않는다. */
 export function cleanHtml(html: string): PastedHtml {
   const { body } = new DOMParser().parseFromString(html, "text/html");
-  if (body.querySelector(OURS) !== null) {
-    return { html, images: 0 };
-  }
-  const images = body.querySelectorAll("img");
+  const isSlice = body.querySelector(SLICE) !== null;
+  const images = [...body.querySelectorAll("img")].filter(
+    (image) => !isSlice || image.closest(OUR_IMAGE) === null,
+  );
   for (const image of images) {
     image.remove();
   }
@@ -37,6 +39,9 @@ export function cleanHtml(html: string): PastedHtml {
   }
   for (const ruby of body.querySelectorAll("ruby")) {
     splitRuby(ruby);
+  }
+  for (const ruby of body.querySelectorAll("ruby")) {
+    joinRuby(ruby);
   }
   return { html: body.innerHTML, images: images.length };
 }
@@ -56,6 +61,30 @@ function splitRuby(ruby: Element): void {
     }
   }
   ruby.replaceWith(...parts, ...part.childNodes);
+}
+
+const readingOf = (ruby: Element | null): string => ruby?.querySelector("rt")?.textContent ?? "";
+
+/** 읽기가 같은 루비가 맞붙어 있으면 읽기도 잇는다(docs/ARCHITECTURE.md §5.4). 그대로 두면 루비 하나가 되며 읽기를 잃는다. */
+function joinRuby(ruby: Element): void {
+  const reading = readingOf(ruby);
+  if (reading === "") {
+    return;
+  }
+  let joined = reading;
+  for (
+    let next = ruby.nextSibling;
+    next instanceof Element && next.nodeName === "RUBY" && readingOf(next) === reading;
+    next = ruby.nextSibling
+  ) {
+    for (const extra of next.querySelectorAll("rt, rp")) {
+      extra.remove();
+    }
+    ruby.append(...next.childNodes);
+    next.remove();
+    joined += reading;
+  }
+  ruby.querySelector("rt")?.replaceChildren(joined);
 }
 
 export const CleanPaste = Extension.create({

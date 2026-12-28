@@ -4,6 +4,7 @@ import type { Editor } from "@tiptap/core";
 import { NodeRange, type ResolvedPos } from "@tiptap/pm/model";
 import type { EditorState, Transaction } from "@tiptap/pm/state";
 import { findWrapping, liftTarget } from "@tiptap/pm/transform";
+import { withoutBlocks } from "./footnotePairs.js";
 import { nodeType } from "./schema.js";
 
 export const KINDS = [
@@ -30,7 +31,8 @@ function depthOf($position: ResolvedPos, name: string): number {
 /** 고른 문단과 제목의 자리. 이미지의 캡션은 문단이 아니다. */
 function paragraphsIn({ doc, selection }: EditorState): number[] {
   const positions: number[] = [];
-  doc.nodesBetween(selection.from, selection.to, (node, position) => {
+  const { from, to } = withoutBlocks(doc, selection);
+  doc.nodesBetween(from, to, (node, position) => {
     if (node.type.name === "paragraph" || node.type.name === "heading") {
       positions.push(position);
     }
@@ -75,8 +77,8 @@ export function setKind(editor: Editor, kind: Kind): void {
     const at = tr.mapping.map(position);
     tr.setBlockType(at + 1, at + 1, type, attributes);
   }
-  if (kind === "quote") {
-    wrapInQuote(tr);
+  if (kind === "quote" && !wrapInQuote(tr)) {
+    return;
   }
   editor.view.dispatch(tr.scrollIntoView());
 }
@@ -108,9 +110,10 @@ function splitItem(tr: Transaction, $inside: ResolvedPos, depth: number): NodeRa
   );
 }
 
-/** 고른 것을 통째로 감쌀 수 있는 가장 안쪽에서 감싼다. 목록 안이면 목록째 감싼다. */
-function wrapInQuote(tr: Transaction): void {
-  const { $from, $to } = tr.selection;
+/** 고른 것을 통째로 감쌀 수 있는 가장 안쪽에서 감싼다. 목록 안이면 목록째 감싼다. 감쌀 수 없으면 `false` 다. */
+function wrapInQuote(tr: Transaction): boolean {
+  const { from, to } = withoutBlocks(tr.doc, tr.selection);
+  const [$from, $to] = [tr.doc.resolve(from), tr.doc.resolve(to)];
   const inner = $from.blockRange($to);
   const quote = nodeType(tr.doc.type.schema, "blockquote");
   for (let depth = inner?.depth ?? -1; depth >= 0; depth -= 1) {
@@ -118,9 +121,10 @@ function wrapInQuote(tr: Transaction): void {
     const wrapping = findWrapping(range, quote);
     if (wrapping !== null) {
       tr.wrap(range, wrapping);
-      return;
+      return true;
     }
   }
+  return false;
 }
 
 /** 「+」가 붙는 자리. 커서가 빈 문단에 있을 때다. 목록의 빈 항목은 목록을 끝내려는 것이라 뺀다. */

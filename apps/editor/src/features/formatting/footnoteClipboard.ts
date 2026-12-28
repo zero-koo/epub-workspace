@@ -70,11 +70,13 @@ export function withoutFootnotes(slice: Slice, doc: Node, arriving: Map<string, 
     return isBlock(node) ? childrenOf(node.content) : [node];
   });
   const content = pointTo(Fragment.from(body), ids);
-  const open = Slice.maxOpen(content);
   return new Slice(
     content,
-    Math.min(slice.openStart, open.openStart),
-    pasted.length > 0 ? open.openEnd : Math.min(slice.openEnd, open.openEnd),
+    Math.min(slice.openStart, Slice.maxOpen(content).openStart),
+    // 이미지로 끝나면 캡션을 열지 않는다. 열면 붙인 자리 뒤의 본문이 캡션에 들어간다.
+    pasted.length > 0
+      ? Slice.maxOpen(content, false).openEnd
+      : Math.min(slice.openEnd, Slice.maxOpen(content).openEnd),
   );
 }
 

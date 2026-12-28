@@ -135,6 +135,41 @@ test("본문을 받는 동안 메뉴도 「+」도 없고, 받으면 다시 쓸 
   await expect(toolbar(page)).toBeVisible();
 });
 
+test("본문을 불러오지 못하면 메뉴도 「+」도 없다", async ({ page, author, stranger }) => {
+  const [{ projectId }, other] = await Promise.all([
+    seedBook(author, { chapters: [{ title: "1화" }] }),
+    seedBook(stranger, { chapters: [{ title: "남의 챕터" }] }),
+  ]);
+  await page.goto(`/books/${projectId}/chapters/${other.chapterIds[0]}`);
+  await expect(page.getByText("찾을 수 없습니다.")).toBeVisible();
+  await page.keyboard.press("Alt+F10");
+  await expect(toolbar(page)).toBeHidden();
+  await expect(insertButton(page)).toBeHidden();
+});
+
+test("고른 글이 화면 밖으로 밀려나도 메뉴에 들어가고 적던 주소가 남는다", async ({
+  page,
+  author,
+}) => {
+  const long = Array.from({ length: 60 }, (_, index) => `${index}번째 문단의 글`);
+  await openChapter(page, author, paragraphs("무림의 고수", ...long));
+  const last = page.getByText("59번째 문단의 글");
+  await selectFromStart(page, 2);
+  await expect(toolbar(page)).toBeVisible();
+  await last.scrollIntoViewIfNeeded();
+  await expect(toolbar(page)).toBeHidden();
+  await page.keyboard.press("Alt+F10");
+  await expect(toolbar(page).getByRole("button", { name: "본문" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(manuscript(page)).toBeFocused();
+
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.keyboard.type("exam");
+  await last.scrollIntoViewIfNeeded();
+  await page.keyboard.type("ple.com");
+  await expect(page.getByLabel("주소")).toHaveValue("example.com");
+});
+
 test("Alt+F10 으로 들어가 화살표로 옮기고 Esc 로 돌아오면 고른 글이 그대로다", async ({
   page,
   author,
@@ -161,16 +196,17 @@ test("마우스 없이 서식을 모두 넣고 저장한다", async ({ page, aut
   const chapterId = await openChapter(page, author, paragraphs("武林의 고수"));
   await selectFromStart(page, 2);
 
-  // 굵게는 메뉴로, 기울임은 단축키로 켠다.
   await page.keyboard.press("Alt+F10");
-  await page.keyboard.press("ArrowRight");
-  await page.keyboard.press("Enter");
-  await expect(toolbar(page).getByRole("button", { name: "굵게" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  for (const name of ["굵게", "기울임", "밑줄", "취소선"]) {
+    // biome-ignore-start lint/performance/noAwaitInLoops: 메뉴를 차례로 옮겨 다닌다
+    await page.keyboard.press("ArrowRight");
+    const button = toolbar(page).getByRole("button", { name });
+    await expect(button).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+    // biome-ignore-end lint/performance/noAwaitInLoops: 위에서 연 것을 닫는다
+  }
   await page.keyboard.press("Escape");
-  await page.keyboard.press("ControlOrMeta+i");
 
   // 루비.
   await page.keyboard.press("Alt+F10");
@@ -212,6 +248,8 @@ test("마우스 없이 서식을 모두 넣고 저장한다", async ({ page, aut
           "武林",
           { type: "bold" },
           { type: "italic" },
+          { type: "underline" },
+          { type: "strikethrough" },
           { type: "ruby", attrs: { reading: "무림" } },
           { type: "link", attrs: { href: "https://example.com" } },
         ),
@@ -227,6 +265,9 @@ test("빈 문단에서 Alt+F10 으로 넣기 메뉴를 열고 목록을 넣는�
   await expect(insertButton(page)).toBeVisible();
   await page.keyboard.press("Alt+F10");
   await expect(insertButton(page)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(manuscript(page)).toBeFocused();
+  await page.keyboard.press("Alt+F10");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("menuitem")).toHaveText([
     "이미지",

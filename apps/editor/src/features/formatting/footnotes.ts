@@ -9,12 +9,15 @@ import { withFootnotes, withoutFootnotes } from "./footnoteClipboard.js";
 import {
   blockPositionFor,
   dropOrphans,
+  isNumber,
+  joinRepeated,
   newId,
   numberAt,
   pairsIn,
   type Reference,
   reorder,
   repairPairs,
+  withoutBlocks,
 } from "./footnotePairs.js";
 import { markRunsAt, textIn } from "./markRuns.js";
 import { markType, nodeType } from "./schema.js";
@@ -36,6 +39,7 @@ function keepPaired(
   const isEdited = transactions.some(isEdit);
   repairPairs(tr, arriving);
   if (isEdited) {
+    joinRepeated(tr, before.doc);
     dropOrphans(tr, before.doc);
     reorder(tr, before.doc);
   }
@@ -155,7 +159,8 @@ export function footnoteAction({ doc, schema, selection }: EditorState): Footnot
 export function insertFootnote(editor: Editor): void {
   const { state, view } = editor;
   const { doc, schema, selection, tr } = state;
-  const position = afterMarks(state, textIn(doc, selection)?.to ?? selection.to);
+  const range = withoutBlocks(doc, selection);
+  const position = afterMarks(state, textIn(doc, range)?.to ?? range.to);
   if (!doc.resolve(position).parent.inlineContent) {
     return;
   }
@@ -182,11 +187,12 @@ function afterMarks({ doc, schema }: EditorState, position: number): number {
   return Math.max(position, ...ends);
 }
 
-/** 참조는 글자가 여럿이어도(`12`) 한 번에 지운다. 하나만 지우면 다른 번호가 된다. */
+/** 번호는 글자가 여럿이어도(`12`) 한 번에 지운다. 하나만 지우면 다른 번호가 된다. 원본의 표시는 보통 글처럼 지운다. */
 function deleteReference({ state, view }: Editor, side: "before" | "after"): boolean {
   const { empty, from } = state.selection;
   const isBeside = (one: Reference) =>
-    side === "before" ? one.from < from && from <= one.to : one.from <= from && from < one.to;
+    isNumber(one) &&
+    (side === "before" ? one.from < from && from <= one.to : one.from <= from && from < one.to);
   const reference = empty && pairsIn(state.doc).references.find(isBeside);
   if (!reference) {
     return false;

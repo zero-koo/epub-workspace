@@ -42,7 +42,21 @@ export function InsertMenu({ editor, onOpenImages, buttonRef }: InsertMenuProps)
           : null;
       }}
     >
-      <Menu trigger={<IconButton icon={Plus} label="넣기" ref={buttonRef} />}>
+      <Menu
+        trigger={
+          <IconButton
+            icon={Plus}
+            label="넣기"
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                editor.view.focus();
+              }
+            }}
+            ref={buttonRef}
+          />
+        }
+      >
         {onOpenImages !== undefined && <MenuItem onSelect={onOpenImages}>이미지</MenuItem>}
         {INSERTS.map(({ label, mark, insert: run }) => (
           <MenuItem key={label} onSelect={() => insert(run)} shortcut={mark}>

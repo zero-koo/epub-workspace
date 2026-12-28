@@ -31,6 +31,11 @@ it("고른 글이 밀려 올라가 안 보이면 숨는다", () => {
   expect(besideSelection(line(510), menu, visible)).toBeNull();
 });
 
+it("쓰던 메뉴는 고른 글이 밀려 나가도 보이는 자리의 끝에 남는다", () => {
+  expect(besideSelection(line(-300), menu, visible, { isKept: true })?.top).toBe(60);
+  expect(besideSelection(line(900), menu, visible, { isKept: true })?.top).toBe(452);
+});
+
 it("「+」는 문단의 왼쪽에, 여백이 좁으면 오른쪽 끝에 둔다", () => {
   const button = { width: 32, height: 32 };
   expect(besideParagraph(line(100, 60, 300), button, visible)).toEqual({ left: 24, top: 94 });

@@ -73,6 +73,26 @@ describe("각주", () => {
     expect(look(editor)[1]).toBe("1: 맨 앞");
   });
 
+  it("블록의 순서가 참조와 다른 책에서도 새 각주에 이어 쓴다", () => {
+    const editor = open(
+      paragraph(text("가"), reference("1", "a"), text("나"), reference("2", "b"), text("다")),
+      block("b", "둘째"),
+      block("a", "첫째"),
+    );
+    select(editor, "나");
+    insertFootnote(editor);
+    type(editor, "사이");
+    expect(look(editor)).toEqual(["가[1]나[2][3]다", "1: 첫째", "2: 사이", "3: 둘째"]);
+  });
+
+  it("본문에서 각주까지 골라도 새 참조는 본문에 넣는다", () => {
+    const editor = twoNotes();
+    editor.commands.selectAll();
+    insertFootnote(editor);
+    type(editor, "셋째");
+    expect(look(editor)).toEqual(["가[1]나[2]다[3]", "1: 첫째", "2: 둘째", "3: 셋째"]);
+  });
+
   it("참조를 지우면 블록도 없어지고, 되돌리면 함께 돌아오고, 다시 하면 함께 없어진다", () => {
     const editor = twoNotes();
     const before = saved(editor);
@@ -99,6 +119,14 @@ describe("각주", () => {
     editor.commands.setTextSelection(2);
     press(editor, "Delete");
     expect(look(editor)).toEqual(["가나"]);
+  });
+
+  it("원본의 낱말에 붙은 참조는 통째로 지우지 않는다", () => {
+    const editor = open(paragraph(reference("천하제일", "a")), block("a", "글"));
+    const before = saved(editor);
+    editor.commands.setTextSelection(5);
+    press(editor, "Backspace");
+    expect(saved(editor)).toEqual(before);
   });
 
   it("블록을 지우면 번호도 지우고, 원본의 글에 붙은 참조는 글을 남긴다", () => {
@@ -167,6 +195,30 @@ describe("각주", () => {
     expect(look(editor)).toEqual(["가[1]가[1]", "1: 글"]);
   });
 
+  it("참조만 복사해 바로 뒤에 붙여도 번호가 11 이 되지 않는다", () => {
+    const editor = twoNotes();
+    editor.commands.setTextSelection({ from: 2, to: 3 });
+    const html = copied(editor);
+    editor.commands.setTextSelection(3);
+    paste(editor, html);
+    expect(look(editor)).toEqual(["가[1]나[2]다", "1: 첫째", "2: 둘째"]);
+  });
+
+  it("각주와 이미지를 함께 붙여도 뒤의 본문이 캡션에 들어가지 않는다", () => {
+    const image = { type: "image", attrs: { src: "asset", alt: "" }, content: [text("설명")] };
+    const from = open(paragraph(text("가"), reference("1", "a")), image, block("a", "글"));
+    from.commands.setTextSelection({ from: 1, to: 3 });
+    const { doc, tr } = from.state;
+    from.view.dispatch(
+      tr.setSelection(TextSelection.create(doc, 1, doc.child(0).nodeSize + 1 + 2)),
+    );
+    const html = copied(from);
+    const editor = open(paragraph(text("앞뒤")));
+    editor.commands.setTextSelection(2);
+    paste(editor, html);
+    expect(look(editor)).toEqual(["앞가[1]", "설명", "뒤", "1: 글"]);
+  });
+
   it("블록까지 모두 골라 복사한 것을 문단 가운데에 붙여도 각주가 끝에 있다", () => {
     const from = twoNotes();
     from.commands.selectAll();
@@ -228,6 +280,13 @@ describe("각주", () => {
       };
       editor.view.dispatch(tr.setSelection(TextSelection.between(at(one), at(other))));
     };
+    /** 각주마다의 글. 번호는 다시 매겨질 수 있어 뺀다. */
+    const notesIn = ({ state }: Editor) =>
+      new Map(
+        state.doc.children
+          .filter((node) => node.type.name === "footnote_block")
+          .map((node) => [node.attrs.id, node.textContent.replaceAll(/\d/gu, "")]),
+      );
     await assert(
       property(chapterDocs(), place, place, place, (doc, one, other, to) => {
         const editor = open(...doc.content);
@@ -239,8 +298,21 @@ describe("각주", () => {
         pick(editor, to);
         paste(editor, html);
         check();
-        insertFootnote(editor);
-        check();
+        const notes = notesIn(editor);
+        const count = editor.state.doc.childCount;
+        if (footnoteAction(editor.state).kind === "insert") {
+          insertFootnote(editor);
+          check();
+        }
+        const isInserted = editor.state.doc.childCount > count;
+        if (isInserted) {
+          type(editor, "새");
+        }
+        // 이어 친 글은 새 각주에만 들어간다.
+        const after = notesIn(editor);
+        const added = [...after].filter(([id]) => !notes.has(id)).map(([, note]) => note);
+        expect(added).toEqual(isInserted ? ["새"] : []);
+        expect(after).toEqual(new Map([...after, ...notes]));
         editor.commands.undo();
         check();
         editor.destroy();

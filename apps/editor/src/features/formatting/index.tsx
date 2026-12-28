@@ -26,6 +26,9 @@ export function Formatting({ editor, onOpenImages }: FormattingProps) {
   /** 빈 문단이면 「+」로, 아니면 메뉴로 간다. 고른 글이 없어도 문단 종류와 각주는 쓸 수 있다. */
   const enter = useEffectEvent(() => {
     if (insertRef.current === null) {
+      // 숨은 버튼은 초점을 받지 못한다. 고른 글과 함께 화면 밖으로 밀려난 메뉴면 보이는 자리에 새로 띄운다.
+      flushSync(() => menu.setStage("hidden"));
+      menu.isFocusInside.current = true;
       flushSync(() => menu.setStage("tools"));
       menuRef.current?.querySelector("button")?.focus();
     } else {

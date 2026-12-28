@@ -1,8 +1,8 @@
 /** 각주의 참조와 블록을 짝짓는 규칙(docs/ARCHITECTURE.md §5.4). 문서만 보고 화면은 모른다. */
 
 import type { Node } from "@tiptap/pm/model";
-import type { Transaction } from "@tiptap/pm/state";
-import { type MarkRun, markRuns } from "./markRuns.js";
+import { TextSelection, type Transaction } from "@tiptap/pm/state";
+import { type MarkRun, markRuns, type Range } from "./markRuns.js";
 import { markType } from "./schema.js";
 
 /** `validateShape` 가 받는 id. XHTML 의 `id` 로 그대로 쓴다. */
@@ -45,6 +45,12 @@ export function pairsIn(doc: Node): Pairs {
     cache.set(doc, pairs);
   }
   return pairs;
+}
+
+/** 본문에서 시작한 범위에서 챕터 끝의 각주를 뺀다. 모두 골라 바꿔도 각주의 글은 바뀌지 않는다. */
+export function withoutBlocks(doc: Node, { from, to }: Range): Range {
+  const start = pairsIn(doc).blocks[0]?.position ?? doc.content.size;
+  return { from, to: from < start ? Math.min(to, start) : to };
 }
 
 export const newId = (): string => `n${crypto.randomUUID().replaceAll("-", "")}`;
@@ -103,6 +109,21 @@ export function dropOrphans(tr: Transaction, before: Node): void {
   }
 }
 
+/** 같은 번호가 맞붙어 `11` 처럼 이어졌으면 하나만 남긴다. 그대로 두면 다른 번호로 보인다. */
+export function joinRepeated(tr: Transaction, before: Node): void {
+  const labels = new Map(
+    pairsIn(before)
+      .references.filter(isNumber)
+      .map(({ id, text }) => [id, text]),
+  );
+  for (const { id, from, to, text } of pairsIn(tr.doc).references.toReversed()) {
+    const label = labels.get(id);
+    if (label !== undefined && text !== label && text.replaceAll(label, "") === "") {
+      tr.delete(from + label.length, to);
+    }
+  }
+}
+
 /** 참조가 늘거나 줄거나 옮겨졌으면 블록을 참조의 순서로 놓고 번호를 다시 매긴다. */
 export function reorder(tr: Transaction, before: Node): void {
   const old = pairsIn(before).references;
@@ -129,13 +150,26 @@ function sortBlocks(tr: Transaction): void {
     .filter(isPlaced)
     .toSorted((one, other) => order.indexOf(one.id) - order.indexOf(other.id));
   const sorted = blocks.map((block) => (isPlaced(block) ? (placed.shift() ?? block) : block));
-  if (sorted.some((block, index) => block !== blocks[index])) {
-    tr.replaceWith(
-      start.position,
-      tr.doc.content.size,
-      sorted.map(({ node }) => node),
-    );
+  if (sorted.every((block, index) => block === blocks[index])) {
+    return;
   }
+  const { anchor, head } = tr.selection;
+  tr.replaceWith(
+    start.position,
+    tr.doc.content.size,
+    sorted.map(({ node }) => node),
+  );
+  // 통째로 바꿔 끼우면 커서가 마지막 블록으로 밀려, 이어 친 글이 다른 각주에 들어간다.
+  const moved = pairsIn(tr.doc).blocks;
+  const follow = (position: number): number => {
+    const block = blocks.findLast((one) => one.position < position);
+    return block === undefined
+      ? position
+      : position - block.position + (moved[sorted.indexOf(block)]?.position ?? block.position);
+  };
+  tr.setSelection(
+    TextSelection.between(tr.doc.resolve(follow(anchor)), tr.doc.resolve(follow(head))),
+  );
 }
 
 /** 번호가 이어지는 첫 수. 책 전체에 번호를 매긴 원본이면 1 이 아니다. 이어지지 않으면 손대지 않도록 `null` 이다. */

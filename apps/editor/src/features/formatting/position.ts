@@ -33,9 +33,14 @@ export function selectionBox(view: EditorView): Box {
   return posToDOMRect(view, from, to);
 }
 
-/** 고른 글의 바로 위. 자리가 없으면 아래, 거기도 없으면 보이는 자리의 끝이다. 고른 글이 안 보이면 `null` 이다. */
-export function besideSelection(text: Box, { width, height }: Size, visible: Box): Place | null {
-  if (text.bottom < visible.top || text.top > visible.bottom) {
+/** 고른 글의 바로 위. 자리가 없으면 아래, 거기도 없으면 보이는 자리의 끝이다. 고른 글이 안 보이면 `null` 이고, `isKept` 면 끝에 남는다. */
+export function besideSelection(
+  text: Box,
+  { width, height }: Size,
+  visible: Box,
+  { isKept = false }: { isKept?: boolean } = {},
+): Place | null {
+  if (!isKept && (text.bottom < visible.top || text.top > visible.bottom)) {
     return null;
   }
   const above = text.top - GAP - height;
