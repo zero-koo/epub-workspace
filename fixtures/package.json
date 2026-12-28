@@ -7,6 +7,7 @@
     "generate": "node scripts/build-fixtures.ts",
     "check-licenses": "node scripts/check-fixture-licenses.ts",
     "test": "vitest run",
+    "test:performance": "vitest run --config vitest.performance.config.ts",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit -p ."
   },

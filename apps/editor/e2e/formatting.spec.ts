@@ -42,16 +42,21 @@ async function expectSaved(
     .toEqual(content);
 }
 
-/** 커서를 글의 처음에 두고 `count` 글자를 키보드로 고른다. */
+/**
+ * 커서를 글의 처음에 두고 `count` 글자를 키보드로 고른다. 화면을 막 열었을 때 전체 선택이 편집기에 닿기 전에 다음 키가 오면
+ * 편집기가 전체 선택을 되돌려 놓는다. 사람은 그만큼 빨리 치지 못하므로 처음부터 다시 고른다.
+ */
 async function selectFromStart(page: Page, count: number): Promise<void> {
-  await manuscript(page).focus();
-  await page.keyboard.press("ControlOrMeta+a");
-  await page.keyboard.press("ArrowLeft");
-  for (let i = 0; i < count; i++) {
-    // biome-ignore lint/performance/noAwaitInLoops: 한 글자씩 넓힌다
-    await page.keyboard.press("Shift+ArrowRight");
-  }
-  await expect.poll(async () => (await selected(page))?.length).toBe(count);
+  await expect(async () => {
+    await manuscript(page).focus();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("ArrowLeft");
+    for (let i = 0; i < count; i++) {
+      // biome-ignore lint/performance/noAwaitInLoops: 한 글자씩 넓힌다
+      await page.keyboard.press("Shift+ArrowRight");
+    }
+    await expect.poll(async () => (await selected(page))?.length, { timeout: 1000 }).toBe(count);
+  }).toPass({ timeout: 10_000 });
 }
 
 /** 마우스로 누른다. Mac 의 webkit 에서는 `click()` 이 누를 수 있는지 보다가 시간을 넘긴다(README). */

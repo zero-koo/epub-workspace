@@ -12,10 +12,12 @@
   "include": [
     "src/**/*",
     "e2e/**/*",
+    "e2e/**/*.json",
     "scripts/**/*",
     "tests/**/*",
     "*.ts",
     "../../vercel.ts",
+    "../../fixtures/src/performanceGate.ts",
     "../../fixtures/src/synthetic.ts"
   ]
 }

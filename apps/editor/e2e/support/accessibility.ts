@@ -1,5 +1,16 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
+import exceptions from "../axe-allowlist.json" with { type: "json" };
+
+/** 고치지 않고 두는 위반. `axe-allowlist.json` 에 적고 PR 에 근거를 적는다(docs/ARCHITECTURE.md §12.1). */
+interface Exception {
+  /** axe 의 규칙 id. */
+  rule: string;
+  /** axe 가 알려 준 선택자 그대로. */
+  target: string;
+  reason: string;
+}
+const ALLOWED: readonly Exception[] = exceptions;
 
 const WCAG_21_AA = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 /**
@@ -28,10 +39,14 @@ export async function expectAccessible(page: Page): Promise<void> {
       .exclude(FOCUS_GUARD)
       .analyze();
     // biome-ignore-end lint/performance/noAwaitInLoops: 위에서 연 것을 닫는다
-    const found = violations.map(({ id, nodes }) => ({
-      id,
-      targets: nodes.map(({ target }) => target.join(" ")),
-    }));
+    const found = violations
+      .map(({ id, nodes }) => ({
+        id,
+        targets: nodes
+          .map(({ target }) => target.join(" "))
+          .filter((target) => !ALLOWED.some((one) => one.rule === id && one.target === target)),
+      }))
+      .filter(({ targets }) => targets.length > 0);
     expect(found, colorScheme).toEqual([]);
   }
   await page.emulateMedia({ colorScheme: null });

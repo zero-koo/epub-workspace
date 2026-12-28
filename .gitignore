@@ -19,3 +19,6 @@ packages/epub-validate/.toolchain/
 # 브라우저 테스트의 결과
 test-results/
 playwright-report/
+
+# 테스트용 Calibre 압축본(약 240 MB)
+apps/editor/.calibre/
