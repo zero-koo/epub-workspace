@@ -1,6 +1,6 @@
 import { type Editor, Extension, type Extensions } from "@tiptap/core";
 import type { Node } from "@tiptap/pm/model";
-import { type EditorState, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
+import { Plugin, PluginKey, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { type FoldedText, foldText, type Range, rangesOf } from "./foldedText.js";
 
@@ -12,12 +12,29 @@ export interface Found {
   matches: readonly Range[];
   /** 지금 보는 자리의 번호. 찾은 것이 없으면 -1 이다. */
   current: number;
+  /**
+   * 찾는 말을 바꾸면 여기부터 다시 찾는다. 작가가 커서를 두었거나 앞뒤로 옮겨 간 자리다. 아직 찾지 않았으면 `null` 이다.
+   *
+   * 보이는 자리로 대신하면 안 된다. 「봄밤」을 조합하면 「봄」, 「봄ㅂ」, 「봄밤」을 차례로 찾는데, 「봄ㅂ」에서 자리를 잃는다.
+   */
+  near: number | null;
   marks: DecorationSet;
 }
 
-type Action = { kind: "search"; query: string } | { kind: "step"; by: 1 | -1 };
+type Action =
+  | { kind: "search"; query: string }
+  | { kind: "step"; by: 1 | -1 }
+  /** 커서를 찾은 자리로 옮긴다. 작가가 옮긴 것이 아니다. */
+  | { kind: "show" }
+  | { kind: "clear" };
 
-const NOTHING: Found = { query: "", matches: [], current: -1, marks: DecorationSet.empty };
+const NOTHING: Found = {
+  query: "",
+  matches: [],
+  current: -1,
+  near: null,
+  marks: DecorationSet.empty,
+};
 
 const FOUND = "bg-found";
 /** 색만으로 알리지 않게 밑줄을 함께 둔다. 막대에 붙어 멈추지 않게 위아래를 띄운다. */
@@ -33,45 +50,84 @@ const plugin = () =>
       init: () => NOTHING,
       apply: (tr, before) => {
         const action: Action | undefined = tr.getMeta(found);
-        const seen = before.matches[before.current]?.from ?? tr.selection.from;
         switch (action?.kind) {
           case "search":
-            // 처음에는 커서부터, 찾는 말을 고치는 동안에는 보던 자리부터 찾는다.
-            return action.query === before.query ? before : search(tr.doc, action.query, seen);
+            return search(tr.doc, before, {
+              query: action.query,
+              near: before.near ?? tr.selection.from,
+            });
           case "step":
             return step(tr.doc, before, action.by);
+          case "show":
+            return before;
+          case "clear":
+            return NOTHING;
           default:
-            return tr.docChanged && before.query !== ""
-              ? search(tr.doc, before.query, tr.mapping.map(seen))
-              : before;
+            return follow(tr, before);
         }
       },
     },
     props: { decorations: (state) => found.getState(state)?.marks },
   });
 
-/** `near` 와 그 뒤에서 처음 찾은 자리를 본다. 뒤에 없으면 맨 앞이다. */
-function search(doc: Node, query: string, near: number): Found {
-  if (query === "") {
-    return NOTHING;
+/** 작가가 글을 고치거나 커서를 옮겼다. */
+function follow(tr: Transaction, before: Found): Found {
+  if (before.near === null || !(tr.docChanged || tr.selectionSet)) {
+    return before;
   }
+  const near = tr.selectionSet ? tr.selection.from : tr.mapping.map(before.near);
+  if (!tr.docChanged) {
+    return { ...before, near };
+  }
+  const seen = before.matches[before.current];
+  const moved = { ...before, marks: before.marks.map(tr.mapping, tr.doc) };
+  const from = seen === undefined ? near : tr.mapping.map(seen.from);
+  return { ...search(tr.doc, moved, { query: before.query, near: from }), near };
+}
+
+/** `near` 와 그 뒤에서 처음 찾은 자리를 본다. 뒤에 없으면 맨 앞이다. */
+function search(doc: Node, before: Found, { query, near }: { query: string; near: number }): Found {
   const matches = matchesOf(doc, query);
   const next = matches.findIndex(({ from }) => from >= near);
-  return mark(doc, { query, matches, current: next === -1 && matches.length > 0 ? 0 : next });
+  const current = next === -1 && matches.length > 0 ? 0 : next;
+  return { query, matches, current, near, marks: remark(doc, before.marks, { matches, current }) };
 }
 
 function step(doc: Node, before: Found, by: 1 | -1): Found {
-  const count = before.matches.length;
-  return count === 0
+  const { matches } = before;
+  const current = (before.current + by + matches.length) % matches.length;
+  const match = matches[current];
+  return match === undefined
     ? before
-    : mark(doc, { ...before, current: (before.current + by + count) % count });
+    : {
+        ...before,
+        current,
+        near: match.from,
+        marks: remark(doc, before.marks, { matches, current }),
+      };
 }
 
-function mark(doc: Node, { query, matches, current }: Omit<Found, "marks">): Found {
-  const marks = matches.map(({ from, to }, index) =>
-    Decoration.inline(from, to, { class: index === current ? FOUND_CURRENT : FOUND }),
+/** 달라진 표시만 바꾼다. 모두 새로 만들면 긴 챕터에서 글자를 칠 때마다 입력이 늦는다. */
+function remark(
+  doc: Node,
+  marks: DecorationSet,
+  { matches, current }: Pick<Found, "matches" | "current">,
+): DecorationSet {
+  const missing = new Map(
+    matches.map(({ from, to }, index) => [from, { from, to, isCurrent: index === current }]),
   );
-  return { query, matches, current, marks: DecorationSet.create(doc, marks) };
+  const stale = marks.find().filter(({ from, to, spec }) => {
+    const wanted = missing.get(from);
+    const isRight = wanted?.to === to && wanted.isCurrent === spec.isCurrent;
+    if (isRight) {
+      missing.delete(from);
+    }
+    return !isRight;
+  });
+  const added = [...missing.values()].map(({ from, to, isCurrent }) =>
+    Decoration.inline(from, to, { class: isCurrent ? FOUND_CURRENT : FOUND }, { isCurrent }),
+  );
+  return marks.remove(stale).add(doc, added);
 }
 
 /** ProseMirror 는 바뀌지 않은 노드를 그대로 쓴다. 고친 문단만 다시 맞춘다. */
@@ -79,6 +135,9 @@ const foldedBlocks = new WeakMap<Node, FoldedText>();
 
 function matchesOf(doc: Node, query: string): Range[] {
   const matches: Range[] = [];
+  if (query === "") {
+    return matches;
+  }
   doc.descendants((block, position) => {
     if (!block.isTextblock) {
       return true;
@@ -98,10 +157,8 @@ function matchesOf(doc: Node, query: string): Range[] {
   return matches;
 }
 
-const foundIn = (state: EditorState): Found => found.getState(state) ?? NOTHING;
-
 /** 지금 찾은 것. 바뀌지 않았으면 같은 객체다. */
-export const foundOf = (editor: Editor): Found => foundIn(editor.state);
+export const foundOf = (editor: Editor): Found => found.getState(editor.state) ?? NOTHING;
 
 /** 찾은 말을 표시한다. 보이는 자리는 옮기지 않는다. */
 export function searchFor(editor: Editor, query: string): void {
@@ -109,9 +166,10 @@ export function searchFor(editor: Editor, query: string): void {
   dispatch(editor, { kind: "search", query: isBlank ? "" : foldText(query).text });
 }
 
+/** 표시를 지우고, 다음에는 커서부터 찾게 한다. */
 export function clearSearch(editor: Editor): void {
   if (!editor.isDestroyed) {
-    searchFor(editor, "");
+    dispatch(editor, { kind: "clear" });
   }
 }
 
@@ -129,7 +187,9 @@ export function showCurrent(editor: Editor): void {
     return;
   }
   const { state, view } = editor;
-  view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, match.to)));
+  const show: Action = { kind: "show" };
+  const cursor = TextSelection.create(state.doc, match.to);
+  view.dispatch(state.tr.setSelection(cursor).setMeta(found, show));
   // ProseMirror 의 `scrollIntoView` 는 원고에 초점이 있을 때만 움직인다.
   const { node } = view.domAtPos(match.from, 1);
   const element = node instanceof Element ? node : node.parentElement;

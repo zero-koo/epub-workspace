@@ -26,38 +26,40 @@ export interface StatsProps extends PanelProps {
 
 /** 통계(docs/SCREENS.md §9.9). */
 export function Stats({ open, editor, onClose }: StatsProps) {
-  return open ? <StatsPanel editor={editor} onClose={onClose} /> : null;
-}
-
-function StatsPanel({ editor, onClose }: Pick<StatsProps, "editor" | "onClose">) {
-  const counts = useDocValue(editor, countsOf);
   return (
     <SidePanel
       onClose={onClose}
       onFocusManuscript={() => editor?.commands.focus(null, { scrollIntoView: false })}
+      open={open}
       title="통계"
     >
-      {counts === null ? (
-        <p className="text-muted">본문이 열리면 셉니다.</p>
-      ) : (
-        <>
-          <dl className="flex flex-col gap-2">
-            {ROWS.map(({ key, label }) => (
-              <div className="flex justify-between gap-4" key={key}>
-                <dt className="text-muted">{label}</dt>
-                <dd className="font-medium">{formatCount(counts[key])}</dd>
-              </div>
-            ))}
-          </dl>
-          <div className="flex flex-col gap-2">
-            <ProgressBar
-              label="한 챕터의 글자 수"
-              ratio={Math.min(1, counts.characters / MAX_CHARACTERS)}
-            />
-            <p className="text-muted text-status">한 챕터는 25만 자까지입니다</p>
-          </div>
-        </>
-      )}
+      <Numbers editor={editor} />
     </SidePanel>
+  );
+}
+
+function Numbers({ editor }: Pick<StatsProps, "editor">) {
+  const counts = useDocValue(editor, countsOf);
+  if (counts === null) {
+    return <p className="text-muted">본문이 열리면 셉니다.</p>;
+  }
+  return (
+    <>
+      <dl className="flex flex-col gap-2">
+        {ROWS.map(({ key, label }) => (
+          <div className="flex justify-between gap-4" key={key}>
+            <dt className="text-muted">{label}</dt>
+            <dd className="font-medium">{formatCount(counts[key])}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className="flex flex-col gap-2">
+        <ProgressBar
+          label="한 챕터의 글자 수"
+          ratio={Math.min(1, counts.characters / MAX_CHARACTERS)}
+        />
+        <p className="text-muted text-status">한 챕터는 25만 자까지입니다</p>
+      </div>
+    </>
   );
 }

@@ -26,16 +26,26 @@ export interface FindProps extends PanelProps {
 }
 
 /** 찾기(docs/SCREENS.md §9.8). */
-export function Find({ open, ...props }: FindProps) {
-  return open ? <FindPanel {...props} /> : null;
+export function Find({ open, editor, projectId, onClose }: FindProps) {
+  return (
+    <SidePanel
+      onClose={onClose}
+      onFocusManuscript={() => editor?.commands.focus(null, { scrollIntoView: false })}
+      open={open}
+      title="찾기"
+    >
+      <Search editor={editor} projectId={projectId} />
+    </SidePanel>
+  );
 }
 
-function FindPanel({ editor, projectId, onClose }: Omit<FindProps, "open">) {
+function Search({ editor, projectId }: Pick<FindProps, "editor" | "projectId">) {
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const found = useEditorState({
     editor,
-    selector: ({ editor: current }) => (current === null ? null : foundOf(current)),
+    // 받은 `editor` 는 다음에 글이 바뀔 때까지 앞 챕터의 것일 수 있다.
+    selector: () => (editor === null ? null : foundOf(editor)),
     equalityFn: Object.is,
   });
 
@@ -62,11 +72,7 @@ function FindPanel({ editor, projectId, onClose }: Omit<FindProps, "open">) {
   };
 
   return (
-    <SidePanel
-      onClose={onClose}
-      onFocusManuscript={() => editor?.commands.focus(null, { scrollIntoView: false })}
-      title="찾기"
-    >
+    <>
       <TextField
         autoComplete="off"
         label="찾는 말"
@@ -101,7 +107,7 @@ function FindPanel({ editor, projectId, onClose }: Omit<FindProps, "open">) {
         </>
       )}
       <p className="text-muted text-status">지금 챕터의 본문과 모든 챕터의 제목에서 찾습니다</p>
-    </SidePanel>
+    </>
   );
 }
 

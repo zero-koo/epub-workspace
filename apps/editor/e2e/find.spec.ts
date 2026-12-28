@@ -8,6 +8,7 @@ import type { Author } from "./support/authors.js";
 import { paragraphs, type SeededChapter, seedBook } from "./support/books.js";
 import { browserConvex } from "./support/browserConvex.js";
 import { seedImage } from "./support/images.js";
+import { controlNetwork } from "./support/network.js";
 import { test } from "./support/test.js";
 import { atEachWidth } from "./support/widths.js";
 
@@ -16,6 +17,8 @@ const MANY = 1000;
 const SHOWN = 50;
 const LONGEST = 250_000;
 const PARAGRAPH = 1000;
+/** 입력에서 화면까지의 예산(docs/REQUIREMENTS.md §8). */
+const TYPING_BUDGET = 50;
 
 const manuscript = (page: Page): Locator => page.getByRole("textbox", { name: "원고" });
 const panel = (page: Page, name: "찾기" | "통계"): Locator => page.getByRole("region", { name });
@@ -42,6 +45,42 @@ async function openBook(page: Page, author: Author, chapters: SeededChapter[], i
 /** 앱은 브라우저의 이름으로 Mac 을 가린다. Playwright 의 webkit 은 어디서나 Mac 이라고 한다. */
 const findShortcut = (browserName: string) =>
   browserName === "webkit" ? "Meta+KeyF" : "Control+KeyF";
+
+/** 입력기로 친다. 묶음마다 마지막 글자로 조합을 끝낸다. */
+async function compose(page: Page, words: string[][]): Promise<void> {
+  const ime = await page.context().newCDPSession(page);
+  for (const steps of words) {
+    for (const text of steps) {
+      // biome-ignore lint/performance/noAwaitInLoops: 사람이 치는 차례다
+      await ime.send("Input.imeSetComposition", {
+        ...{ text, selectionStart: text.length, selectionEnd: text.length },
+      });
+    }
+    await ime.send("Input.insertText", { text: steps.at(-1) ?? "" });
+  }
+}
+
+/** 원고에 한 글자를 넣고 브라우저가 다음 일을 받을 때까지의 시간(ms). 여러 번 잰 가운데 값이다. */
+async function typingDelay(page: Page): Promise<number> {
+  await manuscript(page).focus();
+  return await page.evaluate(async () => {
+    const delays: number[] = [];
+    for (let key = 0; key < 15; key += 1) {
+      const { port1, port2 } = new MessageChannel();
+      const isFree = new Promise((resolve) => {
+        port1.onmessage = resolve;
+      });
+      const start = performance.now();
+      document.execCommand("insertText", false, "글");
+      port2.postMessage(null);
+      // biome-ignore lint/performance/noAwaitInLoops: 한 글자씩 친다
+      await isFree;
+      delays.push(performance.now() - start);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+    return delays.toSorted((a, b) => a - b)[7] ?? Number.POSITIVE_INFINITY;
+  });
+}
 
 /** 문단 예순 개 가운데 다섯째마다 찾을 말이 있다. */
 const twelveMatches = (): ChapterDoc => {
@@ -182,6 +221,66 @@ test("마우스 없이 찾고, 고치고, 다른 챕터를 연다", async ({ pag
   await expect(railButton(page, "통계")).toBeFocused();
 });
 
+test("긴 원고에서 닫아도 찾은 자리가 그대로 보인다", async ({ page, author, browserName }) => {
+  await openBook(page, author, [{ title: "1화", doc: twelveMatches() }]);
+  await manuscript(page).focus();
+  await page.keyboard.press(findShortcut(browserName));
+  await page.keyboard.type("봄밤");
+  await page.keyboard.press("Shift+Enter");
+  await expect(place(page)).toHaveText("12 / 12");
+  await page.keyboard.press("Escape");
+  await expect(manuscript(page)).toBeFocused();
+  await expect(manuscript(page).getByText("55번째 봄밤")).toBeInViewport({ ratio: 1 });
+});
+
+test("입력 칸에서 조합해 쳐도 첫 자리부터 본다", async ({ page, author, browserName }) => {
+  test.skip(browserName !== "chromium", "입력기를 흉내 내는 길이 chromium 에만 있다");
+  await openBook(page, author, [
+    { title: "1화", doc: paragraphs("봄밤 하나", "봄밤 둘", "봄밤 셋") },
+  ]);
+  await railButton(page, "검색").press("Enter");
+  await expect(field(page)).toBeFocused();
+  await compose(page, [
+    ["ㅂ", "보", "봄"],
+    ["ㅂ", "바", "밤"],
+  ]);
+  await expect(field(page)).toHaveValue("봄밤");
+  await expect(place(page)).toHaveText("1 / 3");
+});
+
+test("누른 버튼에 초점을 주지 않는 Safari 에서도 닫으면 그 버튼으로 돌아간다", async ({
+  page,
+  author,
+}) => {
+  await openBook(page, author, [{ title: "1화", doc: paragraphs("하나") }]);
+  await manuscript(page).focus();
+  await railButton(page, "통계").dispatchEvent("pointerdown");
+  await railButton(page, "통계").dispatchEvent("click");
+  await expect(panel(page, "통계")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(railButton(page, "통계")).toBeFocused();
+});
+
+test("다음 챕터의 본문이 오지 않은 동안 앞 챕터의 결과를 보이지 않는다", async ({
+  context,
+  page,
+  author,
+}) => {
+  const network = await controlNetwork(context);
+  await openBook(page, author, [
+    { title: "1화", doc: paragraphs("화요일의 화") },
+    { title: "2화", doc: paragraphs("화") },
+  ]);
+  await railButton(page, "검색").press("Enter");
+  await field(page).fill("화");
+  await expect(place(page)).toHaveText("1 / 2");
+  await network.cut();
+  await titles(page).nth(1).press("Enter");
+  await expect(inChapter(page)).toContainText("본문이 열리면 찾습니다.");
+  await network.restore();
+  await expect(place(page)).toHaveText("1 / 1", { timeout: 20_000 });
+});
+
 test("통계가 상태 줄과 같고, 쓰는 대로 바뀐다", async ({ page, author }) => {
   const { projectId, chapterIds } = await seedBook(author, { chapters: [{ title: "1화" }] });
   const [chapterId] = chapterIds;
@@ -214,18 +313,21 @@ test("통계가 상태 줄과 같고, 쓰는 대로 바뀐다", async ({ page, a
   await expect(page.getByRole("contentinfo")).toContainText("6자");
 });
 
-test("25만 자 챕터에서 찾기와 통계를 열어 두고 친다", async ({ page, author }) => {
+test("25만 자 챕터에서 통계와 찾기를 열어 두고 쳐도 입력이 밀리지 않는다", async ({
+  page,
+  author,
+}, testInfo) => {
   test.setTimeout(60_000);
   const line = "가나다 라마바사아 ".repeat(PARAGRAPH / 10);
   const [first, ...rest] = Array.from({ length: LONGEST / PARAGRAPH - 1 }, () => line);
   await openBook(page, author, [{ title: "1화", doc: paragraphs(first ?? line, ...rest) }]);
   const characters = LONGEST - PARAGRAPH;
+  const closed = await typingDelay(page);
+
   await railButton(page, "통계").press("Enter");
-  await expect(statOf(page, "글자 수(공백 포함)")).toHaveText(characters.toLocaleString("ko-KR"));
-  await manuscript(page).focus();
-  await page.keyboard.type("열글자를여기에쳐요");
+  const withStats = await typingDelay(page);
   await expect(statOf(page, "글자 수(공백 포함)")).toHaveText(
-    (characters + 9).toLocaleString("ko-KR"),
+    (characters + 30).toLocaleString("ko-KR"),
   );
 
   await railButton(page, "검색").press("Enter");
@@ -233,6 +335,14 @@ test("25만 자 챕터에서 찾기와 통계를 열어 두고 친다", async ({
   await expect(place(page)).toHaveText(/ \/ 24,900$/u);
   await field(page).press("Enter");
   await expect(current(page)).toBeInViewport({ ratio: 1 });
+  const withFind = await typingDelay(page);
+
+  testInfo.annotations.push({
+    type: "입력 지연(ms)",
+    description: JSON.stringify({ closed, withStats, withFind }),
+  });
+  expect(withStats).toBeLessThan(TYPING_BUDGET);
+  expect(withFind).toBeLessThan(TYPING_BUDGET);
 });
 
 test("찾기를 열어 둔 채 찾는 말을 조합해 쳐도 글자가 깨지지 않는다", async ({
@@ -246,19 +356,10 @@ test("찾기를 열어 둔 채 찾는 말을 조합해 쳐도 글자가 깨지�
   await field(page).fill("하");
   await expect(place(page)).toHaveText("찾는 말이 없습니다.");
   await manuscript(page).focus();
-  const ime = await page.context().newCDPSession(page);
-  for (const syllables of [
+  await compose(page, [
     ["ㅎ", "하", "한"],
     ["ㅎ", "하"],
-  ]) {
-    for (const text of syllables) {
-      // biome-ignore lint/performance/noAwaitInLoops: 사람이 치는 차례다
-      await ime.send("Input.imeSetComposition", {
-        ...{ text, selectionStart: text.length, selectionEnd: text.length },
-      });
-    }
-    await ime.send("Input.insertText", { text: syllables.at(-1) ?? "" });
-  }
+  ]);
   await expect(manuscript(page)).toHaveText("한하봄 그리고 봄");
   await expect(place(page)).toHaveText("1 / 1");
   await expect(current(page)).toHaveText("하");
@@ -312,7 +413,10 @@ test("폭 세 가지와 두 화면색에서 접근성 위반이 없고 가로로
   });
 });
 
-test("좁은 창에서는 서랍에서 찾기를 열고, 닫으면 원고로 간다", async ({ page, author }) => {
+test("좁은 창에서는 서랍에서 찾기를 열고, 닫으면 서랍을 연 버튼으로 간다", async ({
+  page,
+  author,
+}) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await openBook(page, author, [{ title: "1화", doc: twelveMatches() }]);
   await page.getByRole("button", { name: "챕터", exact: true }).press("Enter");
@@ -324,5 +428,5 @@ test("좁은 창에서는 서랍에서 찾기를 열고, 닫으면 원고로 간
   await expect(place(page)).toHaveText("12 / 12");
   await expect(current(page)).toBeInViewport({ ratio: 1 });
   await page.keyboard.press("Escape");
-  await expect(manuscript(page)).toBeFocused();
+  await expect(page.getByRole("button", { name: "챕터", exact: true })).toBeFocused();
 });

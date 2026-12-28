@@ -8,11 +8,14 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
+import type { Editor } from "@tiptap/core";
 import { ConvexError } from "convex/values";
-import { act } from "react";
+import { act, StrictMode, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Stats } from "../stats/index.js";
+import { createImageUrls } from "../writing/imageUrls.js";
+import { createManuscriptEditor } from "../writing/manuscriptEditor.js";
 import { Find } from "./index.js";
 
 const server = vi.hoisted(() => ({ latest: undefined as unknown }));
@@ -31,6 +34,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("scrollTo", vi.fn());
   HTMLElement.prototype.checkVisibility = () => true;
+  HTMLElement.prototype.scrollIntoView = vi.fn();
   document.body.innerHTML = "<button>연 버튼</button><div></div>";
   root = createRoot(document.querySelector("div")!);
 });
@@ -41,15 +45,32 @@ afterEach(async () => {
 
 const onClose = vi.fn();
 
-async function open(panel: "find" | "stats"): Promise<void> {
+let show: () => void;
+let setEditor: (editor: Editor | null) => void;
+
+async function open(panel: "find" | "stats", first: Editor | null = null): Promise<void> {
   const Panel = panel === "find" ? Find : Stats;
   const router = createRouter({
     routeTree: createRootRoute({
-      component: () => <Panel editor={null} onClose={onClose} open={true} projectId={projectId} />,
+      component: () => {
+        const [editor, set] = useState(first);
+        const [isOpen, setOpen] = useState(false);
+        setEditor = set;
+        show = () => setOpen(true);
+        return <Panel editor={editor} onClose={onClose} open={isOpen} projectId={projectId} />;
+      },
     }),
     history: createMemoryHistory({ initialEntries: ["/"] }),
   });
-  await settle(() => root.render(<RouterProvider router={router as never} />));
+  await settle(() =>
+    root.render(
+      // 개발 서버도 이렇게 그린다.
+      <StrictMode>
+        <RouterProvider router={router as never} />
+      </StrictMode>,
+    ),
+  );
+  await settle(() => show());
 }
 
 async function type(text: string): Promise<void> {
@@ -114,6 +135,24 @@ it("본문이 열리지 않았으면 찾기가 그렇다고 알린다", async ()
   await open("find");
   await type("화");
   expect(body()).toContain("본문이 열리면 찾습니다.");
+});
+
+it("챕터를 옮겨 본문이 닫히면 앞 챕터에서 찾은 것을 남기지 않는다", async () => {
+  server.latest = chapters(1);
+  const editor = createManuscriptEditor(
+    {
+      type: "doc",
+      content: [{ type: "paragraph", content: [{ type: "text", text: "화요일의 화" }] }],
+    },
+    createImageUrls(() => Promise.resolve([])),
+  );
+  await open("find", editor);
+  await type("화");
+  expect(document.querySelector("[role=status]")?.textContent).toBe("1 / 2");
+  editor.destroy();
+  await settle(() => setEditor(null));
+  expect(body()).toContain("본문이 열리면 찾습니다.");
+  expect(body()).not.toContain("1 / 2");
 });
 
 it("본문이 열리지 않았으면 통계가 그렇다고 알린다", async () => {

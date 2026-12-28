@@ -36,12 +36,9 @@ export function foldText(original: string): FoldedText {
   return { text: folded, sources };
 }
 
-/** `query` 가 나오는 원래 글의 자리. 서로 겹치지 않는다. `query` 는 `foldText` 로 맞춘 글이다. */
+/** `query` 가 나오는 원래 글의 자리. 서로 겹치지 않는다. `query` 는 `foldText` 로 맞춘 비지 않은 글이다. */
 export function rangesOf({ text, sources }: FoldedText, query: string): Range[] {
   const ranges: Range[] = [];
-  if (query === "") {
-    return ranges;
-  }
   let at = text.indexOf(query);
   while (at !== -1) {
     const end = at + query.length;

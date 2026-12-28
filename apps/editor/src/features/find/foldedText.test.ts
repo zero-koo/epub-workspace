@@ -39,10 +39,6 @@ describe("원래 글에서 찾은 자리", () => {
     ]);
   });
 
-  it("찾는 말이 비면 찾지 않는다", () => {
-    expect(rangesOf(foldText("글"), "")).toEqual([]);
-  });
-
   it("어떤 글 사이에 두어도 말을 찾고, 찾은 자리의 글은 찾는 말과 같다", async () => {
     const around = string({ unit: "binary", maxLength: 12 });
     const word = constantFrom("한글", nfd("한글"), "Epub", "é끝");

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import type { ChapterDoc } from "@epub/chapter";
 import type { Editor } from "@tiptap/core";
+import { array, assert, constantFrom, nat, property, record } from "fast-check";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createImageUrls } from "../writing/imageUrls.js";
 import { createManuscriptEditor, replaceDoc } from "../writing/manuscriptEditor.js";
@@ -142,6 +143,70 @@ it("찾는 말을 고쳐도 보던 자리에서 이어 찾는다", () => {
   stepTo(editor, 1);
   searchFor(editor, "한낮");
   expect(place()).toBe("2 / 2");
+});
+
+it("한글을 조합하는 동안 찾는 말이 잠깐 맞지 않아도 첫 자리를 건너뛰지 않는다", () => {
+  open(paragraphs("봄밤 하나", "멀리 보다", "봄밤 셋"));
+  for (const query of ["ㅂ", "보", "봄", "봄ㅂ", "봄바", "봄밤"]) {
+    searchFor(editor, query);
+    showCurrent(editor);
+  }
+  expect(place()).toBe("1 / 2");
+  searchFor(editor, "");
+  searchFor(editor, "봄밤");
+  expect(place()).toBe("1 / 2");
+});
+
+it("작가가 커서를 옮기면 다음에 찾는 말은 거기부터 찾는다", () => {
+  open(paragraphs("한밤", "한낮", "한밤", "한낮"));
+  searchFor(editor, "한");
+  showCurrent(editor);
+  editor.commands.setTextSelection(9);
+  expect(place()).toBe("1 / 4");
+  searchFor(editor, "한밤");
+  expect(place()).toBe("2 / 2");
+});
+
+it("찾은 것이 없는 동안 앞에 글이 늘어도 커서부터 찾는다", () => {
+  open(paragraphs("처음", "끝"));
+  editor.commands.setTextSelection(5);
+  searchFor(editor, "하나");
+  const { tr } = editor.state;
+  editor.view.dispatch(tr.insertText(" 하나 하나", 6).insertText("하나 다음에 길게 들어온 글 ", 1));
+  expect(place()).toBe("2 / 3");
+});
+
+it("글을 어떻게 고쳐도 표시가 찾은 자리와 같다", async () => {
+  const text = array(constantFrom("하", "나", "하나", " "), { maxLength: 6 }).map((parts) =>
+    parts.join(""),
+  );
+  const edit = record({ at: nat(), length: nat(8), text });
+  await assert(
+    property(array(text, { minLength: 1, maxLength: 4 }), array(edit), (written, edits) => {
+      open(paragraphs(...written.map((part) => `${part}.`)));
+      try {
+        searchFor(editor, "하나");
+        for (const { at, length, text: added } of edits) {
+          const { size } = editor.state.doc.content;
+          const from = 1 + (at % (size - 1));
+          const to = Math.min(from + length, size - 1);
+          editor.view.dispatch(editor.state.tr.insertText(added, from, Math.max(from, to)));
+          stepTo(editor, 1);
+          const { matches, current, marks } = foundOf(editor);
+          const marked = marks.find().map(({ from: start, to: end, spec }) => ({
+            ...{ from: start, to: end, isCurrent: spec.isCurrent },
+          }));
+          marked.sort((a, b) => a.from - b.from);
+          expect(marked).toEqual(
+            matches.map((match, index) => ({ ...match, isCurrent: index === current })),
+          );
+          expect(matches.map(textOf)).toEqual(matches.map(() => "하나"));
+        }
+      } finally {
+        editor.destroy();
+      }
+    }),
+  );
 });
 
 it("글을 고치면 다시 찾고 보던 자리를 지킨다", () => {
