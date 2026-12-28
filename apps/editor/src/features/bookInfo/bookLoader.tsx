@@ -1,7 +1,7 @@
 import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import { CatchBoundary, type ErrorComponentProps } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
 import { errorCode, errorMessage } from "../../lib/messages.js";
 import { Banner } from "../../ui/banner.js";
 import { Button } from "../../ui/button.js";
@@ -60,7 +60,8 @@ function LoadedBook({
   const project = useKeptQuery(api.projects.get, { projectId });
   const importId = useKeptQuery(api.imports.ofProject, { projectId });
 
-  useEffect(() => {
+  // 이미 받은 책이면 서랍이 초점 자리를 고르기 전에 칸이 있어야 한다.
+  useLayoutEffect(() => {
     if (project !== undefined && form === null) {
       onStart(project);
     }
