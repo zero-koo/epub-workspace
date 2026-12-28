@@ -36,6 +36,9 @@ const NOTHING: Found = {
   marks: DecorationSet.empty,
 };
 
+/** 원고에 표시하는 수. 2만 개를 넘게 표시하면 브라우저가 그리느라 입력이 밀린다. 센 수는 줄이지 않는다. */
+export const MAX_MARKS = 2000;
+
 const FOUND = "bg-found";
 /** 색만으로 알리지 않게 밑줄을 함께 둔다. 막대에 붙어 멈추지 않게 위아래를 띄운다. */
 const FOUND_CURRENT =
@@ -107,14 +110,17 @@ function step(doc: Node, before: Found, by: 1 | -1): Found {
       };
 }
 
-/** 달라진 표시만 바꾼다. 모두 새로 만들면 긴 챕터에서 글자를 칠 때마다 입력이 늦는다. */
+/** 지금 자리에 가까운 것을 표시하고, 달라진 표시만 바꾼다. 모두 새로 만들면 긴 챕터에서 글자를 칠 때마다 입력이 늦는다. */
 function remark(
   doc: Node,
   marks: DecorationSet,
   { matches, current }: Pick<Found, "matches" | "current">,
 ): DecorationSet {
+  const first = Math.max(0, Math.min(current - MAX_MARKS / 2, matches.length - MAX_MARKS));
   const missing = new Map(
-    matches.map(({ from, to }, index) => [from, { from, to, isCurrent: index === current }]),
+    matches
+      .slice(first, first + MAX_MARKS)
+      .map(({ from, to }, index) => [from, { from, to, isCurrent: first + index === current }]),
   );
   const stale = marks.find().filter(({ from, to, spec }) => {
     const wanted = missing.get(from);

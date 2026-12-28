@@ -5,7 +5,7 @@ import { array, assert, constantFrom, nat, property, record } from "fast-check";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createImageUrls } from "../writing/imageUrls.js";
 import { createManuscriptEditor, replaceDoc } from "../writing/manuscriptEditor.js";
-import { clearSearch, foundOf, searchFor, showCurrent, stepTo } from "./extensions.js";
+import { clearSearch, foundOf, MAX_MARKS, searchFor, showCurrent, stepTo } from "./extensions.js";
 
 const images = createImageUrls(() => Promise.resolve([]));
 const scrollIntoView = vi.fn();
@@ -217,6 +217,21 @@ it("글을 고치면 다시 찾고 보던 자리를 지킨다", () => {
   expect(place()).toBe("3 / 4");
   replaceDoc(editor, paragraphs("둘"));
   expect(place()).toBe("0 / 0");
+});
+
+it("찾은 것이 아주 많으면 모두 세고, 지금 자리의 둘레만 표시한다", () => {
+  const count = MAX_MARKS * 2;
+  open(paragraphs("하 ".repeat(count)));
+  searchFor(editor, "하");
+  expect(place()).toBe(`1 / ${count}`);
+  const marked = () => editor.view.dom.querySelectorAll(".bg-found, .bg-found-current");
+  expect(marked()).toHaveLength(MAX_MARKS);
+  expect(marked()[0]?.className).toContain("bg-found-current");
+
+  stepTo(editor, -1);
+  expect(place()).toBe(`${count} / ${count}`);
+  expect(marked()).toHaveLength(MAX_MARKS);
+  expect(marked()[MAX_MARKS - 1]?.className).toContain("bg-found-current");
 });
 
 it("찾은 것이 없거나 찾는 말이 비면 옮기지 않는다", () => {
