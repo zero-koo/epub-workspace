@@ -5,6 +5,7 @@ import { books, close, FakeConvex, settle, show } from "./fakeConvex.js";
 import { Library } from "./index.js";
 
 vi.mock("../account/index.js", () => ({ AccountMenu: () => null }));
+vi.mock("../recovery/index.js", () => ({ UnsavedNotice: () => null }));
 
 const MINUTE = 60 * 1000;
 
