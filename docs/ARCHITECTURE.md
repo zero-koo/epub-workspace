@@ -713,7 +713,7 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 ### 9.1 저장 수명주기
 
 ```text
-ProseMirror 변경 → 로컬 대기 문서 → 디바운스 800 ms 또는 마지막 저장 후 8 s 마감
+ProseMirror 변경 → 로컬 대기 문서 → 디바운스 800 ms 또는 보내지 않은 첫 변경 후 8 s 마감
                                           ↓
                        chapter.save({ chapterId, doc, baseVersion })
                                           ↓ mutation 하나
