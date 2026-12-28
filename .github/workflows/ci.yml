@@ -90,9 +90,13 @@ jobs:
         run: pnpm -r ${{ matrix.packages }} run test
 
   browser:
-    name: 브라우저
+    name: 브라우저 (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     # 버전은 @playwright/test 와 같아야 한다. 그 버전의 브라우저가 들어 있다.
     container: mcr.microsoft.com/playwright:v1.66.1-noble
 
@@ -109,13 +113,13 @@ jobs:
           path: apps/editor/.convex/downloads
           key: convex-backend-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/editor/e2e/support/stack/convexBinary.ts') }}
 
-      # 새 앱도 `test:browser` 를 두면 저절로 여기 들어온다.
+      # 새 앱도 `test:browser` 를 두면 저절로 여기 들어온다. 앱마다 셋으로 나누므로 세 조각을 더하면 모든 앱의 테스트가 한 번씩 돈다.
       - name: 브라우저 테스트
-        run: pnpm -r run test:browser
+        run: pnpm -r run test:browser --shard=${{ matrix.shard }}/3
 
       - uses: actions/upload-artifact@v7
         if: ${{ failure() }}
         with:
-          name: 브라우저 테스트의 기록
+          name: 브라우저 테스트의 기록 ${{ matrix.shard }}
           path: apps/*/test-results/
           retention-days: 7

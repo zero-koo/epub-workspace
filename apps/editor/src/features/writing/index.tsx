@@ -91,6 +91,7 @@ export function Writing({ projectId, chapterId, at }: WritingProps) {
                 chapterId={chapterId}
                 key={chapterId}
                 language={project?.language}
+                onOpenImages={() => setWindow({ kind: "images" })}
                 onRetry={retry}
                 title={chapters?.find(({ _id }) => _id === chapterId)?.title ?? null}
                 view={view}

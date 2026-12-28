@@ -1,0 +1,32 @@
+/* 고른 글과 각주의 모양(docs/SCREENS.md §9.2, §9.3). 나머지 원고는 `features/writing/manuscript.css` 다. */
+
+.manuscript .selected-text {
+  background: var(--color-selected);
+}
+
+.manuscript sup[data-footnote] {
+  cursor: pointer;
+}
+
+.manuscript aside[data-footnote-block] {
+  position: relative;
+  padding-left: 2.5rem;
+}
+
+.manuscript .footnote-number {
+  position: absolute;
+  top: 0.5rem;
+  left: 0;
+  min-width: 2rem;
+  max-width: 2.25rem;
+  overflow: hidden;
+  color: var(--color-muted);
+  text-align: left;
+  text-decoration: underline;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.manuscript .footnote-number:hover {
+  color: var(--color-text);
+}
