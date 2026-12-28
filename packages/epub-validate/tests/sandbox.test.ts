@@ -54,7 +54,6 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
-  await fake.clear();
   await rm(folder, { recursive: true, force: true });
 });
 
