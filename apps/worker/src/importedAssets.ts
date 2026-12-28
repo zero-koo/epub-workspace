@@ -2,17 +2,22 @@
 /** 책의 이미지와 폰트를 올려 에셋으로 만든다(docs/ARCHITECTURE.md §7.2). */
 
 import { once } from "node:events";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import type { Book, NonEmpty } from "@epub/epub";
 import type { FunctionArgs } from "convex/server";
 import { isNonEmpty } from "./importedChapters.js";
-import { api, type Job } from "./job.js";
+import { api, type Job, runTogether } from "./job.js";
 import type { SanitizeSvg } from "./svgSanitizer.js";
 
 /** 백엔드가 한 번에 받는 수. */
 const BATCH_FILES = 50;
 /** 정화한 SVG 를 쌓아 두는 양을 묶는다. */
 const BATCH_BYTES = 20_000_000;
+/** 하나에 2초가 넘게 걸려 하나씩 올리면 이미지 500장이 작업의 시간에 들지 않는다(docs/ARCHITECTURE.md §7.2). */
+const UPLOADS_AT_ONCE = 20;
+const TOO_MANY_REQUESTS = 429;
+const BUSY_PAUSE_MS = 1000;
 
 type UploadKind = FunctionArgs<typeof api.importJob.requestAssetUploads>["uploads"][number]["kind"];
 
@@ -141,47 +146,64 @@ async function storeBatch(
       byteSize: bytes.length,
     })),
   });
-  const sent: { path: string; fileId: Id<"files"> }[] = [];
-  for (const [index, upload] of batch.entries()) {
+  const sent = batch.flatMap((upload, index) => {
     const answer = answers[index];
-    if (answer && !("error" in answer)) {
-      // biome-ignore lint/performance/noAwaitInLoops: 하나씩 올린다
-      await put(answer.uploadUrl, upload, job.signal, timeoutMs);
-      sent.push({ path: upload.path, fileId: answer.fileId });
-    }
-  }
+    return answer && !("error" in answer) ? [{ upload, ...answer }] : [];
+  });
   if (sent.length === 0) {
     return [];
   }
+  const waiting = sent.values();
+  const uploadWaiting = async (signal: AbortSignal) => {
+    for (const { upload, uploadUrl } of waiting) {
+      // biome-ignore lint/performance/noAwaitInLoops: 함께 올리는 수를 묶는다
+      await put(uploadUrl, upload, signal, timeoutMs);
+    }
+  };
+  await runTogether(
+    job.signal,
+    Array.from({ length: UPLOADS_AT_ONCE }, () => uploadWaiting),
+  );
   const registered = await job.action(api.importJob.registerAssets, {
     fileIds: sent.map(({ fileId }) => fileId),
   });
-  return sent.flatMap(({ path }, index): [string, Id<"assets">][] => {
+  return sent.flatMap(({ upload }, index): [string, Id<"assets">][] => {
     const answer = registered[index];
-    return answer && "assetId" in answer ? [[path, answer.assetId]] : [];
+    return answer && "assetId" in answer ? [[upload.path, answer.assetId]] : [];
   });
 }
 
-/** 올라갔는지는 답이 아니라 등록이 가린다. 답만 잃은 올리기를 다시 하면 거절된다. */
+/**
+ * 올라갔는지는 답이 아니라 등록이 가린다. 답만 잃은 올리기를 다시 하면 거절된다. 계정의 요청 한도에 걸린 것은 이미지의
+ * 잘못이 아니라서 제한 시간까지 다시 올린다.
+ */
 async function put(
   url: string,
   { contentType, bytes }: Upload,
-  jobSignal: AbortSignal,
+  signal: AbortSignal,
   timeoutMs: number,
 ): Promise<void> {
   const timeout = AbortSignal.timeout(timeoutMs);
-  try {
-    const { body } = await fetch(url, {
+  const either = AbortSignal.any([signal, timeout]);
+  const send = async () => {
+    const { body, status } = await fetch(url, {
       method: "PUT",
       headers: { "content-type": contentType },
       body: bytes as Uint8Array<ArrayBuffer>,
-      signal: AbortSignal.any([jobSignal, timeout]),
+      signal: either,
       redirect: "error",
     });
     await body?.cancel();
+    return status;
+  };
+  try {
+    // biome-ignore lint/performance/noAwaitInLoops: 한도가 풀리기를 기다린다
+    while ((await send()) === TOO_MANY_REQUESTS) {
+      await sleep(BUSY_PAUSE_MS, undefined, { signal: either });
+    }
   } catch {
     // 멈춘 Blob 을 파일마다 기다리지 않는다.
-    jobSignal.throwIfAborted();
+    signal.throwIfAborted();
     timeout.throwIfAborted();
   }
 }

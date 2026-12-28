@@ -1,8 +1,8 @@
 /** 실제 epubcheck 로 확인하는 내보내기. */
 
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
-import { type Book, type BookTocEntry, parseEpub } from "@epub/epub";
-import { comparable } from "@epub/fixtures/src/comparable.js";
+import { type BookTocEntry, parseEpub } from "@epub/epub";
+import { comparable, inExportOrder } from "@epub/fixtures/src/comparable.js";
 import { READABLE, sanitized } from "@epub/fixtures/tests/bookFiles.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { saveBook } from "./saveBook.js";
@@ -16,22 +16,6 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
-
-/** 내보내기는 본문에 보이는 순서로 에셋을 담고, 어디에도 보이지 않는 이미지는 담지 않는다. */
-function inExportOrder(book: Book): Book {
-  const shown = JSON.stringify(book.chapters.map(({ doc }) => doc)).matchAll(
-    /"src":(?<src>"(?:[^"\\]|\\.)*")/gu,
-  );
-  const order = [
-    ...(book.coverId === undefined ? [] : [book.coverId]),
-    ...[...shown].map(({ groups }) => JSON.parse(groups!.src!) as string),
-    ...book.assets.filter(({ mediaType }) => mediaType.startsWith("font/")).map(({ id }) => id),
-  ];
-  return {
-    ...book,
-    assets: [...new Set(order)].map((id) => book.assets.find((asset) => asset.id === id)!),
-  };
-}
 
 const outline = (toc: readonly BookTocEntry[] = []): string =>
   toc

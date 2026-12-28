@@ -230,7 +230,7 @@
 |---|---|---|
 | Phase 1 — Convex 기반 | Convex 백엔드 패키지와 옛 뼈대 정리, 소유자 확인, 프로젝트·챕터 저장과 버전, 파일 수명주기(예약, 등록, 서명 주소, 지우기), 고아 이미지, 감사 로그, 휴지통과 영구 삭제, 로그인 배선. 화면 없음. | 완료(2026-12-26). 운영에 배포했고, 아래 종료 조건을 모두 확인했다. |
 | Phase 2 — EPUB 모듈 | `chapter-codec`, `xml-adapter` 둘, `chapter-migrations`, `epub-parse`/`opf-reader`/`nav-reader`, `epub-build`/`opf-writer`/`nav-writer`/`epub-zip`, `epub-validate`. `validateShape`(문서 크기 상한 포함)를 챕터 저장에 연결한다. 왕복·정규화 법칙·플랫폼 일치·보안 회귀 테스트와 합성 픽스처 생성기. 순수 모듈이라 Phase 1 을 기다리지 않는다. | 완료(2026-12-26). 티켓 epub-workspace#19~#29 를 모두 머지했다. 보안 회귀 가운데 악성 SVG 는 정화와 함께 Phase 3 에서 한다. |
-| Phase 3 — 가져오기·내보내기와 정리 | 작업 토큰과 마감, Vercel 작업자, `import.*`, `export.*`, SVG 정화(파일 밖을 가리키는 주소와 겹친 `id` 까지)와 악성 SVG 픽스처 둘(`docs/ARCHITECTURE.md` §12.2), epubcheck 를 Vercel Sandbox 에서 돌리는 러너(ADR-0025)와 검증 한도·캐시 연결(카운터와 캐시 자체는 Phase 1 에서 만들었다, epub-workspace#8), 내보낸 EPUB 최근 5개 보관, `chapter-ops`(순서 바꾸기, 복원), 사용량 한도 집행, 자동 저장 보존과 나머지 정리 작업, 관측(`docs/ARCHITECTURE.md` §13). 가져온 책의 중첩 목차(`Book.toc`)를 저장하고, 초안 챕터를 빼거나 챕터를 지우거나 옮길 때 목차의 챕터 번호를 맞춘다(`docs/ARCHITECTURE.md` §5.1). 작업자가 에셋을 열 때의 시간 제한. 가져온 이미지의 크기나 제목 같은 필드가 상한(§7.2)을 넘을 때의 처리. | 시작 전. |
+| Phase 3 — 가져오기·내보내기와 정리 | 작업 토큰과 마감, Vercel 작업자, `import.*`, `export.*`, SVG 정화(파일 밖을 가리키는 주소와 겹친 `id` 까지)와 악성 SVG 픽스처 둘(`docs/ARCHITECTURE.md` §12.2), epubcheck 를 Vercel Sandbox 에서 돌리는 러너(ADR-0025)와 검증 한도·캐시 연결(카운터와 캐시 자체는 Phase 1 에서 만들었다, epub-workspace#8), 내보낸 EPUB 최근 5개 보관, `chapter-ops`(순서 바꾸기, 복원), 사용량 한도 집행, 자동 저장 보존과 나머지 정리 작업, 관측(`docs/ARCHITECTURE.md` §13). 가져온 책의 중첩 목차(`Book.toc`)를 저장하고, 초안 챕터를 빼거나 챕터를 지우거나 옮길 때 목차의 챕터 번호를 맞춘다(`docs/ARCHITECTURE.md` §5.1). 작업자가 에셋을 열 때의 시간 제한. 가져온 이미지의 크기나 제목 같은 필드가 상한(§7.2)을 넘을 때의 처리. | 완료(2026-12-28). 운영에 배포했고, 개발 배포에서 가져오기와 내보내기를 확인했다(ADR-0021 「실제 배포에서 확인한 것」). 확인하지 못한 것은 아래에 있다. |
 | Phase 4 — 프론트엔드 | `apps/editor`. 화면은 `docs/SCREENS.md` 를 따른다. 로그인, 서재와 휴지통, 편집기 화면, 챕터 사이드바, 미리보기 출처, 책 정보·내보내기, 가져오기 진행과 보고서, 버전 기록, 이미지, 찾기, IndexedDB 복구. 여기에 필요한 백엔드 함수 넷(`imports.list`, `imports.ofProject`, `assets.list`, `editorEvents.record`), `chapters.create` 와 `chapters.saveManual` 의 새 인자, 편집기 카운터. Playwright·시각 회귀·접근성·성능 게이트. | 시작 전. |
 
 Phase 1 이 끝났다고 말하려면 다음이 참이어야 한다.
@@ -241,6 +241,15 @@ Phase 1 이 끝났다고 말하려면 다음이 참이어야 한다.
 - 실제 dev 배포에서 1 000 000바이트 본문이 저장되고, 약 80 MB 파일이 서명된 주소로 올라가고 끝까지 내려오며 만료된 주소는 거절된다. 결과는 ADR-0020 의 「실제 저장소에서 확인한 것」에 있다.
 - 프로덕션 배포에서 두 작가가 서로의 프로젝트를 볼 수 없다.
 - `phase-1-complete` 태그가 있다.
+
+Phase 3 에서 확인하지 못한 것은 다음과 같다.
+
+- **운영에서 책 한 권을 끝까지 가져오고 내보내는 것.** 운영에는 데이터를 만들지 않았다. 운영의 작업자와 Convex 가 같은 커밋이고, 작업자에 환경 변수 셋이 있고, 비밀이 없거나 틀린 요청을 401 로 거절하는 것만 봤다. Convex 쪽 `WORKER_URL` 과 `WORKER_SECRET` 이 작업자와 맞는지는 첫 가져오기에서 드러난다. 맞지 않으면 `worker-not-configured` 나 `worker-unreachable` 로 끝난다.
+- 본문까지 상한 가까이 채운 가져오기 둘이 한 인스턴스에서 겹치는 것(`docs/ARCHITECTURE.md` §14 D23).
+- 이미지가 500장을 넘는 책의 시간, SVG 50개를 한 번에 등록하는 시간, 같은 파일의 등록이 클라우드에서 겹치는 것. Blob 고급 작업의 월 한도를 아끼려고 돌리지 않았다.
+- 이미지가 많은 가져오기가 여럿 겹쳐 Blob 의 분당 고급 작업 한도(Hobby 1 500번)에 닿는 것. 429 로 답하면 다시 올리는 것은 테스트로만 봤다.
+- Vercel Pro 에서의 시간과 메모리.
+- 시간은 모두 한 번씩 쟀다. p95 는 재지 않았다.
 
 ---
 
