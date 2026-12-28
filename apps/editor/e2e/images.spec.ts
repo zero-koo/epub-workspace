@@ -1,9 +1,10 @@
-import type { Buffer } from "node:buffer";
+import { Buffer } from "node:buffer";
 import process from "node:process";
 import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import type { ChapterDoc } from "@epub/chapter";
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page, type Route } from "@playwright/test";
+import { PREVIEW_ORIGINS } from "../csp.js";
 import { expectAccessible } from "./support/accessibility.js";
 import type { Author } from "./support/authors.js";
 import { paragraphs, seedBook } from "./support/books.js";
@@ -23,6 +24,14 @@ interface TestFile {
   buffer: Buffer;
 }
 const file = (name: string, mimeType = "image/png"): TestFile => ({ name, mimeType, buffer: PNG });
+
+/** 나란히 올리는 가운데 끊을 한 장. 어느 것이 먼저 도착할지 모르므로 형식으로 가려 낸다. */
+const CUT: TestFile = {
+  name: "끊긴 것.gif",
+  mimeType: "image/gif",
+  buffer: Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64"),
+};
+const isCutFile = (route: Route) => route.request().headers()["content-type"] === CUT.mimeType;
 
 const image = (src: string, alt = "") => ({ type: "image", attrs: { src, alt } }) as const;
 const manuscript = (page: Page) => page.getByRole("textbox", { name: "원고" });
@@ -267,20 +276,22 @@ test("거절된 한 장만 까닭이 남고, 다시 시도는 실패한 것만 �
   const { chapterId } = await openChapter(page, author);
   await stopMotion(page);
   let puts = 0;
+  let isFirstTry = true;
   await page.route(PUTS, async (route) => {
     puts += 1;
-    await (puts === 1 ? route.abort() : route.continue());
+    const cut = isFirstTry && isCutFile(route);
+    await (cut ? route.abort() : route.continue());
   });
   const text = manuscript(page);
   await give(text.getByText("하나"), "drop", [
-    file("끊긴 것.png"),
+    CUT,
     file("이름만 사진.jpg", "image/jpeg"),
     file("멀쩡한 것.png"),
     file("문서.pdf", "application/pdf"),
   ]);
   await expect(pictures(page)).toHaveCount(1);
   await expect(alerts(page)).toHaveText([
-    /끊긴 것\.png.*다 올라가지 않았습니다/u,
+    /끊긴 것\.gif.*다 올라가지 않았습니다/u,
     /이름만 사진\.jpg.*형식이 다릅니다/u,
     /문서\.pdf.*쓸 수 없는 형식/u,
   ]);
@@ -288,6 +299,7 @@ test("거절된 한 장만 까닭이 남고, 다시 시도는 실패한 것만 �
   await expectFits(page);
 
   // 다시 해도 같은 것에는 「다시 시도」가 없다.
+  isFirstTry = false;
   await text.getByRole("button", { name: "다시 시도" }).press("Enter");
   await expect(pictures(page)).toHaveCount(2);
   expect(puts).toBe(4);
@@ -356,7 +368,10 @@ test("마우스 없이 서랍에서 넣고, 이미지를 골라 설명과 굵은
     ]);
 });
 
-test("주소가 죽으면 새 주소를 한 번 받아 다시 보인다", async ({ page, author }) => {
+test("주소가 죽으면 새 주소를 한 번 받아 원고와 미리보기에 다시 보인다", async ({
+  page,
+  author,
+}) => {
   await page.clock.install();
   const { projectId, chapterIds } = await seedBook(author, {
     chapters: [{ title: "1화" }, { title: "2화", doc: paragraphs("다른 챕터") }],
@@ -368,6 +383,20 @@ test("주소가 죽으면 새 주소를 한 번 받아 다시 보인다", async 
     doc: JSON.stringify({ type: "doc", content: [image(assetId)] }),
     baseVersion: 1,
   });
+  // 진짜 미리보기 사이트는 `preview.spec.ts` 가 본다. 여기서는 받은 글을 그리고 죽은 이미지를 알리기만 한다.
+  await page.route(
+    `${PREVIEW_ORIGINS.development}/**`,
+    async (route) =>
+      await route.fulfill({
+        contentType: "text/html; charset=utf-8",
+        body: `<body><script>
+          addEventListener("message", ({ data }) => { document.body.innerHTML = data.xhtml; });
+          addEventListener("error", ({ target }) =>
+            parent.postMessage({ type: "image-error", src: target.getAttribute("src") }, "*"), true);
+          parent.postMessage({ type: "ready" }, "*");
+        </script></body>`,
+      }),
+  );
   // 처음 받은 주소를 죽은 것으로 한다. 한 번 그린 이미지는 WebKit 이 주소를 묻지 않고 다시 그려 죽었는지 모른다.
   const asked: string[] = [];
   let dead: string | null = null;
@@ -390,9 +419,13 @@ test("주소가 죽으면 새 주소를 한 번 받아 다시 보인다", async 
     }, `/books/${projectId}/chapters/${id}`);
   await move(otherId);
   await expect(manuscript(page).getByText("다른 챕터")).toBeVisible();
+  await page.getByRole("button", { name: "미리보기", exact: true }).press("Enter");
+  const previewed = page.frameLocator("iframe[title=미리보기]");
+  await expect(previewed.getByText("다른 챕터")).toBeVisible();
   asked.length = 0;
   await move(chapterId);
   await expect.poll(() => isLoaded(pictures(page))).toBe(true);
+  await expect.poll(() => isLoaded(previewed.locator("img"))).toBe(true);
   await expect(pictures(page)).not.toHaveAttribute("src", String(dead));
   expect(new Set(asked).size).toBe(2);
 });
@@ -428,22 +461,18 @@ test("서랍에서도 한 장이 거절되면 나머지는 올라가고 까닭�
   await openChapter(page, author);
   await page.getByRole("button", { name: "이미지", exact: true }).press("Enter");
   await stopMotion(page);
-  let isCut = true;
+  let isFirstTry = true;
   await page.route(PUTS, async (route) => {
-    const cut = isCut;
-    isCut = false;
+    const cut = isFirstTry && isCutFile(route);
     await (cut ? route.abort() : route.continue());
   });
   const input = drawer(page).locator("input[type=file]");
-  await input.setInputFiles([
-    file("끊긴 것.png"),
-    file("멀쩡한 것.png"),
-    file("이름만 사진.jpg", "image/jpeg"),
-  ]);
+  await input.setInputFiles([CUT, file("멀쩡한 것.png"), file("이름만 사진.jpg", "image/jpeg")]);
   const uploads = drawer(page).getByRole("region", { name: "올리는 이미지" });
   await expect(uploads.getByRole("listitem")).toHaveCount(2);
   await expect(uploads.getByRole("alert")).toHaveText([/다 올라가지/u, /형식이 다릅니다/u]);
   await expectFits(page);
+  isFirstTry = false;
   await uploads.getByRole("button", { name: "다시 시도" }).press("Enter");
   await expect(uploads.getByRole("listitem")).toHaveCount(1);
   await expect(drawer(page).getByRole("button", { name: "올리기" })).toBeFocused();
