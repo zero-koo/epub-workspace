@@ -413,6 +413,25 @@ it("형식을 속인 파일은 다시 할 수 없고, 끊겨 못 올린 파일�
   expect(saved()).toEqual([{ projectId: PROJECT, coverAssetId: "a1" }]);
 });
 
+it("표지를 올리다 서버의 쓰기 한도에 걸리면 쉬었다가 다시 부른다", async () => {
+  await load();
+  const failOnce = (name: string, answer: unknown) => {
+    let count = 0;
+    on.set(name, () => {
+      count += 1;
+      return count === 1 ? Promise.reject(new Error("Server Error")) : answer;
+    });
+  };
+  failOnce("assets:requestUploads", [{ fileId: "f1", uploadUrl: "https://blob.example" }]);
+  failOnce("assets:register", [{ assetId: "a1" }]);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  await drop(png());
+  await settle(() => vi.advanceTimersByTime(1000));
+  await settle(() => vi.advanceTimersByTime(1000));
+  expect(alerts()).toEqual([]);
+  expect(saved()).toEqual([{ projectId: PROJECT, coverAssetId: "a1" }]);
+});
+
 it("표지를 빼면 바로 저장한다", async () => {
   on.set("assets:getUrls", () => ["https://blob.example/a1"]);
   await load(book({ coverAssetId: "a1" as Id<"assets"> }));
