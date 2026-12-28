@@ -2,16 +2,16 @@ import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import { type ErrorComponentProps, Navigate } from "@tanstack/react-router";
 import { useState } from "react";
+import { useLiveQuery, valueOrThrow } from "../../lib/liveQuery.js";
 import { errorCode } from "../../lib/messages.js";
 import { lastChapterOf } from "../../lib/settings.js";
 import { Failure, Loading, NotFound, Skeleton } from "../../ui/states.js";
 import { LeftDrafts } from "../recovery/index.js";
 import { Writing } from "./index.js";
-import { useKeptQuery } from "./keptQuery.js";
 
 /** 책을 열면 이 기기에서 마지막으로 연 챕터로, 없으면 첫 챕터로 넘긴다(docs/SCREENS.md §1). */
 export function OpenBook({ projectId }: { projectId: Id<"projects"> }) {
-  const chapters = useKeptQuery(api.chapters.list, { projectId });
+  const chapters = valueOrThrow(useLiveQuery(api.chapters.list, { projectId }));
   const [wasEmpty, setWasEmpty] = useState(false);
   if (chapters?.length === 0 && !wasEmpty) {
     setWasEmpty(true);

@@ -2,11 +2,11 @@ import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import { CatchBoundary, type ErrorComponentProps } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
+import { useLiveQuery, valueOrThrow } from "../../lib/liveQuery.js";
 import { errorCode, errorMessage } from "../../lib/messages.js";
 import { Banner } from "../../ui/banner.js";
 import { Button } from "../../ui/button.js";
 import { Failure, Loading, Skeleton } from "../../ui/states.js";
-import { useKeptQuery } from "../writing/keptQuery.js";
 import { BookActions } from "./bookActions.js";
 import { type BookFields, type BookForm, fieldsOf, isSameBook } from "./bookForm.js";
 import { BookTextFields } from "./bookTextFields.js";
@@ -57,8 +57,8 @@ function LoadedBook({
   onStart,
   onLeave,
 }: BookLoaderProps) {
-  const project = useKeptQuery(api.projects.get, { projectId });
-  const importId = useKeptQuery(api.imports.ofProject, { projectId });
+  const project = valueOrThrow(useLiveQuery(api.projects.get, { projectId }));
+  const importId = valueOrThrow(useLiveQuery(api.imports.ofProject, { projectId }));
 
   // 이미 받은 책이면 서랍이 초점 자리를 고르기 전에 칸이 있어야 한다.
   useLayoutEffect(() => {

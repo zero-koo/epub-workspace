@@ -5,6 +5,7 @@ import { useMutation } from "convex/react";
 import { useEffect, useEffectEvent, useState } from "react";
 import type { BookSession, PanelProps } from "../../contracts.js";
 import { formatCount } from "../../lib/format.js";
+import { useLiveQuery } from "../../lib/liveQuery.js";
 import { type ErrorCode, errorCode, errorMessage } from "../../lib/messages.js";
 import { Banner } from "../../ui/banner.js";
 import { Button } from "../../ui/button.js";
@@ -14,7 +15,6 @@ import { notify } from "../../ui/notices.js";
 import { type DownloadStep, useDownload } from "./download.js";
 import { type ExportRow, isRunning } from "./exportRow.js";
 import { LatestExport } from "./latestExport.js";
-import { useLiveQuery } from "./liveQuery.js";
 import { PastFiles } from "./pastFiles.js";
 import { Refusal } from "./refusal.js";
 
@@ -61,7 +61,7 @@ function ExportWindow({ book, open, isBehind, onClose }: ExportingProps) {
     setIsFollowing(true);
   }
   useFinishedNotice(newest, { open, isBehind, book });
-  const latest = isFollowing && !exports.hasFailed ? newest : undefined;
+  const latest = isFollowing && exports.error === null ? newest : undefined;
   const isStarting = press.kind === "starting";
   const drafts = chapters?.filter(({ isDraft }) => isDraft).length ?? 0;
 

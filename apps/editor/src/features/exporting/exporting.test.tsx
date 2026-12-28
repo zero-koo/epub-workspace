@@ -4,11 +4,11 @@ import { ConvexError } from "convex/values";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BookSession, UnsavedChapter } from "../../contracts.js";
+import { close, control, FakeConvex, press, settle, show, text } from "../../lib/testing.js";
 import { Notices } from "../../ui/notices.js";
 import type { ExportRow } from "./exportRow.js";
 import { Exporting } from "./index.js";
 import { ExportingMark } from "./mark.js";
-import { close, control, FakeConvex, press, settle, show, text } from "./testing.js";
 
 const projectId = "p" as Id<"projects">;
 const chapterId = (id: string) => id as Id<"chapters">;

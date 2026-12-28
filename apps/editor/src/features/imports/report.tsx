@@ -5,12 +5,13 @@ import { Link } from "@tanstack/react-router";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { formatCount } from "../../lib/format.js";
+import { type Live, useLiveQueries, useLiveQuery } from "../../lib/liveQuery.js";
+import { errorCode } from "../../lib/messages.js";
 import { Button, ButtonLink } from "../../ui/button.js";
 import { ProgressBar } from "../../ui/progressBar.js";
 import { Failure, Loading, NotFound, Skeleton } from "../../ui/states.js";
 import { BookInfo } from "../bookInfo/index.js";
 import { useTitleFocus } from "../trash/focus.js";
-import { type Answer, useAnswers } from "./answers.js";
 import { type LineState, stageOf, stateOf } from "./lines.js";
 import { useUploads } from "./server.js";
 import type { UploadsState } from "./uploads.js";
@@ -39,25 +40,26 @@ const LOADING = { kind: "loading" } as const;
 
 function useReport(importId: Id<"imports">): Report {
   const state = useUploads();
-  const [answer] = useAnswers(api.imports.get, [{ importId }]);
-  const progress = answer?.kind === "ready" ? answer.value.progress : undefined;
+  const { value: view, error } = useLiveQuery(api.imports.get, { importId });
+  const progress = view?.progress;
   const target = progress?.status === "done" ? [{ projectId: progress.projectId }] : [];
-  const [project] = useAnswers(api.projects.get, target);
-  const [chapters] = useAnswers(api.chapters.list, target);
+  const [project] = useLiveQueries(api.projects.get, target);
+  const [chapters] = useLiveQueries(api.chapters.list, target);
 
-  if (answer?.kind === "error") {
+  if (error !== null) {
     // 주소를 잘못 적으면 id 의 모양이 틀린다.
-    const isMissing = answer.code === "not-found" || answer.code === "invalid-arguments";
+    const code = errorCode(error);
+    const isMissing = code === "not-found" || code === "invalid-arguments";
     return { kind: isMissing ? "missing" : "broken" };
   }
-  if (answer?.kind !== "ready" || progress === undefined) {
+  if (view === undefined || progress === undefined) {
     return LOADING;
   }
   if (progress.status === "duplicate") {
     return { kind: "repeated", importId: progress.duplicateOf };
   }
   return progress.status === "done"
-    ? doneReport(progress.projectId, answer.value, project, chapters)
+    ? doneReport(progress.projectId, view, project, chapters)
     : unfinishedReport({ importId, ...progress }, state);
 }
 
@@ -73,17 +75,16 @@ function unfinishedReport(summary: ImportSummary, state: UploadsState): Report {
 function doneReport(
   projectId: Id<"projects">,
   view: ImportView,
-  project: Answer<Doc<"projects">> = LOADING,
-  chapters: Answer<Doc<"chapters">[]> = LOADING,
+  project: Live<Doc<"projects">> | undefined,
+  chapters: Live<Doc<"chapters">[]> | undefined,
 ): Report {
-  if (project.kind === "error" || chapters.kind === "error") {
+  const errors = [project, chapters].flatMap((live) => live?.error ?? []);
+  if (errors.length > 0) {
     // 끝난 가져오기의 책을 열 수 없으면 휴지통에 있다.
-    const isTrashed = [project, chapters].some(
-      (answer) => answer.kind === "error" && answer.code === "not-found",
-    );
+    const isTrashed = errors.some((error) => errorCode(error) === "not-found");
     return { kind: isTrashed ? "trashed" : "broken" };
   }
-  if (project.kind !== "ready" || chapters.kind !== "ready") {
+  if (project?.value === undefined || chapters?.value === undefined) {
     return LOADING;
   }
   const title = project.value.title || "제목 없음";

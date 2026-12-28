@@ -15,8 +15,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { BookSession, ChapterSession, SaveStatus } from "../../contracts.js";
+import { useLiveQuery } from "../../lib/liveQuery.js";
 import { codeMessage } from "../../lib/messages.js";
-import { useLiveQuery } from "../exporting/liveQuery.js";
 import { type Chapter, titleAsObject } from "./actions.js";
 import { ChapterList } from "./index.js";
 
@@ -26,7 +26,8 @@ const server = vi.hoisted(() => ({
   remove: vi.fn(),
 }));
 vi.mock("convex/react", () => ({
-  useQueries: () => ({ latest: server.list }),
+  useQueries: (queries: object) =>
+    Object.fromEntries(Object.keys(queries).map((key) => [key, server.list])),
   useMutation: (mutation: FunctionReference<"mutation">) => {
     const { create, remove } = server;
     const send = { "chapters:create": create, "chapters:remove": remove }[
