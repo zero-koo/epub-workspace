@@ -536,42 +536,79 @@ test("로그아웃의 답이 오기 전에 다시 열어도 로그인 화면이�
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain("봄밤");
 });
 
-test("로그인을 갱신하던 중에 로그아웃해도, 늦게 온 새 로그인이 이 기기에 남지 않는다", async ({
-  page,
-  context,
-  author,
-}) => {
-  await seedChapter(author);
+/** 첫 로그인 갱신의 답을 `answer` 할 때까지 잡아 둔다. 로그아웃에는 끝내 답하지 않는다. */
+async function holdRefresh(context: BrowserContext) {
   const refreshing = Promise.withResolvers<void>();
-  const answer = Promise.withResolvers<void>();
+  const answered = Promise.withResolvers<void>();
   let revoked = 0;
   await context.route(/\/api\/(?:mutation|action)$/u, async (route) => {
     const isRefresh = /refresh/iu.test(JSON.parse(route.request().postData() ?? "{}").path);
     if (isRefresh) {
       const response = await route.fetch();
       refreshing.resolve();
-      await answer.promise;
+      await answered.promise;
       await route.fulfill({ response });
     } else {
-      // 로그아웃에는 끝내 답하지 않는다.
       revoked += 1;
     }
   });
+  return { refreshing: refreshing.promise, answer: answered.resolve, revoked: () => revoked };
+}
+
+const leftSession = async (page: Page): Promise<string[]> =>
+  await page.evaluate(() => Object.keys(localStorage).filter((key) => /convexAuth/u.test(key)));
+
+test("로그인을 갱신하던 중에 로그아웃해도, 늦게 온 새 로그인이 이 기기에 남지 않는다", async ({
+  page,
+  context,
+  author,
+}) => {
+  await seedChapter(author);
+  const { refreshing, answer, revoked } = await holdRefresh(context);
   await page.goto("/");
-  await refreshing.promise;
+  await refreshing;
   await press(page, "계정");
   await page.getByRole("menuitem", { name: "로그아웃" }).press("Enter");
   await expect(page).toHaveURL("/login");
-  answer.resolve();
+  answer();
   // 로그아웃은 갱신의 답을 받은 뒤에 나간다.
-  await expect.poll(() => revoked).toBe(1);
+  await expect.poll(revoked).toBe(1);
 
   const again = await context.newPage();
   await again.goto("/");
   await expect(again).toHaveURL("/login");
-  await expect
-    .poll(async () => await again.evaluate(() => Object.keys(localStorage).join()))
-    .not.toContain("convexAuth");
+  await expect.poll(async () => await leftSession(again)).toEqual([]);
+});
+
+test("다른 탭이 로그인을 갱신하던 중에 로그아웃하고 닫아도, 새로 연 화면이 다시 로그인되지 않는다", async ({
+  page,
+  context,
+  author,
+}) => {
+  await seedChapter(author);
+  const { refreshing, answer } = await holdRefresh(context);
+  const other = await context.newPage();
+  await other.goto("/");
+  await refreshing;
+  await page.goto("/");
+  await press(page, "계정");
+  await page.getByRole("menuitem", { name: "로그아웃" }).press("Enter");
+  await expect(page).toHaveURL("/login");
+  await page.close();
+
+  const again = await context.newPage();
+  await again.goto("/");
+  await expect(again).toHaveURL("/login");
+  const written = again.evaluate(
+    async () =>
+      await new Promise((resolve) => addEventListener("storage", resolve, { once: true })),
+  );
+  answer();
+  await written;
+  await expect(again.getByRole("button", { name: "Google로 계속하기" })).toBeVisible();
+  await expect.poll(async () => await leftSession(again)).toEqual([]);
+  await again.reload();
+  await expect(again.getByRole("button", { name: "Google로 계속하기" })).toBeVisible();
 });
 
 test("원고를 지우는 도중에 탭을 닫아도 다시 열면 로그인 화면이고, 원고를 마저 지운다", async ({
