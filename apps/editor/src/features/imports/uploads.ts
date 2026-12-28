@@ -199,7 +199,10 @@ export class Uploads {
           server.requestUpload({ byteSize: file.size, requestKey: key }),
         );
         ({ importId } = reserved);
-        rememberFileName(importId, file.name);
+        // 답을 기다리는 사이 로그아웃했으면 이름을 남기지 않는다.
+        if (this.#has(key)) {
+          rememberFileName(importId, file.name);
+        }
         this.#change(key, { importId });
         await this.#send(job, reserved.uploadUrl);
         if (await orAborted(signal, hasBegun(importId, server))) {

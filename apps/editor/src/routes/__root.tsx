@@ -12,10 +12,16 @@ import { Checking, SignedInOnly } from "../auth/signedInOnly.js";
 import { BRAND } from "../brand.js";
 import { Failed } from "../fallbacks.js";
 import { ImportProgress } from "../features/imports/index.js";
+import { finishLeaving } from "../features/recovery/finishLeaving.js";
 import styles from "../styles.css?url";
 import { THEME_SCRIPT } from "../theme.js";
 import { Notices } from "../ui/notices.js";
 import { SkipLinks } from "../ui/skipLinks.js";
+
+// 셸은 서버에서도 만든다.
+if (typeof document !== "undefined") {
+  finishLeaving();
+}
 
 const SKIP_TO_MAIN = [{ id: "main", label: "본문으로 건너뛰기" }];
 
