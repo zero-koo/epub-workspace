@@ -7,11 +7,11 @@ import { isImage, selectedImage } from "./placement.js";
 
 type Direction = "down" | "left" | "right" | "up";
 
-/** 캡션 안의 커서면 그 이미지의 자리. */
-export function captionedImage({ selection }: EditorState): number | null {
+/** 캡션 안의 커서면 그 이미지의 앞과 뒤. */
+export function captionedImage({ selection }: EditorState): { from: number; to: number } | null {
   const { $from, $to } = selection;
   return selection instanceof TextSelection && $from.sameParent($to) && isImage($from.parent)
-    ? $from.before()
+    ? { from: $from.before(), to: $from.after() }
     : null;
 }
 
@@ -31,7 +31,7 @@ function moveToImage(view: EditorView, direction: Direction): boolean {
   }
   const caption = captionedImage(state);
   if (caption !== null && step === -1) {
-    selectImage(view, caption);
+    selectImage(view, caption.from);
     return true;
   }
   const { $from, $to } = selection;
@@ -47,18 +47,19 @@ function moveToImage(view: EditorView, direction: Direction): boolean {
 
 /** 캡션의 `Enter` 는 이미지 아래의 새 문단으로 간다. */
 function leaveCaption(editor: Editor): boolean {
-  const position = captionedImage(editor.state);
-  if (position === null) {
+  const image = captionedImage(editor.state);
+  if (image === null) {
     return false;
   }
   const { tr, schema } = editor.state;
   const paragraph = schema.nodes.paragraph?.create();
-  const end = position + (tr.doc.nodeAt(position)?.nodeSize ?? 0);
   if (paragraph === undefined) {
     return false;
   }
-  tr.insert(end, paragraph);
-  editor.view.dispatch(tr.setSelection(TextSelection.create(tr.doc, end + 1)).scrollIntoView());
+  tr.insert(image.to, paragraph);
+  editor.view.dispatch(
+    tr.setSelection(TextSelection.create(tr.doc, image.to + 1)).scrollIntoView(),
+  );
   return true;
 }
 
@@ -79,11 +80,11 @@ const move =
     moveToImage(editor.view, direction);
 
 const backToImage: KeyboardShortcutCommand = ({ editor }) => {
-  const position = captionedImage(editor.state);
-  if (position !== null) {
-    selectImage(editor.view, position);
+  const image = captionedImage(editor.state);
+  if (image !== null) {
+    selectImage(editor.view, image.from);
   }
-  return position !== null;
+  return image !== null;
 };
 
 /** 브라우저에 맡기면 캡션이 이웃한 문단과 합쳐진다. */

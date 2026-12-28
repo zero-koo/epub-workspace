@@ -1,4 +1,5 @@
 import type { Buffer } from "node:buffer";
+import process from "node:process";
 import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import type { ChapterDoc } from "@epub/chapter";
@@ -13,7 +14,7 @@ import { atEachWidth } from "./support/widths.js";
 const PUTS = /\/api\/blob\//u;
 const FILES = /\/files\/[0-9a-z]+\.png/u;
 const MINUTE = 60_000;
-/** 쓰는 것이 이어지면 저장은 8초까지 미뤄진다(docs/ARCHITECTURE.md §7). */
+/** 쓰는 것이 이어지면 저장은 8초까지 미뤄진다(docs/SCREENS.md §9.4). */
 const SAVED = { timeout: 10_000 };
 
 interface TestFile {
@@ -102,6 +103,26 @@ async function give(target: Locator, kind: "drop" | "paste", files: TestFile[]) 
       files.map(({ name, mimeType, buffer }) => ({ name, mimeType, bytes: [...buffer] })),
     ] as const,
   );
+}
+
+/** 폭 세 가지에서 접근성 위반이 없고 가로로 밀리지 않는다. */
+const expectFits = (page: Page) =>
+  atEachWidth(page, async () => {
+    await expectAccessible(page);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= globalThis.innerWidth),
+    ).toBe(true);
+  });
+
+/** `target` 까지 `Tab` 으로 간다. macOS 의 WebKit 은 `Alt+Tab` 이어야 버튼을 거친다. */
+async function tabTo(page: Page, target: Locator) {
+  const isSafari = page.context().browser()?.browserType().name() === "webkit";
+  const tab = isSafari && process.platform === "darwin" ? "Alt+Tab" : "Tab";
+  await expect(target).toBeVisible();
+  await expect(async () => {
+    await page.keyboard.press(tab);
+    await expect(target).toBeFocused({ timeout: 50 });
+  }).toPass({ intervals: [0] });
 }
 
 /** 창이 열리는 동안의 옅은 글을 대비가 모자란 것으로 보지 않게 한다. */
@@ -244,6 +265,7 @@ test("올리는 동안 저장한 본문에는 이미지가 없고, 앞의 글을
 
 test("거절된 한 장만 까닭이 남고, 다시 시도는 실패한 것만 한다", async ({ page, author }) => {
   const { chapterId } = await openChapter(page, author);
+  await stopMotion(page);
   let puts = 0;
   await page.route(PUTS, async (route) => {
     puts += 1;
@@ -263,7 +285,7 @@ test("거절된 한 장만 까닭이 남고, 다시 시도는 실패한 것만 �
     /문서\.pdf.*쓸 수 없는 형식/u,
   ]);
   expect(puts).toBe(3);
-  await expectAccessible(page);
+  await expectFits(page);
 
   // 다시 해도 같은 것에는 「다시 시도」가 없다.
   await text.getByRole("button", { name: "다시 시도" }).press("Enter");
@@ -284,16 +306,16 @@ test("마우스 없이 서랍에서 넣고, 이미지를 골라 설명과 굵은
 }) => {
   const { chapterId } = await openChapter(page, author);
   const text = manuscript(page);
-  await page.getByRole("button", { name: "이미지", exact: true }).focus();
+  await tabTo(page, page.getByRole("button", { name: "이미지", exact: true }));
   await page.keyboard.press("Enter");
   await expect(drawer(page).getByText("올린 이미지가 없습니다.")).toBeVisible();
-  await drawer(page).getByRole("button", { name: "올리기" }).focus();
+  await tabTo(page, drawer(page).getByRole("button", { name: "올리기" }));
   const [chooser] = await Promise.all([
     page.waitForEvent("filechooser"),
     page.keyboard.press("Enter"),
   ]);
   await chooser.setFiles([file("가.png")]);
-  await drawer(page).getByRole("button", { name: "1번째 이미지 넣기" }).focus();
+  await tabTo(page, drawer(page).getByRole("button", { name: "1번째 이미지 넣기" }));
   await page.keyboard.press("Enter");
 
   // 커서가 처음에 있었으므로 맨 앞에 들어가고, 초점은 원고로 온다.
@@ -310,7 +332,7 @@ test("마우스 없이 서랍에서 넣고, 이미지를 골라 설명과 굵은
   await expect(pictures(page)).toHaveAttribute("alt", "달밤의 강가");
 
   await page.keyboard.press("Alt+F10");
-  await menu.getByRole("button", { name: "캡션 쓰기" }).focus();
+  await tabTo(page, menu.getByRole("button", { name: "캡션 쓰기" }));
   await page.keyboard.press("Enter");
   await expect(text).toBeFocused();
   await page.keyboard.type("그림 1. ");
@@ -377,6 +399,7 @@ test("주소가 죽으면 새 주소를 한 번 받아 다시 보인다", async 
 
 test("서랍은 50장씩 받고, 쓰지 않는 이미지에만 남은 날이 보인다", async ({ page, author }) => {
   const { projectId, chapterId } = await openChapter(page, author);
+  await stopMotion(page);
   await seedImages(author, projectId, 50);
   await seedImage(author, projectId);
   await page.getByRole("button", { name: "이미지", exact: true }).press("Enter");
@@ -385,6 +408,8 @@ test("서랍은 50장씩 받고, 쓰지 않는 이미지에만 남은 날이 보
   await drawer(page).getByRole("button", { name: "더 보기" }).press("Enter");
   await expect(tiles).toHaveCount(51);
   await expect(drawer(page).getByRole("button", { name: "더 보기" })).toHaveCount(0);
+  await expect(tiles.last().getByRole("button")).toBeFocused();
+  await expectFits(page);
   await expect(tiles.first()).toContainText("30일 뒤 지워짐");
   await tiles.first().scrollIntoViewIfNeeded();
   await expect.poll(() => isLoaded(tiles.first().locator("img"))).toBe(true);
@@ -402,6 +427,7 @@ test("서랍은 50장씩 받고, 쓰지 않는 이미지에만 남은 날이 보
 test("서랍에서도 한 장이 거절되면 나머지는 올라가고 까닭이 보인다", async ({ page, author }) => {
   await openChapter(page, author);
   await page.getByRole("button", { name: "이미지", exact: true }).press("Enter");
+  await stopMotion(page);
   let isCut = true;
   await page.route(PUTS, async (route) => {
     const cut = isCut;
@@ -417,6 +443,7 @@ test("서랍에서도 한 장이 거절되면 나머지는 올라가고 까닭�
   const uploads = drawer(page).getByRole("region", { name: "올리는 이미지" });
   await expect(uploads.getByRole("listitem")).toHaveCount(2);
   await expect(uploads.getByRole("alert")).toHaveText([/다 올라가지/u, /형식이 다릅니다/u]);
+  await expectFits(page);
   await uploads.getByRole("button", { name: "다시 시도" }).press("Enter");
   await expect(uploads.getByRole("listitem")).toHaveCount(1);
   await expect(drawer(page).getByRole("button", { name: "올리기" })).toBeFocused();
@@ -436,25 +463,60 @@ test("서랍의 비어 있음, 불러오는 중, 실패", async ({ page, author 
   await rail.press("Enter");
   await expect(drawer(page).getByRole("status")).toHaveText("이미지를 불러오는 중");
   await expect(drawer(page).getByRole("status")).toHaveAttribute("aria-busy", "true");
+  await expectFits(page);
   await page.keyboard.press("Escape");
   await expect(drawer(page)).toBeHidden();
   list.stop();
   await rail.press("Enter");
   await expect(drawer(page).getByText("올린 이미지가 없습니다.")).toBeVisible();
-  await atEachWidth(page, async () => await expectAccessible(page));
+  await expectFits(page);
 });
 
 test("서랍을 불러오지 못하면 다시 시도한다", async ({ page, author }) => {
+  await stopMotion(page);
   const list = await controlList(page, "fail");
   await openChapter(page, author);
   await page.getByRole("button", { name: "이미지", exact: true }).press("Enter");
   await expect(drawer(page).getByRole("alert")).toHaveText(
     "이미지를 불러오지 못했습니다. 글은 그대로 있습니다.",
   );
-  await expectAccessible(page);
+  await expectFits(page);
   list.stop();
   await drawer(page).getByRole("button", { name: "다시 시도" }).press("Enter");
   await expect(drawer(page).getByText("올린 이미지가 없습니다.")).toBeVisible();
+  await expect(drawer(page).getByRole("button", { name: "올리기" })).toBeFocused();
+});
+
+test("주소를 받지 못한 서랍의 이미지는 다시 열면 보인다", async ({ page, author }) => {
+  let refused = 0;
+  await page.routeWebSocket(/^ws:/u, (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((message) => {
+      const { type, udfPath, requestId } = JSON.parse(String(message)) as {
+        type: string;
+        udfPath?: string;
+        requestId?: number;
+      };
+      if (refused === 0 && type === "Action" && udfPath === "assets:getUrls") {
+        refused += 1;
+        const answer = { type: "ActionResponse", requestId, success: false, result: "시험" };
+        socket.send(JSON.stringify({ ...answer, logLines: [] }));
+      } else {
+        server.send(message);
+      }
+    });
+  });
+  const { projectId } = await openChapter(page, author);
+  await seedImage(author, projectId);
+  const rail = page.getByRole("button", { name: "이미지", exact: true });
+  await rail.press("Enter");
+  await expect.poll(() => refused).toBe(1);
+  const picture = drawer(page).getByRole("listitem").locator("img");
+  await expect(picture).not.toHaveAttribute("src");
+  await page.keyboard.press("Escape");
+  await expect(drawer(page)).toBeHidden();
+  await rail.press("Enter");
+  await expect.poll(() => isLoaded(picture)).toBe(true);
 });
 
 test("지워진 이미지가 든 본문은 그 이미지를 빼면 저장된다", async ({ page, author }) => {
@@ -505,8 +567,6 @@ test("이미지가 든 원고와 서랍에 접근성 위반이 없고 가로로 
   });
   await page.reload();
   await expect.poll(() => isLoaded(pictures(page))).toBe(true);
-  const fits = () =>
-    page.evaluate(() => document.documentElement.scrollWidth <= globalThis.innerWidth);
 
   // macOS 의 WebKit 은 Playwright 의 마우스를 창 밖의 좌표로 보낸다. 이벤트를 이미지에 바로 보낸다.
   await pictures(page).evaluate((element) => {
@@ -519,16 +579,11 @@ test("이미지가 든 원고와 서랍에 접근성 위반이 없고 가로로 
   });
   const menu = page.getByRole("group", { name: "고른 이미지" });
   await atEachWidth(page, async () => {
-    await expect(menu).toBeVisible();
-    await expectAccessible(page);
-    expect(await fits()).toBe(true);
+    await expect(menu).toBeInViewport({ ratio: 1 });
   });
+  await expectFits(page);
 
   await page.getByRole("button", { name: "이미지", exact: true }).press("Enter");
   await expect(drawer(page).getByRole("listitem")).toHaveCount(1);
-  await atEachWidth(page, async () => {
-    await expect(drawer(page)).toBeVisible();
-    await expectAccessible(page);
-    expect(await fits()).toBe(true);
-  });
+  await expectFits(page);
 });

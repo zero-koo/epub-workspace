@@ -87,12 +87,11 @@ const imageInput = (places: ManuscriptUploads) =>
         return true;
       },
       decorations: (state) => {
-        const position = captionedImage(state);
-        const node = position === null ? null : state.doc.nodeAt(position);
-        return position === null || node === null
+        const image = captionedImage(state);
+        return image === null
           ? null
           : DecorationSet.create(state.doc, [
-              Decoration.node(position, position + node.nodeSize, { class: "is-in-caption" }),
+              Decoration.node(image.from, image.to, { class: "is-in-caption" }),
             ]);
       },
     },
@@ -102,7 +101,7 @@ const imageInput = (places: ManuscriptUploads) =>
 const hasText = (html: string): boolean =>
   new DOMParser().parseFromString(html, "text/html").body.textContent.trim() !== "";
 
-/** 챕터를 떠나면 넣을 원고가 없다. 올린 것은 책에 남으므로 어디에 있는지 알린다. */
+/** 챕터를 떠나면 넣을 원고도, 실패를 남길 자리도 없다. 올린 것은 책에 남으므로 어디에 있는지 알린다. */
 function tellLeftovers(uploads: Uploads): void {
   const tell = () => {
     const left = uploads.current();
@@ -110,9 +109,13 @@ function tellLeftovers(uploads: Uploads): void {
       return;
     }
     const kept = left.filter(({ state }) => state.kind === "registered").length;
+    const lost = left.length - kept;
     uploads.remove(left.map(({ id }) => id));
     if (kept > 0) {
       notify(`원고에 넣지 못한 이미지 ${kept}장이 이 책의 「이미지」에 있습니다.`);
+    }
+    if (lost > 0) {
+      notify(`올리지 못한 이미지 ${lost}장은 원고에서 뺐습니다.`);
     }
   };
   uploads.subscribe(tell);

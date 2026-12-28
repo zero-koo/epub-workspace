@@ -127,6 +127,41 @@ describe("이미지 올리기", () => {
     expect(calls.put).toEqual(["가.png", "가.png"]);
   });
 
+  it("묶음 가운데 하나만 예약이 없으면 그것만 다시 올린다", async () => {
+    const { uploads, calls, server } = open();
+    const { register } = server;
+    const reserved: FileId[] = [];
+    server.register = (fileIds) => {
+      reserved.push(...fileIds);
+      return Promise.reject(new Error("끊겼다"));
+    };
+    uploads.add([png("가.png"), png("나.png")]);
+    await settled(uploads);
+    server.register = (fileIds) =>
+      fileIds.includes(reserved[1] as FileId)
+        ? Promise.reject(new ConvexError({ code: "not-found" }))
+        : register(fileIds);
+    uploads.retry(failedIds(uploads));
+    await settled(uploads);
+    expect(states(uploads)).toMatchObject([{ kind: "registered" }, { kind: "registered" }]);
+    expect(calls.put).toEqual(["가.png", "나.png", "나.png"]);
+  });
+
+  it("나눠 넣은 것이 함께 실패했으면 다시 시도할 때 50장씩 나눈다", async () => {
+    const { uploads, calls, server } = open();
+    const { requestUploads } = server;
+    server.requestUploads = () => Promise.reject(new Error("끊겼다"));
+    const files = Array.from({ length: 30 }, (_, index) => png(`${index}.png`));
+    uploads.add(files);
+    uploads.add(files);
+    await settled(uploads);
+    server.requestUploads = requestUploads;
+    uploads.retry(failedIds(uploads));
+    await settled(uploads);
+    expect(calls.requested.map(({ length }) => length)).toEqual([50, 10]);
+    expect(states(uploads).every(({ kind }) => kind === "registered")).toBe(true);
+  });
+
   it("올라가지 않은 파일은 다시 시도할 때 새로 예약해 올린다", async () => {
     const { uploads, calls, server } = open();
     const { put } = server;

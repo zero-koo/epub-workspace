@@ -6,7 +6,7 @@ import type { ConvexReactClient } from "convex/react";
 import { notify } from "../../ui/notices.js";
 import { createImageUrls, type ImageUrls } from "../writing/imageUrls.js";
 import { convexImageServer } from "./server.js";
-import { createUploads, isRunning, type Uploads } from "./uploads.js";
+import { createUploads, type Uploads } from "./uploads.js";
 
 export interface Shelf {
   /** 등록이 끝난 것은 격자에 보이므로 여기서 빠진다. */
@@ -24,9 +24,8 @@ export function shelfOf(convex: ConvexReactClient, projectId: Id<"projects">): S
   const server = convexImageServer(convex, projectId);
   const uploads = createUploads(() => server);
   uploads.subscribe(() => {
-    const current = uploads.current();
-    const registered = current.filter(({ state }) => state.kind === "registered");
-    if (registered.length > 0 && !current.some(isRunning)) {
+    const registered = uploads.current().filter(({ state }) => state.kind === "registered");
+    if (registered.length > 0) {
       uploads.remove(registered.map(({ id }) => id));
       notify(`이미지 ${registered.length}장을 올렸습니다.`);
     }

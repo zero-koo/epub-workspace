@@ -2,9 +2,9 @@ import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import type { BodyImage } from "@epub/backend/convex/assets.js";
 import { CatchBoundary, type ErrorComponentProps } from "@tanstack/react-router";
-import { useConvexAuth, usePaginatedQuery } from "convex/react";
+import { useConvexAuth, useConvexConnectionState, usePaginatedQuery } from "convex/react";
 import { ImagePlus } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { PanelProps } from "../../contracts.js";
 import { formatCount } from "../../lib/format.js";
 import { Button } from "../../ui/button.js";
@@ -34,6 +34,19 @@ export function ImageDrawer({ open, onClose, projectId, shelf, onInsert }: Image
   const inputRef = useRef<HTMLInputElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const { isAuthenticated } = useConvexAuth();
+  const notLoaded = useCallback(
+    ({ reset }: ErrorComponentProps) => (
+      <Failure
+        message="이미지를 불러오지 못했습니다. 글은 그대로 있습니다."
+        onRetry={() => {
+          reset();
+          // 누른 버튼이 사라진다.
+          buttonRef.current?.focus();
+        }}
+      />
+    ),
+    [],
+  );
   return (
     <Drawer
       footer={
@@ -63,7 +76,7 @@ export function ImageDrawer({ open, onClose, projectId, shelf, onInsert }: Image
       <div className="flex flex-col gap-4">
         <UploadList focusRef={buttonRef} uploads={shelf.uploads} />
         {/* 여기서 받지 않으면 로그인이 풀렸을 때 옆의 창까지 함께 사라진다. */}
-        <CatchBoundary errorComponent={NotLoaded} getResetKey={() => String(isAuthenticated)}>
+        <CatchBoundary errorComponent={notLoaded} getResetKey={() => String(isAuthenticated)}>
           <ImageGrid onInsert={onInsert} projectId={projectId} urls={shelf.urls} />
         </CatchBoundary>
       </div>
@@ -127,10 +140,6 @@ interface ImageGridProps extends Pick<ImageDrawerProps, "onInsert" | "projectId"
   urls: ImageUrls;
 }
 
-function NotLoaded({ reset }: ErrorComponentProps) {
-  return <Failure message="이미지를 불러오지 못했습니다. 글은 그대로 있습니다." onRetry={reset} />;
-}
-
 function ImageGrid({ projectId, urls, onInsert }: ImageGridProps) {
   const [now] = useState(() => Date.now());
   const {
@@ -138,6 +147,23 @@ function ImageGrid({ projectId, urls, onInsert }: ImageGridProps) {
     status,
     loadMore,
   } = usePaginatedQuery(api.assets.list, { projectId }, { initialNumItems: PAGE });
+  const { isWebSocketConnected } = useConvexConnectionState();
+  useEffect(() => {
+    if (isWebSocketConnected) {
+      urls.retry();
+    }
+  }, [urls, isWebSocketConnected]);
+
+  const listRef = useRef<HTMLUListElement>(null);
+  const askedFrom = useRef<number | null>(null);
+  // 마지막까지 받으면 누른 「더 보기」가 사라진다. 새로 온 첫 이미지로 간다.
+  useEffect(() => {
+    if (askedFrom.current !== null && images.length > askedFrom.current) {
+      listRef.current?.children[askedFrom.current]?.querySelector("button")?.focus();
+      askedFrom.current = null;
+    }
+  }, [images.length]);
+
   if (status === "LoadingFirstPage") {
     return (
       <Loading label="이미지를 불러오는 중">
@@ -164,7 +190,7 @@ function ImageGrid({ projectId, urls, onInsert }: ImageGridProps) {
           ? "지금은 이미지를 넣을 수 있는 원고가 없습니다."
           : "누르면 원고의 커서 자리에 들어갑니다."}
       </p>
-      <ul className={GRID}>
+      <ul className={GRID} ref={listRef}>
         {images.map((image, index) => (
           <li key={image.assetId}>
             <Tile image={image} now={now} number={index + 1} onInsert={onInsert} urls={urls} />
@@ -173,7 +199,13 @@ function ImageGrid({ projectId, urls, onInsert }: ImageGridProps) {
       </ul>
       {status !== "Exhausted" && (
         <div className="flex justify-center">
-          <Button isPending={status === "LoadingMore"} onClick={() => loadMore(PAGE)}>
+          <Button
+            isPending={status === "LoadingMore"}
+            onClick={() => {
+              askedFrom.current = images.length;
+              loadMore(PAGE);
+            }}
+          >
             더 보기
           </Button>
         </div>
@@ -206,7 +238,7 @@ function Tile({ image: { assetId, orphanedAt }, number, now, onInsert, urls }: T
       {/* biome-ignore lint/a11y/noNoninteractiveElementInteractions: 주소가 죽은 것을 아는 이벤트이고 작가가 누르는 것이 아니다 */}
       <img
         alt=""
-        className="aspect-square w-full rounded-control border border-line bg-bg object-contain"
+        className="aspect-square w-full rounded-control border border-control bg-bg object-contain"
         decoding="async"
         height={THUMBNAIL}
         loading="lazy"
@@ -221,8 +253,8 @@ function Tile({ image: { assetId, orphanedAt }, number, now, onInsert, urls }: T
   );
 }
 
-/** 「12일 뒤 지워짐」. 정리 작업은 하루 한 번 돌아 때가 지나도 잠깐 남아 있다. */
+/** 「12일 뒤 지워짐」. 정리 작업은 하루 한 번 돌아 때가 지나도 잠깐 남아 있다. 서랍을 연 뒤에 빠진 것도 있다. */
 export function leftText(orphanedAt: number, now: number): string {
-  const days = Math.ceil((orphanedAt - now) / DAY) + KEPT_DAYS;
+  const days = Math.min(Math.ceil((orphanedAt - now) / DAY), 0) + KEPT_DAYS;
   return days > 0 ? `${days}일 뒤 지워짐` : "곧 지워짐";
 }

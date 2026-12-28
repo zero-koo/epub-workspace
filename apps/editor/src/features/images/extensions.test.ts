@@ -5,11 +5,14 @@ import type { Editor } from "@tiptap/core";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { assert, nat, property } from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { notify } from "../../ui/notices.js";
 import { createImageUrls } from "../writing/imageUrls.js";
 import { createManuscriptEditor } from "../writing/manuscriptEditor.js";
 import { captionedImage, enterCaption } from "./imageKeys.js";
 import { imagePlace, imageType, insertImage, selectedImage, setAlt } from "./placement.js";
 import { assetOf, createTestServer, png } from "./testServer.js";
+
+vi.mock(import("../../ui/notices.js"), () => ({ notify: vi.fn() }));
 
 const images = createImageUrls(() => Promise.resolve([]));
 const paragraph = (text: string) => ({ type: "paragraph", content: [{ type: "text", text }] });
@@ -33,6 +36,7 @@ afterEach(() => {
     editor.destroy();
   }
   editors = [];
+  vi.mocked(notify).mockClear();
 });
 
 /** 노드마다 이미지의 `src` 나 글자. */
@@ -121,12 +125,46 @@ describe("원고에 올리는 이미지", () => {
     expect(outline(editor)).toEqual(["하나!", assetOf("가.png")]);
   });
 
-  it("끝나기 전에 편집기를 닫아도 등록까지 한다", async () => {
-    const { editor, places, uploads, calls } = open(docOf(paragraph("하나")));
-    places.start([png("가.png")], 1);
+  it("끝나기 전에 편집기를 닫아도 등록까지 하고, 남은 것과 뺀 것을 알린다", async () => {
+    const { editor, places, uploads, calls, errors } = open(docOf(paragraph("하나")));
+    errors.set("나.png", "svg-sanitize-failed");
+    places.start([png("가.png"), png("나.png")], 1);
     editor.destroy();
     await vi.waitFor(() => expect(uploads.current()).toEqual([]));
-    expect(calls.registered).toEqual([["가.png"]]);
+    expect(calls.registered).toEqual([["가.png", "나.png"]]);
+    expect(vi.mocked(notify).mock.calls).toEqual([
+      ["원고에 넣지 못한 이미지 1장이 이 책의 「이미지」에 있습니다."],
+      ["올리지 못한 이미지 1장은 원고에서 뺐습니다."],
+    ]);
+  });
+
+  it("글자를 조합하는 동안에는 넣지 않고, 끝나면 넣는다", async () => {
+    const { editor, places, uploads } = open(docOf(paragraph("하나")));
+    editor.view.dom.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    places.start([png("가.png")], 3);
+    await vi.waitFor(() => expect(uploads.current()[0]?.state.kind).toBe("registered"));
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(outline(editor)).toEqual(["하나"]);
+    editor.view.dom.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    await vi.waitFor(() => expect(outline(editor)).toEqual(["하나", assetOf("가.png")]));
+  });
+
+  it("Word 처럼 글과 그 그림을 함께 주면 글을 붙인다", () => {
+    const { editor, uploads } = open(docOf(paragraph("하나")));
+    const paste = (html: string) => {
+      const event = new Event("paste", { bubbles: true, cancelable: true });
+      const clipboardData = {
+        files: [png("찍은 것.png")],
+        types: ["text/html", "Files"],
+        getData: (type: string) => (type === "text/html" ? html : ""),
+      };
+      editor.view.dom.dispatchEvent(Object.assign(event, { clipboardData }));
+    };
+    paste("<p>붙인 글</p>");
+    expect(uploads.current()).toEqual([]);
+    expect(editor.getText()).toContain("붙인 글");
+    paste('<img src="https://example.com/a.png">');
+    expect(uploads.current()).toHaveLength(1);
   });
 });
 
@@ -187,7 +225,7 @@ describe("고른 이미지", () => {
     const { editor } = open(docOf(image("가"), paragraph("하나")));
     editor.commands.setNodeSelection(0);
     enterCaption(editor);
-    expect(captionedImage(editor.state)).toBe(0);
+    expect(captionedImage(editor.state)?.from).toBe(0);
     editor.commands.insertContent("달");
     expect(press(editor, "Escape")).toBe(true);
     expect(editor.state.selection).toBeInstanceOf(NodeSelection);
@@ -201,7 +239,7 @@ describe("고른 이미지", () => {
   it("캡션 처음의 Backspace 는 글을 합치지 않고 이미지를 고른다", () => {
     const { editor } = open(docOf(paragraph("하나"), image("가"), paragraph("둘")));
     editor.commands.setTextSelection(5);
-    expect(captionedImage(editor.state)).toBe(4);
+    expect(captionedImage(editor.state)?.from).toBe(4);
     expect(press(editor, "Delete")).toBe(true);
     expect(press(editor, "Backspace")).toBe(true);
     expect(selectedImage(editor.state)?.attrs.src).toBe("가");
