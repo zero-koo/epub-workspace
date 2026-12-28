@@ -604,7 +604,8 @@ test("다른 탭이 로그인을 갱신하던 중에 로그아웃하고 닫아�
       await new Promise((resolve) => addEventListener("storage", resolve, { once: true })),
   );
   answer();
-  await written;
+  // 화면을 곧바로 새로 읽으면 기다리던 것이 끊긴다.
+  await written.catch(() => undefined);
   await expect(again.getByRole("button", { name: "Google로 계속하기" })).toBeVisible();
   await expect.poll(async () => await leftSession(again)).toEqual([]);
   await again.reload();

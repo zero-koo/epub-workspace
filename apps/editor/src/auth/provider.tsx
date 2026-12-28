@@ -37,11 +37,10 @@ function PhaseProvider({ children }: { children: ReactNode }) {
       signOut: async () => {
         setIsLeaving(true);
         forgetReturnTo();
-        const forgotten = forgetSession();
+        void forgetSession();
         await signOut();
-        setIsLeaving(false);
-        await forgotten;
         endLeaving();
+        setIsLeaving(false);
       },
     }),
     [isLoading, isAuthenticated, isLeaving, signOut],

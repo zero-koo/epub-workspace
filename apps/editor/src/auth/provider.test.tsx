@@ -19,7 +19,7 @@ vi.mock("@convex-dev/auth/react", () => ({
   useAuthActions: () => ({ signOut: convex.signOut }),
 }));
 
-const request = vi.fn<(name: string, run: () => void) => Promise<void>>();
+const request = vi.fn<(name: string, run: () => boolean) => Promise<boolean>>();
 
 let root: Root;
 let auth: Auth;
@@ -43,7 +43,7 @@ function phaseWhen(state: typeof convex.state) {
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("navigator", { locks: { request: request.mockResolvedValue() } });
+  vi.stubGlobal("navigator", { locks: { request: request.mockResolvedValue(false) } });
   sessionStorage.clear();
   root = createRoot(document.createElement("div"));
 });

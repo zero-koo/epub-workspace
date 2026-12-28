@@ -7,6 +7,15 @@ export function finishLeaving(): void {
   if (userId === null) {
     return;
   }
-  // 지우지 못해도 표시는 없앤다. 남겨 두면 다시 로그인할 수 없다.
-  void Promise.allSettled([forgetSession(), idbDraftStore().forget(userId)]).then(endLeaving);
+  void forgetSession().then((isRewritten) => {
+    if (isRewritten) {
+      // 이 화면은 다른 탭이 적은 로그인을 이미 받았다.
+      location.reload();
+    }
+  });
+  // 지우지 못해도, 로그인을 아직 다 지우지 못했어도 표시는 없앤다. 남으면 다시 로그인해 쓴 원고를 지운다.
+  idbDraftStore()
+    .forget(userId)
+    .catch(() => undefined)
+    .finally(endLeaving);
 }
