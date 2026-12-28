@@ -471,6 +471,13 @@ it("다른 책을 열면 앞 책에서 고치던 글이 없다", async () => {
   expect(field("저자").value).toBe("");
 });
 
+it("서랍을 연 버튼에 초점이 남은 사이에 받아도 첫 칸으로 초점이 간다", async () => {
+  await settle(() => named("button", "다시 열기")?.focus());
+  expect(document.activeElement).toBe(named("button", "다시 열기"));
+  await load();
+  expect(document.activeElement).toBe(field("제목"));
+});
+
 it("늦게 받아도 첫 칸으로 초점이 가고, 작가가 버튼으로 옮겼으면 그대로 둔다", async () => {
   await settle(() => vi.advanceTimersByTime(300));
   await load();

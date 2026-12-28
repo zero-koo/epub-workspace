@@ -104,9 +104,10 @@ function WhileEditing({ isSaving, children }: { isSaving: boolean; children: Rea
   const ref = useRef<HTMLFieldSetElement>(null);
   useEffect(() => {
     // 칸이 서랍보다 늦게 오면 초점이 서랍의 제목에 있거나, 없어진 「다시 시도」와 함께 사라졌다. 작가가 서랍의 버튼으로
-    // 옮겼으면 그대로 둔다.
-    if (document.activeElement?.tagName !== "BUTTON") {
-      ref.current?.querySelector("input")?.focus();
+    // 옮겼으면 그대로 둔다. 서랍을 연 버튼에 초점이 남아 있을 때도 있어, 서랍 안의 버튼인지 본다.
+    const fields = ref.current;
+    if (!fields?.closest("[data-window]")?.querySelector("button:focus")) {
+      fields?.querySelector("input")?.focus();
     }
   }, []);
   return (
