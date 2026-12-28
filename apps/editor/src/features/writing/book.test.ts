@@ -260,6 +260,20 @@ describe("저장", () => {
     expect(textOf(fake.at(A).doc)).toBe("내 글 a 처음");
   });
 
+  it("휴지통에 있던 책을 되살려 다시 열면, 저장할 곳이 없던 글을 저장한다", async () => {
+    await show(A);
+    type("늦은 글 ");
+    fake.state.failures.set(A, () => new SaveRejected({ kind: "rejected", code: "not-found" }));
+    await show(null);
+    await pass(1000);
+    expect(book.current().statuses.get(A)).toEqual({ kind: "rejected", code: "not-found" });
+    fake.state.failures.clear();
+    await show(A);
+    await pass(1000);
+    expect(textOf(fake.at(A).doc)).toBe("늦은 글 a 처음");
+    expect(status()).toMatchObject({ kind: "saved" });
+  });
+
   it("멈춘 챕터는 서버의 글로 바꾸면 다시 저장한다", async () => {
     await show(A);
     type("내 글 ");

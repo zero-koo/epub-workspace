@@ -601,6 +601,56 @@ test("버린 글은 로그아웃한 뒤에 되돌려도 이 기기에 남지 않
   expect(await localDrafts(page)).toEqual([]);
 });
 
+const libraryNotice = (page: Page) => banner(page, "저장하지 못한 글이");
+
+async function moveToTrash(page: Page): Promise<void> {
+  await page
+    .getByRole("banner")
+    .getByRole("button", { name: "책 정보", exact: true })
+    .press("Enter");
+  await press(page, "휴지통으로 옮기기");
+  await expect(page).toHaveURL("/");
+}
+
+test("쓰자마자 책을 휴지통으로 옮겨도 쓴 글이 서버에 있고, 되돌리면 이어서 쓴다", async ({
+  page,
+  author,
+}) => {
+  const opened = await seedChapter(author);
+  await page.goto(opened.address);
+  await write(page, "옮기기 직전의 글. ");
+  await moveToTrash(page);
+  await expect(page.getByRole("button", { name: "되돌리기" })).toBeVisible();
+  await expect.poll(async () => await localDrafts(page)).toEqual([]);
+  await expect(libraryNotice(page)).toBeHidden();
+  await press(page, "되돌리기");
+  await expect
+    .poll(async () => await bodyOf(author, opened.chapterId).catch(() => ""))
+    .toContain("옮기기 직전의 글.");
+  await page.getByRole("link", { name: /봄밤/u }).press("Enter");
+  await write(page, "이어 쓴 글. ");
+  await expect.poll(async () => await bodyOf(author, opened.chapterId)).toContain("이어 쓴 글.");
+});
+
+test("다른 기기에서 책을 휴지통으로 옮기면 못 보낸 글이 이 기기에 남고, 되살린 책을 열면 저장한다", async ({
+  page,
+  author,
+}) => {
+  const opened = await seedChapter(author);
+  await page.goto(opened.address);
+  await expect(manuscript(page)).toBeVisible();
+  await write(page, "늦은 글. ");
+  // 다른 기기에서 옮겼다. 이 탭의 글은 저장할 곳이 없어진다.
+  await author.convex.mutation(api.trash.move, { projectId: opened.projectId });
+  await expect(page.getByText("찾을 수 없습니다.")).toBeVisible();
+  await expect.poll(async () => (await localDrafts(page)).join("")).toContain("늦은 글.");
+  await author.convex.mutation(api.trash.restore, { projectId: opened.projectId });
+  await page.getByRole("link", { name: "서재로" }).press("Enter");
+  await page.getByRole("link", { name: /봄밤/u }).press("Enter");
+  await expect(manuscript(page)).toBeVisible();
+  await expect.poll(async () => await bodyOf(author, opened.chapterId)).toContain("늦은 글.");
+});
+
 test("쓰는 도중 챕터가 지워지면 이 탭의 글을 새 챕터로 되살린다", async ({ page, author }) => {
   const opened = await seedChapter(author);
   await page.goto(opened.address);
