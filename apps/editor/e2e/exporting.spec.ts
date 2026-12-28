@@ -198,6 +198,8 @@ test("저장하지 못한 글이 있으면 내보내지 않고, 이어지면 그
   author,
 }) => {
   test.setTimeout(2 * EXPORT_MS);
+  // 나타나는 도중의 흐린 글은 대비를 잴 수 없다.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   const network = await controlNetwork(context);
   const { projectId } = await openBook(page, author);
   await network.cut();
