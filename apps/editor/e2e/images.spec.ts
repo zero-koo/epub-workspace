@@ -404,7 +404,8 @@ test("주소가 죽으면 새 주소를 한 번 받아 원고와 미리보기에
     const url = route.request().url();
     dead ??= url;
     asked.push(url);
-    await (url === dead ? route.fulfill({ status: 403 }) : route.continue());
+    // Chromium 은 대역이 준 프레임에서 로컬 서버로 바로 가지 못하게 막는다.
+    await route.fulfill(url === dead ? { status: 403 } : { response: await route.fetch() });
   });
 
   await page.goto(`/books/${projectId}/chapters/${chapterId}`);

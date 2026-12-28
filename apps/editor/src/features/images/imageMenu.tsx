@@ -29,7 +29,7 @@ export function ImageMenu({ editor }: { editor: Editor }) {
     const isDone = key === "Escape" || (key === "Enter" && target === altRef.current);
     if (isDone && !isComposing(nativeEvent)) {
       nativeEvent.preventDefault();
-      editor.commands.focus();
+      editor.view.focus();
     }
   };
 

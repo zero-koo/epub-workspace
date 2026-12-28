@@ -17,12 +17,12 @@ export function UploadPlaces({ editor }: { editor: Editor }) {
         <UploadPlace
           onRemove={() => {
             places?.remove(upload.id);
-            editor.commands.focus();
+            editor.view.focus();
           }}
           onRetry={() => {
             uploads.retry([upload.id]);
             // 누른 버튼이 사라진다.
-            editor.commands.focus();
+            editor.view.focus();
           }}
           upload={upload}
         />,
