@@ -8,13 +8,6 @@ import { Button } from "../../ui/button.js";
 import { useDocValue } from "./editorValue.js";
 import type { OpenChapter } from "./openChapter.js";
 
-declare module "@tanstack/react-router" {
-  interface HistoryState {
-    /** 방금 만든 챕터다. 원고가 제목 칸에 초점을 둔다. */
-    focusTitle?: boolean;
-  }
-}
-
 interface ChapterTitleProps {
   chapterId: Id<"chapters">;
   /** 서버의 제목. */

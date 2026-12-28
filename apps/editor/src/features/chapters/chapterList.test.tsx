@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 /** 원고 세션(epub-workspace#53)과 이어지는 것과, 서버 없이 볼 수 있는 상태. 나머지는 `e2e/chapters.spec.ts` 가 본다. */
 
+import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import {
   createMemoryHistory,
@@ -15,6 +16,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { BookSession, ChapterSession, SaveStatus } from "../../contracts.js";
 import { codeMessage } from "../../lib/messages.js";
+import { useLiveQuery } from "../exporting/liveQuery.js";
 import { type Chapter, titleAsObject } from "./actions.js";
 import { ChapterList } from "./index.js";
 
@@ -92,7 +94,15 @@ async function open(
   };
   const router = createRouter({
     routeTree: createRootRoute({
-      component: () => <ChapterList book={session} chapterId={chapterId} />,
+      component: function Page() {
+        return (
+          <ChapterList
+            book={session}
+            chapterId={chapterId}
+            listing={useLiveQuery(api.chapters.list, { projectId })}
+          />
+        );
+      },
     }),
     history: createMemoryHistory(),
   });

@@ -1,12 +1,10 @@
-import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
-import { CatchBoundary, type ErrorComponentProps } from "@tanstack/react-router";
 import { Plus } from "lucide-react";
 import { type ReactNode, type Ref, useRef } from "react";
 import type { BookSession } from "../../contracts.js";
 import { IconButton } from "../../ui/button.js";
 import { Empty, Failure, Loading, Skeleton } from "../../ui/states.js";
-import { useKeptQuery } from "../writing/keptQuery.js";
+import type { Live } from "../exporting/liveQuery.js";
 import { type Chapter, type ChapterActions, useChapterActions } from "./actions.js";
 import { Rows } from "./rows.js";
 
@@ -24,29 +22,13 @@ export interface ChapterListProps {
   book: BookSession;
   /** 챕터가 하나도 없는 책이면 `null` 이다. */
   chapterId: Id<"chapters"> | null;
+  listing: Live<Chapter[]>;
 }
 
-/** 챕터 목록(docs/SCREENS.md §10). 불러오지 못해도 집필 화면은 두고 목록만 실패로 보인다. */
-export function ChapterList(props: ChapterListProps) {
-  return (
-    <CatchBoundary errorComponent={ListFailure} getResetKey={() => props.book.projectId}>
-      <LoadedList {...props} />
-    </CatchBoundary>
-  );
-}
-
-function ListFailure({ reset }: ErrorComponentProps) {
-  return (
-    <>
-      <h2 className="px-4 py-3 font-semibold">챕터</h2>
-      <Failure message="챕터 목록을 불러오지 못했습니다." onRetry={reset} />
-    </>
-  );
-}
-
-function LoadedList({ book, chapterId }: ChapterListProps) {
-  const { projectId } = book;
-  const chapters = useKeptQuery(api.chapters.list, { projectId });
+/** 챕터 목록(docs/SCREENS.md §10). */
+export function ChapterList({ book, chapterId, listing }: ChapterListProps) {
+  const { hasFailed, retry } = listing;
+  const chapters = hasFailed ? undefined : listing.value;
   const actions = useChapterActions(book, chapters ?? NONE, chapterId);
   const areaRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLElement>(null);
@@ -54,7 +36,11 @@ function LoadedList({ book, chapterId }: ChapterListProps) {
   return (
     <div className="flex-1 pb-2" ref={areaRef}>
       <Header actions={actions} isReady={chapters !== undefined} ref={headerRef} />
-      {chapters === undefined && <LoadingRows />}
+      {hasFailed ? (
+        <Failure message="챕터 목록을 불러오지 못했습니다." onRetry={retry} />
+      ) : (
+        chapters === undefined && <LoadingRows />
+      )}
       {chapters?.length === 0 && <Empty title="챕터가 없습니다." />}
       {chapters !== undefined && chapters.length > 0 && (
         <Rows

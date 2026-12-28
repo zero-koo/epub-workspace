@@ -61,11 +61,11 @@ test("챕터를 만들다 실패하면 챕터가 없는 책이 열리고 다시 
   await page.getByRole("banner").getByRole("button", { name: "새 책" }).press("Enter");
   await page.getByLabel("제목").fill("봄밤");
   await page.getByRole("button", { name: "만들기" }).press("Enter");
-  await expect(page.getByText("챕터가 없습니다.")).toBeVisible();
+  await expect(page.getByRole("main").getByText("챕터가 없습니다.")).toBeVisible();
   await expect(page).toHaveURL(/\/books\/[^/]+$/u);
 
   failure.repair();
-  await page.getByRole("button", { name: "새 챕터" }).press("Enter");
+  await page.getByRole("main").getByRole("button", { name: "새 챕터" }).press("Enter");
   await expect(page).toHaveURL(CHAPTER_ADDRESS);
 });
 

@@ -3,6 +3,8 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { expectAccessible } from "./support/accessibility.js";
 import type { Author } from "./support/authors.js";
 import { type SeededBook, seedBook } from "./support/books.js";
+import { failFunction } from "./support/failure.js";
+import { controlNetwork } from "./support/network.js";
 import { test } from "./support/test.js";
 import { atEachWidth } from "./support/widths.js";
 
@@ -266,6 +268,45 @@ test("지금 연 챕터를 지우면 다음, 없으면 앞 챕터가 열리고, 
   await expect.poll(async () => await savedTitles(author, book)).toEqual([]);
 });
 
+test("챕터가 없는 책에서 목록의 「새 챕터」로 만들어 연다", async ({ page, author }) => {
+  const { projectId } = await seedBook(author, { chapters: [] });
+  await page.goto(`/books/${projectId}`);
+  await expect(listOf(page)).toContainText("챕터가 없습니다.");
+  await expectAccessible(page);
+  await listOf(page).getByRole("button", { name: "새 챕터" }).press("Enter");
+  await expect(linksOf(page)).toHaveText(["1화"]);
+  await expect(page.getByRole("textbox", { name: "챕터 제목" })).toBeFocused();
+  await expect(page).toHaveURL(/\/chapters\/\w+$/u);
+});
+
+test("저장하지 못한 챕터의 줄에 「저장 안 됨」이 보이고, 이어지면 없어진다", async ({
+  page,
+  author,
+  context,
+}) => {
+  const network = await controlNetwork(context);
+  await openBook(page, author);
+  const manuscript = page.getByRole("main").locator("[contenteditable=true]");
+  await manuscript.press("a");
+  await network.cut();
+  await manuscript.press("b");
+  await expect(rowOf(page, "1화")).toContainText("저장 안 됨");
+  await expectAccessible(page);
+  await network.restore();
+  await expect(rowOf(page, "1화")).not.toContainText("저장 안 됨", { timeout: 20_000 });
+});
+
+test("고치던 챕터를 지워도 저장 실패가 남지 않는다", async ({ page, author }) => {
+  const book = await openBook(page, author);
+  await page.getByRole("main").locator("[contenteditable=true]").press("a");
+  await chooseFromMenu(page, "1화", "지우기");
+  await page.getByRole("button", { name: "챕터 지우기" }).press("Enter");
+  await expect(page).toHaveURL(pathOf(book, 1));
+  await expect(linksOf(page)).toHaveText(["2화", "3화"]);
+  await expect(page.getByRole("main").locator("[contenteditable=true]")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
 test("다른 탭에서 바꾼 순서가 저절로 보인다", async ({ page, author, context }) => {
   const book = await openBook(page, author);
   const other = await context.newPage();
@@ -276,10 +317,7 @@ test("다른 탭에서 바꾼 순서가 저절로 보인다", async ({ page, aut
 
 test("불러오는 동안 회색 줄 여덟 개가 보인다", async ({ page, author }) => {
   const held = Promise.withResolvers<void>();
-  await holdList(page, async (send) => {
-    await held.promise;
-    send();
-  });
+  await holdList(page, held.promise);
   const book = await seedBook(author, { chapters: titles(2) });
   await page.goto(pathOf(book));
   const loading = listOf(page).locator("[aria-busy=true]");
@@ -291,13 +329,12 @@ test("불러오는 동안 회색 줄 여덟 개가 보인다", async ({ page, au
 });
 
 test("목록을 불러오지 못하면 알리고, 다시 시도하면 보인다", async ({ page, author }) => {
-  let isBroken = true;
-  await holdList(page, (send, fail) => (isBroken ? fail() : send()));
+  const failure = await failFunction(page, "chapters:list");
   const book = await seedBook(author, { chapters: titles(2) });
   await page.goto(pathOf(book));
   await expect(listOf(page).getByRole("alert")).toHaveText("챕터 목록을 불러오지 못했습니다.");
   await expectAccessible(page);
-  isBroken = false;
+  failure.repair();
   await listOf(page).getByRole("button", { name: "다시 시도" }).press("Enter");
   await expect(linksOf(page)).toHaveText(["1화", "2화"]);
 });
@@ -366,14 +403,17 @@ test("마우스 없이 목록의 일을 끝낸다", async ({ page, author, brows
   await page.keyboard.press("End");
   await page.keyboard.press("Enter");
   const question = page.getByRole("alertdialog");
-  await expect(question.getByRole("button", { name: "그만두기" })).toBeFocused();
+  await expect(question.getByRole("heading")).toBeFocused();
   await page.keyboard.press(tab);
+  await page.keyboard.press(tab);
+  await expect(question.getByRole("button", { name: "챕터 지우기" })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(linksOf(page)).toHaveText(["2화", "3화", "4화"]);
 
   await listOf(page).getByRole("button", { name: "새 챕터" }).focus();
   await page.keyboard.press("Enter");
   await expect(linksOf(page)).toHaveText(["2화", "3화", "4화", "4화"]);
+  await expect(page.getByRole("textbox", { name: "챕터 제목" })).toBeFocused();
 });
 
 test("줄을 오른쪽 버튼으로 눌러도 같은 메뉴가 열린다", async ({ page, author }) => {
@@ -426,11 +466,8 @@ test("폭 1280, 768, 320 에서 가로로 밀리지 않고, 좁으면 서랍에�
   });
 });
 
-/** `chapters.list` 의 첫 답을 붙잡는다. `fail` 은 서버가 실패한 것처럼 답한다. */
-async function holdList(
-  page: Page,
-  answer: (send: () => void, fail: () => void) => unknown,
-): Promise<void> {
+/** `chapters.list` 의 답을 `released` 까지 붙잡는다. */
+async function holdList(page: Page, released: Promise<void>): Promise<void> {
   await page.routeWebSocket(/\/sync$/u, (socket) => {
     const server = socket.connectToServer();
     const lists = new Set<number>();
@@ -444,25 +481,14 @@ async function holdList(
       server.send(message);
     });
     server.onMessage(async (message) => {
-      const received = JSON.parse(String(message));
-      const isList = ({ type, queryId }: { type: string; queryId: number }) =>
-        type === "QueryUpdated" && lists.has(queryId);
-      if (received.type !== "Transition" || !received.modifications.some(isList)) {
-        socket.send(message);
-        return;
+      const { type, modifications } = JSON.parse(String(message));
+      const hasList =
+        type === "Transition" &&
+        modifications.some(({ queryId }: { queryId: number }) => lists.has(queryId));
+      if (hasList) {
+        await released;
       }
-      await answer(
-        () => socket.send(message),
-        () => {
-          received.modifications = received.modifications.map(
-            (change: { type: string; queryId: number }) =>
-              isList(change)
-                ? { type: "QueryFailed", queryId: change.queryId, errorMessage: "", logLines: [] }
-                : change,
-          );
-          socket.send(JSON.stringify(received));
-        },
-      );
+      socket.send(message);
     });
   });
 }
