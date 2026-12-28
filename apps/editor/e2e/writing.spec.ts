@@ -2,6 +2,7 @@ import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import type { ChapterDoc } from "@epub/chapter";
 import { expect, type Page } from "@playwright/test";
+import { PREVIEW_ORIGINS } from "../csp.js";
 import { expectAccessible } from "./support/accessibility.js";
 import type { Author } from "./support/authors.js";
 import { paragraphs, seedBook } from "./support/books.js";
@@ -403,6 +404,18 @@ test("본문의 이미지가 보인다", async ({ page, author }) => {
 });
 
 test("미리보기를 켜면 지금 쓰는 글이 보이고, 고치면 따라온다", async ({ page, author }) => {
+  // 진짜 미리보기 사이트는 `preview.spec.ts` 가 본다. 여기서는 받은 글을 그대로 적는다.
+  await page.route(
+    `${PREVIEW_ORIGINS.development}/**`,
+    async (route) =>
+      await route.fulfill({
+        contentType: "text/html; charset=utf-8",
+        body: `<body><script>
+          addEventListener("message", ({ data }) => { document.body.textContent = data.xhtml; });
+          parent.postMessage({ type: "ready" }, "*");
+        </script></body>`,
+      }),
+  );
   await openBook(page, author, [paragraphs("첫 문단")]);
   await page.getByRole("button", { name: "미리보기" }).press("Enter");
   const preview = page.frameLocator("iframe").locator("body");
