@@ -11,7 +11,7 @@ import { isComposing, useShortcuts } from "../../lib/shortcuts.js";
 import { IconButton } from "../../ui/button.js";
 import { TextField } from "../../ui/field.js";
 import { Loading, Skeleton } from "../../ui/states.js";
-import { useKeptQuery } from "../writing/keptQuery.js";
+import { useLiveQuery } from "../exporting/liveQuery.js";
 import { clearSearch, type Found, foundOf, searchFor, showCurrent, stepTo } from "./extensions.js";
 import { SidePanel } from "./sidePanel.js";
 import { withTitle } from "./titles.js";
@@ -143,7 +143,7 @@ function InChapter({
 }
 
 function Titles({ projectId, query }: { projectId: Id<"projects">; query: string }) {
-  const chapters = useKeptQuery(api.chapters.list, { projectId });
+  const { value: chapters } = useLiveQuery(api.chapters.list, { projectId });
   const { chapterId: openId } = useParams({ strict: false });
   if (chapters === undefined) {
     return (

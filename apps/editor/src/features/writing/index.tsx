@@ -9,6 +9,7 @@ import { ShortcutsDialog } from "../../ui/shortcutsDialog.js";
 import { BookInfo } from "../bookInfo/index.js";
 import { ChapterList } from "../chapters/index.js";
 import { Exporting } from "../exporting/index.js";
+import { useLiveQuery } from "../exporting/liveQuery.js";
 import { ExportingMark } from "../exporting/mark.js";
 import { Find } from "../find/index.js";
 import { History, KeepVersion } from "../history/index.js";
@@ -37,7 +38,8 @@ export interface WritingProps {
 export function Writing({ projectId, chapterId, at }: WritingProps) {
   const router = useRouter();
   const project = useKeptQuery(api.projects.get, { projectId });
-  const chapters = useKeptQuery(api.chapters.list, { projectId });
+  const listing = useLiveQuery(api.chapters.list, { projectId });
+  const { value: chapters } = listing;
   const [window, setWindow] = useState<WritingWindow | null>(null);
   const [side, setSide] = useState<SidePanel | null>(null);
   const { book, view, images, retry, hasLocalBackup } = useBookSession(
@@ -66,11 +68,9 @@ export function Writing({ projectId, chapterId, at }: WritingProps) {
       <WritingFrame
         book={project ?? null}
         chapters={
-          chapterId !== null && (
-            <Beside>
-              <ChapterList book={book} chapterId={chapterId} />
-            </Beside>
-          )
+          <Beside>
+            <ChapterList book={book} chapterId={chapterId} listing={listing} />
+          </Beside>
         }
         characters={characters}
         exportingMark={<ExportingMark key={projectId} projectId={projectId} />}

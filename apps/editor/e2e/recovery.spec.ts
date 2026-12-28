@@ -5,6 +5,7 @@ import { type BrowserContext, expect, type Locator, type Page } from "@playwrigh
 import { expectAccessible } from "./support/accessibility.js";
 import type { Author } from "./support/authors.js";
 import { paragraphs, seedBook } from "./support/books.js";
+import { failFunction } from "./support/failure.js";
 import { seedImage } from "./support/images.js";
 import { test } from "./support/test.js";
 import { atEachWidth } from "./support/widths.js";
@@ -471,6 +472,24 @@ test("로그아웃하면 이 기기에 원고가 없다", async ({ page, context
   // 함께 열려 있던 탭의 글도 다음 사람에게 보이지 않는다.
   await expect(other.getByText("다른 탭의 글.")).toBeHidden();
   expect(await localDrafts(page)).toEqual([]);
+});
+
+test("챕터 목록을 받지 못해 제목을 몰라도 쓴 글이 이 기기에 남는다", async ({
+  page,
+  context,
+  author,
+}) => {
+  await failFunction(page, "chapters:list");
+  await page.goto((await seedChapter(author)).address);
+  await expect(page.getByText("챕터 목록을 불러오지 못했습니다.")).toBeVisible();
+  // 저장이 가지 않게 한다.
+  await context.setOffline(true);
+  await write(page, "제목 모르고 쓴 글. ");
+  await expect
+    .poll(async () => await readDrafts(page))
+    .toMatchObject([
+      { doc: expect.stringContaining("제목 모르고 쓴 글."), title: "", isTitleUnsaved: false },
+    ]);
 });
 
 test("버린 글은 로그아웃한 뒤에 되돌려도 이 기기에 남지 않는다", async ({

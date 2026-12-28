@@ -317,7 +317,7 @@ for (const [at, text] of [
 test("챕터가 없는 책에서 새 챕터를 만들어 쓴다", async ({ page, author }) => {
   const { projectId } = await seedBook(author);
   await page.goto(`/books/${projectId}`);
-  await expect(page.getByText("챕터가 없습니다.")).toBeVisible();
+  await expect(page.getByRole("main").getByText("챕터가 없습니다.")).toBeVisible();
   await expectAccessible(page);
   await page.getByRole("main").getByRole("button", { name: "새 챕터" }).press("Enter");
   await expect(titleField(page)).toBeFocused();
