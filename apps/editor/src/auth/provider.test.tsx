@@ -53,6 +53,15 @@ it("Convex 의 상태를 화면이 쓰는 단계로 바꾼다", () => {
   expect(phaseWhen({ isLoading: false, isAuthenticated: false })).toBe("signed-out");
 });
 
+it("서버의 답을 기다리지 않고 이 기기의 로그인을 지운다", () => {
+  convex.signOut.mockReturnValue(new Promise(() => undefined));
+  localStorage.setItem("__convexAuthJWT_http1270011", "a");
+  localStorage.setItem("__convexAuthRefreshToken_http1270011", "b");
+  phaseWhen({ isLoading: false, isAuthenticated: true });
+  act(() => void auth.signOut());
+  expect(localStorage).toHaveLength(0);
+});
+
 it("로그아웃하는 동안은 세션이 끝난 것과 구별하고, 돌아갈 주소를 잊는다", async () => {
   const revoked = Promise.withResolvers<void>();
   convex.signOut.mockReturnValue(revoked.promise);
