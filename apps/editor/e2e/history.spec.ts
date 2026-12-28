@@ -383,6 +383,9 @@ test("두 창이 두 화면색과 폭 세 가지에서 접근성 위반이 없�
   await listOf(page).press("End");
   await listOf(page).press("ArrowUp");
   await expect(oldTextOf(page)).toContainText("가가가");
+  // 글이 보이면 복원 버튼이 서서히 켜진다. 흐린 동안의 색은 재지 않는다.
+  await expect(buttonOf(page, "현재로 복원")).toBeEnabled();
+  await expect(buttonOf(page, "현재로 복원")).toHaveCSS("opacity", "1");
   const look = async () => {
     await expectAccessible(page);
     expect(
