@@ -97,7 +97,7 @@ The two sites name each other, so an address that changes must change here too:
 | Preview address | `PREVIEW_ORIGINS` in `apps/editor/csp.ts`, for both the frame and the editor's `frame-src` |
 | Editor address | `frame-ancestors` in `apps/preview/vercel.ts` |
 | Production Blob store | `BLOB_ORIGINS` in `apps/editor/csp.ts` and `img-src` in `apps/preview/vercel.ts` |
-| Development Blob store | `BLOB_ORIGINS` in `apps/editor/csp.ts` and `apps/preview/vite.config.ts` |
+| Development Blob store | `BLOB_ORIGINS` in `apps/editor/csp.ts`, `apps/preview/vite.config.ts` and `STORE_HOST` in `packages/backend/scripts/lib/devDeployment.ts` |
 
 The editor sends the manuscript to whatever site is at the preview address. Before you write a new one, check that Vercel has assigned it to this project.
 
@@ -133,4 +133,5 @@ docker run --rm --init --ipc=host --platform linux/amd64 -v "$PWD:$PWD" -w "$PWD
 - `docs/ARCHITECTURE.md` — modules, data model, flows, security, testing, known debts
 - `docs/adr/` — architecture decision records
 - `CONTEXT.md` — domain glossary
+- `RELEASE_CHECKLIST.md` — what a person checks in production before a release, with the results
 - `AGENTS.md` — agent conventions (issue tracker, triage labels, domain docs)
