@@ -60,7 +60,10 @@ export interface Autosaver {
   flush: () => Promise<FlushResult>;
   /** 때를 기다리지 않고 보낸다. 멈춰 두었으면 보내지 않는다. */
   hurry: () => void;
-  /** 네트워크나 로그인이 바뀌었다. 실패한 저장을 바로 다시 한다. */
+  /**
+   * 네트워크나 로그인이 바뀌었거나 챕터를 다시 열었다. 실패한 저장을 바로 다시 한다. 저장할 곳이 없던 글도 다시 보낸다. 책을
+   * 휴지통에서 되살렸을 수 있다.
+   */
   wake: () => void;
   /** 다른 곳에서 먼저 저장했다. `reset` 할 때까지 보내지 않는다. */
   markStale: () => void;
@@ -217,6 +220,8 @@ export function createAutosaver({ send, isOnline, onChange }: AutosaverOptions):
     wake: () => {
       if (phase.kind === "failed" && isOnline()) {
         phase = { ...phase, retryAt: Date.now() };
+      } else if (phase.kind === "rejected" && phase.code === "not-found") {
+        phase = { kind: "ready" };
       }
       settle();
       schedule();

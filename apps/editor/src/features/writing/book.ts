@@ -202,6 +202,7 @@ export function createBook({ server, onReloaded }: BookOptions): Book {
       const chapter = chapterId === null ? undefined : chapters.get(chapterId);
       if (chapterId === null || chapter !== undefined) {
         turns += 1;
+        chapter?.wake();
         publish({
           chapterId,
           view: chapter === undefined ? { kind: "loading" } : { kind: "open", chapter },

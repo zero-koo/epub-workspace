@@ -27,6 +27,11 @@ export function forgetBooks(): void {
   books.clear();
 }
 
+/** 책을 휴지통으로 옮기기 전에 부른다. 옮긴 뒤에는 저장할 곳이 없다. 보내지 못한 글은 이 기기에 남는다. */
+export async function saveBook(projectId: Id<"projects">): Promise<void> {
+  await books.get(projectId)?.flushAll();
+}
+
 const LOADING: ChapterView = { kind: "loading" };
 
 /** 열려 있는 책. 챕터를 옮기면 앞 챕터를 저장하고 새 챕터를 연다. */

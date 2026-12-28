@@ -16,6 +16,7 @@ import { UnsavedNotice } from "../recovery/index.js";
 import { useTitleFocus } from "../trash/focus.js";
 import { restoreFailure } from "../trash/restore.js";
 import { titleAsObject } from "../trash/title.js";
+import { saveBook } from "../writing/session.js";
 import { BookTile } from "./bookTile.js";
 import { useCoverUrls } from "./coverUrls.js";
 import { DropZone } from "./dropZone.js";
@@ -205,6 +206,7 @@ function Shelf({ books, emptyActions, onProblems }: ShelfProps) {
   const moveToTrash = async ({ _id: projectId, title }: Project) => {
     onProblems(NO_PROBLEMS);
     try {
+      await saveBook(projectId);
       await move({ projectId });
       notify(`${titleAsObject(title)} 휴지통으로 옮겼습니다.`, {
         label: "되돌리기",

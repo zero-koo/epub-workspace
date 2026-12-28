@@ -9,6 +9,7 @@ import { ConfirmDialog } from "../../ui/dialog.js";
 import { notify } from "../../ui/notices.js";
 import { restoreFailure } from "../trash/restore.js";
 import { titleAsObject } from "../trash/title.js";
+import { saveBook } from "../writing/session.js";
 
 interface BookActionsProps {
   projectId: Id<"projects">;
@@ -41,6 +42,7 @@ export function BookActions({ projectId, title, importId, isDirty, onLeave }: Bo
   const moveToTrash = async () => {
     setStep("moving");
     try {
+      await saveBook(projectId);
       await move({ projectId });
     } catch (error) {
       setStep({ failed: errorMessage(error) });
