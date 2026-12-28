@@ -1,11 +1,11 @@
 import { useId } from "react";
 import { formatMoment } from "../../lib/format.js";
+import type { Live } from "../../lib/liveQuery.js";
 import { exportFailureMessage } from "../../lib/messages.js";
 import { Failure, Loading, Skeleton } from "../../ui/states.js";
 import type { Download } from "./download.js";
 import { DownloadButton, DownloadProblem } from "./downloadButton.js";
 import type { ExportRow } from "./exportRow.js";
-import type { Live } from "./liveQuery.js";
 import { ValidationResult } from "./validation.js";
 
 interface PastFilesProps {
@@ -17,21 +17,21 @@ interface PastFilesProps {
 
 /** 끝난 내보내기와 실패한 내보내기. 최근 것부터다. */
 export function PastFiles({ exports, shownAbove, download }: PastFilesProps) {
-  const { value: rows, hasFailed, retry } = exports;
+  const { value: rows, error, retry } = exports;
   const past = rows?.filter(({ exportId }) => exportId !== shownAbove);
-  if (past?.length === 0 && shownAbove !== undefined && !hasFailed) {
+  if (past?.length === 0 && shownAbove !== undefined && error === null) {
     return null;
   }
   return (
     <section className="flex flex-col gap-1">
       <h3 className="font-semibold">지난 파일</h3>
-      {hasFailed ? (
+      {error === null ? (
+        <Rows download={download} rows={past} />
+      ) : (
         <Failure
           message="지난 파일을 불러오지 못했습니다. 만든 파일은 그대로 있습니다."
           onRetry={retry}
         />
-      ) : (
-        <Rows download={download} rows={past} />
       )}
     </section>
   );

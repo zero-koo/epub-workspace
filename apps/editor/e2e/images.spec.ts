@@ -134,9 +134,6 @@ async function tabTo(page: Page, target: Locator) {
   }).toPass({ intervals: [0] });
 }
 
-/** 창이 열리는 동안의 옅은 글을 대비가 모자란 것으로 보지 않게 한다. */
-const stopMotion = (page: Page) => page.emulateMedia({ reducedMotion: "reduce" });
-
 const isLoaded = (picture: Locator) =>
   picture.evaluate((element: HTMLImageElement) => element.complete && element.naturalWidth > 0);
 
@@ -274,7 +271,6 @@ test("올리는 동안 저장한 본문에는 이미지가 없고, 앞의 글을
 
 test("거절된 한 장만 까닭이 남고, 다시 시도는 실패한 것만 한다", async ({ page, author }) => {
   const { chapterId } = await openChapter(page, author);
-  await stopMotion(page);
   let puts = 0;
   let isFirstTry = true;
   await page.route(PUTS, async (route) => {
@@ -433,7 +429,6 @@ test("주소가 죽으면 새 주소를 한 번 받아 원고와 미리보기에
 
 test("서랍은 50장씩 받고, 쓰지 않는 이미지에만 남은 날이 보인다", async ({ page, author }) => {
   const { projectId, chapterId } = await openChapter(page, author);
-  await stopMotion(page);
   await seedImages(author, projectId, 50);
   await seedImage(author, projectId);
   await page.getByRole("button", { name: "이미지", exact: true }).press("Enter");
@@ -461,7 +456,6 @@ test("서랍은 50장씩 받고, 쓰지 않는 이미지에만 남은 날이 보
 test("서랍에서도 한 장이 거절되면 나머지는 올라가고 까닭이 보인다", async ({ page, author }) => {
   await openChapter(page, author);
   await page.getByRole("button", { name: "이미지", exact: true }).press("Enter");
-  await stopMotion(page);
   let isFirstTry = true;
   await page.route(PUTS, async (route) => {
     const cut = isFirstTry && isCutFile(route);
@@ -486,7 +480,6 @@ test("서랍에서도 한 장이 거절되면 나머지는 올라가고 까닭�
 });
 
 test("서랍의 비어 있음, 불러오는 중, 실패", async ({ page, author }) => {
-  await stopMotion(page);
   const list = await controlList(page, "hold");
   await openChapter(page, author);
   const rail = page.getByRole("button", { name: "이미지", exact: true });
@@ -503,7 +496,6 @@ test("서랍의 비어 있음, 불러오는 중, 실패", async ({ page, author 
 });
 
 test("서랍을 불러오지 못하면 다시 시도한다", async ({ page, author }) => {
-  await stopMotion(page);
   const list = await controlList(page, "fail");
   await openChapter(page, author);
   await page.getByRole("button", { name: "이미지", exact: true }).press("Enter");
@@ -587,7 +579,6 @@ test("이미지가 든 원고와 서랍에 접근성 위반이 없고 가로로 
   page,
   author,
 }) => {
-  await stopMotion(page);
   const { projectId, chapterId } = await openChapter(page, author);
   const assetId = await seedImage(author, projectId);
   await author.convex.mutation(api.chapters.save, {

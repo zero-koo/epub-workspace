@@ -93,4 +93,16 @@ export const rememberFileName = (importId: ImportId, fileName: string): void =>
 
 export const closeImport = (importId: ImportId): void => write(importId, { isClosed: true });
 
+/** 로그아웃했다. */
+export function forgetNotes(): void {
+  text = null;
+  notes = new Map();
+  try {
+    localStorage.removeItem(KEY);
+  } catch {
+    // 적어 둔 것이 없다.
+  }
+  notifyAll();
+}
+
 export const useNotes = (): Notes => useSyncExternalStore(subscribe, read);

@@ -227,6 +227,54 @@ describe("저장", () => {
     expect(await current().session().flush()).toBe("stale");
   });
 
+  it.each([
+    ["번호를 먼저 알아도", 0],
+    ["보내는 동안 올라가도", 500],
+  ])(
+    "서버의 글이 내가 마지막으로 저장한 글 그대로면 번호만 오른 것이다. %s 이어서 저장한다",
+    async (_, delay) => {
+      await show(A);
+      type("하나 ");
+      await pass(800);
+      type("둘 ");
+      fake.state.delay = delay;
+      await pass(delay === 0 ? 0 : 900);
+      // 이 탭이 남긴 수동 저장은 글을 바꾸지 않고 번호만 올린다.
+      fake.saveElsewhere(A, "하나 a 처음");
+      await pass(5000);
+      expect(status()).toMatchObject({ kind: "saved" });
+      expect(textOf(fake.at(A).doc)).toBe("둘 하나 a 처음");
+      expect(current().session().baseVersion).toBe(fake.at(A).version);
+    },
+  );
+
+  it("번호가 오른 까닭을 묻다 끊기면 다음 저장 때 다시 묻는다", async () => {
+    await show(A);
+    type("내 글 ");
+    fake.state.openFailure = new Error("끊김");
+    fake.saveElsewhere(A, "a 처음");
+    await pass(900);
+    expect(status()).toMatchObject({ kind: "retrying" });
+    fake.state.openFailure = null;
+    await pass(5000);
+    expect(textOf(fake.at(A).doc)).toBe("내 글 a 처음");
+  });
+
+  it("휴지통에 있던 책을 되살려 다시 열면, 저장할 곳이 없던 글을 저장한다", async () => {
+    await show(A);
+    type("늦은 글 ");
+    fake.state.failures.set(A, () => new SaveRejected({ kind: "rejected", code: "not-found" }));
+    await show(null);
+    await pass(1000);
+    expect(book.current().statuses.get(A)).toEqual({ kind: "rejected", code: "not-found" });
+    fake.state.failures.clear();
+    await show(A);
+    book.wake();
+    await pass(1000);
+    expect(textOf(fake.at(A).doc)).toBe("늦은 글 a 처음");
+    expect(status()).toMatchObject({ kind: "saved" });
+  });
+
   it("멈춘 챕터는 서버의 글로 바꾸면 다시 저장한다", async () => {
     await show(A);
     type("내 글 ");

@@ -31,7 +31,7 @@ export function ShortcutsDialog(props: ShortcutsDialogProps) {
             <dd className="text-muted">{shortcutLabel(key)}</dd>
           </div>
         ))}
-        <dt>고른 글의 메뉴로 초점 옮기기</dt>
+        <dt>커서 자리의 메뉴로 초점 옮기기</dt>
         <dd className="text-muted">Alt+F10</dd>
       </dl>
     </Dialog>

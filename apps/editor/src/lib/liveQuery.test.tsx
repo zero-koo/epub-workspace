@@ -6,12 +6,12 @@ import { useLiveQuery } from "./liveQuery.js";
 import { close, FakeConvex, press, show, text } from "./testing.js";
 
 function Titles() {
-  const { value, hasFailed, retry } = useLiveQuery(api.chapters.list, {
+  const { value, error, retry } = useLiveQuery(api.chapters.list, {
     projectId: "book" as Id<"projects">,
   });
   return (
     <button onClick={retry} type="button">
-      {value?.map(({ title }) => title).join()} {hasFailed ? "실패" : "정상"}
+      {value?.map(({ title }) => title).join()} {error === null ? "정상" : "실패"}
     </button>
   );
 }

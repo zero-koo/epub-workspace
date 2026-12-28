@@ -5,13 +5,13 @@ import { useParams } from "@tanstack/react-router";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { formatCount } from "../../lib/format.js";
+import { useLiveQueries, useLiveQuery } from "../../lib/liveQuery.js";
+import { titleAsObject } from "../../lib/particle.js";
 import { PREVIEW, useSetting } from "../../lib/settings.js";
 import { Button, ButtonLink, IconButton } from "../../ui/button.js";
 import { ProgressBar } from "../../ui/progressBar.js";
 import { Failure } from "../../ui/states.js";
 import { chooseFiles } from "../library/files.js";
-import { titleAsObject } from "../trash/title.js";
-import { useAnswers } from "./answers.js";
 import { closeImport, useNotes } from "./device.js";
 import { isRunning, type Line, type LineState, linesOf, stageOf, summaryOf } from "./lines.js";
 import { uploads, useImportServer, useUploads } from "./server.js";
@@ -140,8 +140,8 @@ function useLines(): { lines: Line[]; hasFailed: boolean } {
   const state = useUploads();
   const notes = useNotes();
   const now = useNow();
-  const [list] = useAnswers(api.imports.list, [{}]);
-  const listed = list?.kind === "ready" ? list.value : [];
+  const { value: list, error } = useLiveQuery(api.imports.list, {});
+  const listed = list ?? [];
   const listedIds = new Set(listed.map(({ importId }) => importId));
 
   const ours = state.uploads.flatMap(({ importId, step }) =>
@@ -159,9 +159,9 @@ function useLines(): { lines: Line[]; hasFailed: boolean } {
     setWatched(new Set([...watched, ...fresh.map(({ importId }) => importId)]));
   }
   const missing =
-    list?.kind === "ready"
-      ? [...new Set([...watched, ...ours])].filter((importId) => !listedIds.has(importId))
-      : [];
+    list === undefined
+      ? []
+      : [...new Set([...watched, ...ours])].filter((importId) => !listedIds.has(importId));
   const views = useViews(missing);
 
   const targets = ours.flatMap((importId) => {
@@ -180,19 +180,19 @@ function useLines(): { lines: Line[]; hasFailed: boolean } {
   const seen = new Set([...watched, ...views.keys()]);
   return {
     lines: linesOf({ ...state, summaries, repeats, seen, notes, now }),
-    hasFailed: list?.kind === "error",
+    hasFailed: error !== null,
   };
 }
 
 function useViews(importIds: readonly ImportId[]): Map<ImportId, ImportView> {
-  const answers = useAnswers(
+  const answers = useLiveQueries(
     api.imports.get,
     importIds.map((importId) => ({ importId })),
   );
   return new Map(
     importIds.flatMap((importId, index) => {
-      const answer = answers[index];
-      return answer?.kind === "ready" ? [[importId, answer.value]] : [];
+      const view = answers[index]?.value;
+      return view === undefined ? [] : [[importId, view]];
     }),
   );
 }
@@ -202,7 +202,7 @@ function useSummaries(views: ReadonlyMap<ImportId, ImportView>): ImportSummary[]
   const projectIds = [...views.values()].flatMap(({ progress }) =>
     progress.status === "done" ? progress.projectId : [],
   );
-  const projects = useAnswers(
+  const projects = useLiveQueries(
     api.projects.get,
     projectIds.map((projectId) => ({ projectId })),
   );
@@ -214,12 +214,12 @@ function useSummaries(views: ReadonlyMap<ImportId, ImportView>): ImportSummary[]
       return { importId, ...progress };
     }
     const project = projects[projectIds.indexOf(progress.projectId)];
-    return project?.kind === "ready"
-      ? {
+    return project?.value === undefined || project.error !== null
+      ? []
+      : {
           ...{ importId, ...progress, title: project.value.title },
           warningCount: warnings.length + omittedWarnings,
-        }
-      : [];
+        };
   });
 }
 
@@ -237,16 +237,14 @@ function useNow(): number {
 function useResume(): void {
   const server = useImportServer();
   const { uploads: ours } = useUploads();
-  const [list] = useAnswers(api.imports.list, [{}]);
-  const waiting =
-    list?.kind === "ready" ? list.value.filter(({ status }) => status === "awaiting-upload") : [];
+  const { value: list = [] } = useLiveQuery(api.imports.list, {});
+  const waiting = list.filter(({ status }) => status === "awaiting-upload");
   // 자리를 청한 답이 오기 전에 목록에 먼저 보인다. 그 사이에는 이 탭의 것인지 모른다.
   const isUnsure = ours.some(({ importId, step }) => importId === null && step.kind !== "failed");
   const unknown = waiting
     .map(({ importId }) => importId)
     .filter((importId) => !ours.some((upload) => upload.importId === importId));
-  const failed =
-    list?.kind === "ready" ? list.value.filter(({ status }) => status === "failed") : [];
+  const failed = list.filter(({ status }) => status === "failed");
   const stoppedElsewhere = ours.filter(
     ({ importId, step }) =>
       step.kind === "sending" && failed.some((summary) => summary.importId === importId),

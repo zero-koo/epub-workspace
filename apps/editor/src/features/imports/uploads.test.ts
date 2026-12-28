@@ -53,6 +53,16 @@ it("올리고 시작한다", async () => {
   expect(step()).toEqual({ kind: "begun" });
 });
 
+it("자리를 기다리는 사이 로그아웃하면 파일 이름을 이 기기에 남기지 않는다", async () => {
+  const reserved = Promise.withResolvers<{ importId: Id<"imports">; uploadUrl: string }>();
+  server.requestUpload.mockReturnValue(reserved.promise);
+  uploads.start([book()], server);
+  uploads.reset();
+  reserved.resolve({ importId: ID, uploadUrl: "blob" });
+  await settle();
+  expect(localStorage).toHaveLength(0);
+});
+
 it("답만 잃었으면 다시 올리지도 취소하지도 않는다", async () => {
   send.mockImplementation(lost("offline"));
   uploads.start([book()], server);

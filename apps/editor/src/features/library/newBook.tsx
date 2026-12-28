@@ -4,18 +4,13 @@ import { useNavigate } from "@tanstack/react-router";
 import { useMutation } from "convex/react";
 import { useId, useRef, useState } from "react";
 import type { PanelProps } from "../../contracts.js";
-import { formatLanguage } from "../../lib/format.js";
+import { LANGUAGE_OPTIONS, type ListedLanguage } from "../../lib/languages.js";
 import { errorMessage } from "../../lib/messages.js";
 import { Button } from "../../ui/button.js";
 import { Dialog, DialogClose } from "../../ui/dialog.js";
 import { SelectField, TextField } from "../../ui/field.js";
 
-const DEFAULT_LANGUAGE = "ko";
-/** 여기에 없는 언어는 만든 뒤 책 정보에서 적는다. */
-const LANGUAGES = [DEFAULT_LANGUAGE, "en", "ja", "zh-Hans", "zh-Hant"].map((value) => ({
-  value,
-  label: formatLanguage(value),
-}));
+const DEFAULT_LANGUAGE: ListedLanguage = "ko";
 const TITLE_LIMIT = 500;
 
 /** 제목과 언어를 묻고 책과 「1화」를 만들어 연다(docs/SCREENS.md §5). */
@@ -25,7 +20,7 @@ export function NewBook({ open, onClose }: PanelProps) {
   const navigate = useNavigate();
   const formId = useId();
   const [title, setTitle] = useState("");
-  const [language, setLanguage] = useState(DEFAULT_LANGUAGE);
+  const [language, setLanguage] = useState<ListedLanguage>(DEFAULT_LANGUAGE);
   const [step, setStep] = useState<"editing" | "untitled" | "making" | { failed: string }>(
     "editing",
   );
@@ -117,7 +112,12 @@ export function NewBook({ open, onClose }: PanelProps) {
           }}
           value={title}
         />
-        <SelectField label="언어" onChange={setLanguage} options={LANGUAGES} value={language} />
+        <SelectField
+          label="언어"
+          onChange={setLanguage}
+          options={LANGUAGE_OPTIONS}
+          value={language}
+        />
         {typeof step === "object" && (
           <p className="text-danger" role="alert">
             {step.failed}

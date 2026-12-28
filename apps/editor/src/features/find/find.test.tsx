@@ -19,7 +19,10 @@ import { createManuscriptEditor } from "../writing/manuscriptEditor.js";
 import { Find } from "./index.js";
 
 const server = vi.hoisted(() => ({ latest: undefined as unknown }));
-vi.mock("convex/react", () => ({ useQueries: () => ({ latest: server.latest }) }));
+vi.mock("convex/react", () => ({
+  useQueries: (queries: object) =>
+    Object.fromEntries(Object.keys(queries).map((key) => [key, server.latest])),
+}));
 
 const LOADING_SHOWN_AFTER = 200;
 const projectId = "book" as Id<"projects">;

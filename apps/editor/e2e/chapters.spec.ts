@@ -2,7 +2,7 @@ import { api } from "@epub/backend/convex/_generated/api.js";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { expectAccessible } from "./support/accessibility.js";
 import type { Author } from "./support/authors.js";
-import { type SeededBook, seedBook } from "./support/books.js";
+import { paragraphs, type SeededBook, seedBook } from "./support/books.js";
 import { failFunction } from "./support/failure.js";
 import { controlNetwork } from "./support/network.js";
 import { test } from "./support/test.js";
@@ -169,6 +169,34 @@ for (const [ending, isCanceled] of [
     await expect(linksOf(page)).toHaveText(["1화", "2화", "3화"]);
   });
 }
+
+test("열지 않은 챕터의 버전 기록을 목록에서 보고 되돌려도 보던 챕터는 그대로다", async ({
+  page,
+  author,
+}) => {
+  const book = await openBook(page, author);
+  const otherId = book.chapterIds[1]!;
+  for (const [baseVersion, text] of ["옛 글", "지금 글"].entries()) {
+    // biome-ignore lint/performance/noAwaitInLoops: 저장한 순서가 기록의 순서다
+    await author.convex.mutation(api.chapters.saveManual, {
+      chapterId: otherId,
+      doc: JSON.stringify(paragraphs(text)),
+      baseVersion: baseVersion + 1,
+    });
+  }
+  await chooseFromMenu(page, "2화", "버전 기록");
+  const history = page.getByRole("dialog", { name: "버전 기록 · 2화" });
+  const versions = history.getByRole("listbox", { name: "버전 기록" });
+  await expect(versions.getByRole("option")).toHaveCount(3);
+  await expect(history.getByRole("region", { name: "고른 기록의 글" })).toContainText("옛 글");
+  await expect(history.getByRole("button", { name: "현재로 복원" })).toBeEnabled();
+  await history.getByRole("button", { name: "현재로 복원" }).press("Enter");
+  await expect(history).toBeHidden();
+  const { doc } = await author.convex.query(api.chapters.getBody, { chapterId: otherId });
+  expect(doc).toContain("옛 글");
+  await expect(page).toHaveURL(pathOf(book));
+  await expect(page.getByRole("textbox", { name: "챕터 제목" })).toHaveValue("1화");
+});
 
 test("서버가 옮기기를 거절하면 제자리로 돌아오고 알린다", async ({ page, author }) => {
   const held = Promise.withResolvers<void>();
@@ -340,8 +368,6 @@ test("목록을 불러오지 못하면 알리고, 다시 시도하면 보인다"
 });
 
 test("밝은 화면과 어두운 화면에서 메뉴와 창까지 접근성 위반이 없다", async ({ page, author }) => {
-  // 나타나는 동안의 옅은 색을 재지 않는다.
-  await page.emulateMedia({ reducedMotion: "reduce" });
   const { chapterIds } = await openBook(page, author);
   await author.convex.mutation(api.chapters.setDraft, { chapterId: chapterIds[1]!, isDraft: true });
   await expect(rowOf(page, "2화")).toContainText("초안");

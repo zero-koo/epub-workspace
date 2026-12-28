@@ -3,7 +3,7 @@ import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import { useConvex, useConvexAuth } from "convex/react";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { BookSession } from "../../contracts.js";
-import { useKeptQuery } from "../writing/keptQuery.js";
+import { useLiveQuery } from "../../lib/liveQuery.js";
 import { type Device, knownAuthor, openDevice, rememberAuthor } from "./device.js";
 import type { Draft } from "./draft.js";
 import { findOffers, keyOf, type Offer } from "./offers.js";
@@ -17,7 +17,7 @@ export interface Recovering extends Device {
 
 export function useRecovering(): Recovering {
   const convex = useConvex();
-  const me = useKeptQuery(api.users.me, {});
+  const { value: me } = useLiveQuery(api.users.me, {});
   const userId = me?._id ?? knownAuthor();
   useEffect(() => {
     if (userId !== null) {
@@ -48,7 +48,7 @@ export function useRecording(
   title: string | null,
 ): void {
   const { projectId, current, statuses } = book;
-  const project = useKeptQuery(api.projects.get, { projectId });
+  const { value: project } = useLiveQuery(api.projects.get, { projectId });
   const backup = useSyncExternalStore(recorder.subscribe, recorder.backup);
 
   useEffect(() => {

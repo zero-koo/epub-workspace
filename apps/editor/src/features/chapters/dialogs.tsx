@@ -1,11 +1,12 @@
 import { useId, useState } from "react";
 import { countCharacters } from "../../lib/format.js";
 import { codeMessage } from "../../lib/messages.js";
+import { titleAsObject } from "../../lib/particle.js";
 import { isComposing } from "../../lib/shortcuts.js";
 import { Button } from "../../ui/button.js";
 import { ConfirmDialog, Dialog, DialogClose } from "../../ui/dialog.js";
 import { TextField } from "../../ui/field.js";
-import { type Chapter, titleAsObject } from "./actions.js";
+import { type Chapter, titleOf } from "./actions.js";
 
 /** docs/REQUIREMENTS.md §7.2. 서버도 다시 본다. */
 const MAX_TITLE = 300;
@@ -86,7 +87,7 @@ export function RemoveDialog({ chapter, open, onClose, onRemove }: RemoveDialogP
       onClose={onClose}
       onConfirm={onRemove}
       open={open}
-      title={`${titleAsObject(chapter)} 지울까요?`}
+      title={`${titleAsObject(titleOf(chapter))} 지울까요?`}
     />
   );
 }
