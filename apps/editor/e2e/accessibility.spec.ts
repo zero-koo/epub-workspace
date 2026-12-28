@@ -24,9 +24,6 @@ const ROUTES = join(import.meta.dirname, "../src/routes");
 const BOOK = join(import.meta.dirname, "../../../fixtures/synthetic/crlf-mixed.epub");
 const NARROW = { width: 320, height: 800 };
 
-// 나타나는 도중의 옅은 색을 재지 않는다.
-test.use({ contextOptions: { reducedMotion: "reduce" } });
-
 /** 심은 것. 주소의 빈자리를 채운다. */
 interface Seeded {
   projectId: string;
