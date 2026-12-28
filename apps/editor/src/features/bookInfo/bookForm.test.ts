@@ -133,11 +133,15 @@ describe("상한", () => {
     expect(() => checkBook(book([...subjects, "하나 더"]))).toThrow("too-many-items");
   });
 
-  it("제목은 비울 수 없고, 역할만 적은 기여자는 이름을 묻는다", () => {
+  it("제목은 비울 수 없고, 직접 쓰는 역할과 이름은 함께 있어야 한다", () => {
     expect(errorsOf(edited({ title: " " })).title).toBe("제목을 적어 주세요.");
-    const nameless = { name: "", roleChoice: WRITTEN, writtenRole: "감수" };
+    const nameless = { name: "", roleChoice: WRITTEN, writtenRole: "감수" } as const;
     expect(errorsOf(edited({ newContributor: nameless }))).toEqual({
       "contributors.name": "이름을 적어 주세요.",
+    });
+    const roleless = { name: "이감수", roleChoice: WRITTEN, writtenRole: "" } as const;
+    expect(errorsOf(edited({ newContributor: roleless }))).toEqual({
+      "contributors.role": "역할을 적어 주세요.",
     });
   });
 });

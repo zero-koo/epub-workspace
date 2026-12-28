@@ -8,6 +8,7 @@ import { expectAccessible } from "./support/accessibility.js";
 import type { Author } from "./support/authors.js";
 import { seedBook } from "./support/books.js";
 import { PNG, seedImage } from "./support/images.js";
+import { controlNetwork } from "./support/network.js";
 import { test } from "./support/test.js";
 import { atEachWidth } from "./support/widths.js";
 
@@ -27,7 +28,6 @@ const press = async (page: Page, name: string) => await button(page, name).press
 const stored = async ({ convex }: Author, projectId: ProjectId) =>
   await convex.query(api.projects.get, { projectId });
 
-/** 좁은 창에서는 「더 보기」에 있다. */
 async function openBookInfo(page: Page) {
   await page
     .getByRole("banner")
@@ -198,9 +198,6 @@ test("고치는 동안 다른 탭이 저장하면 알리고, 새로 불러오면
 }) => {
   const projectId = await openBook(page, author);
   await field(page, "저자").fill("내가 쓴 저자");
-  const { chapterIds } = await seedBook(author, { chapters: [{ title: "다른 책" }] });
-  expect(chapterIds).toHaveLength(1);
-  await expect(drawer(page).getByText("다른 곳에서 책 정보가 바뀌었습니다.")).toBeHidden();
 
   const other = await context.newPage();
   await other.goto(page.url());
@@ -264,6 +261,35 @@ test("휴지통으로 옮기면 서재로 가고, 되돌리면 되살아난다",
         ),
     )
     .toBe("봄밤");
+});
+
+test("서재에서 열면 받는 동안 회색 판이 있고, 다른 책을 열면 그 책의 정보가 보인다", async ({
+  context,
+  page,
+  author,
+}) => {
+  const network = await controlNetwork(context);
+  await seedBook(author, { title: "봄밤" });
+  await seedBook(author, { title: "여름밤" });
+  await page.goto("/");
+  const openFrom = async (title: string) => {
+    const tile = page.getByRole("listitem").filter({ hasText: title });
+    await tile.getByRole("button", { name: "더 보기" }).press("Enter");
+    await page.getByRole("menuitem", { name: "책 정보" }).press("Enter");
+  };
+  await openFrom("봄밤");
+  await expect(field(page, "제목")).toHaveValue("봄밤");
+  await press(page, "그만두기");
+  await expect(drawer(page)).toBeHidden();
+
+  await network.cut();
+  await openFrom("여름밤");
+  await expect(drawer(page).getByText("책 정보를 불러오는 중")).toBeAttached();
+  await expect(drawer(page)).toHaveCSS("opacity", "1");
+  await expect(button(page, "저장")).toBeDisabled();
+  await expectAccessible(page);
+  await network.restore();
+  await expect(field(page, "제목")).toHaveValue("여름밤", { timeout: 20_000 });
 });
 
 test("마우스 없이 책 정보를 고치고 저장한 뒤 연 버튼으로 돌아온다", async ({

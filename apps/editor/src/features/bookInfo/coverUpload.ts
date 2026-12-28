@@ -4,7 +4,7 @@ import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import type { Registration } from "@epub/backend/convex/assets.js";
 import { type ConvexReactClient, useConvex } from "convex/react";
-import { useState } from "react";
+import { type RefObject, useState } from "react";
 import { codeMessage, type ErrorCode, errorMessage } from "../../lib/messages.js";
 import { uploadFile } from "../../lib/upload.js";
 import { notify } from "../../ui/notices.js";
@@ -24,6 +24,16 @@ export interface CoverUpload {
   step: CoverStep;
   upload: (file: File) => void;
   remove: () => void;
+  /** 작가가 본 실패를 치운다. 닫힌 동안 난 실패는 다시 열 때 보이도록 남긴다. */
+  dismiss: () => void;
+}
+
+interface Job {
+  label: string;
+  done: string;
+  /** 서랍이 닫힌 뒤에 실패했을 때의 알림. */
+  failed: string;
+  work: () => Promise<ErrorCode | null>;
 }
 
 /** 파일 자체가 틀린 이유. */
@@ -49,13 +59,23 @@ export function refusalOf({ type, size }: Pick<File, "size" | "type">): ErrorCod
 
 const IDLE: CoverStep = { kind: "idle" };
 
-export function useCoverUpload(projectId: Id<"projects">): CoverUpload {
+export function useCoverUpload(
+  projectId: Id<"projects">,
+  isShown: RefObject<boolean>,
+): CoverUpload {
   const convex = useConvex();
   const [step, setStep] = useState<CoverStep>(IDLE);
   const isWorking = step.kind === "working";
 
-  const run = async (label: string, work: () => Promise<ErrorCode | null>, done: string) => {
-    const retry = () => void run(label, work, done);
+  const run = async (job: Job) => {
+    const { label, done, failed, work } = job;
+    const retry = () => void run(job);
+    const fail = (message: string, canRetry: boolean) => {
+      setStep({ kind: "failed", message, retry: canRetry ? retry : null });
+      if (!isShown.current) {
+        notify(failed);
+      }
+    };
     setStep({ kind: "working", label, ratio: null });
     try {
       const code = await work();
@@ -63,14 +83,10 @@ export function useCoverUpload(projectId: Id<"projects">): CoverUpload {
         setStep(IDLE);
         notify(done);
       } else {
-        setStep({
-          kind: "failed",
-          message: codeMessage(code),
-          retry: WRONG_FILE.has(code) ? null : retry,
-        });
+        fail(codeMessage(code), !WRONG_FILE.has(code));
       }
     } catch (error) {
-      setStep({ kind: "failed", message: errorMessage(error), retry });
+      fail(errorMessage(error), true);
     }
   };
 
@@ -89,7 +105,12 @@ export function useCoverUpload(projectId: Id<"projects">): CoverUpload {
       await convex.mutation(api.projects.save, { projectId, coverAssetId: answer.assetId });
       return null;
     };
-    void run(label, async () => refusalOf(file) ?? (await send()), "표지를 올렸습니다.");
+    void run({
+      label,
+      done: "표지를 올렸습니다.",
+      failed: "표지를 올리지 못했습니다. 책 정보에서 다시 올려 주세요.",
+      work: async () => refusalOf(file) ?? (await send()),
+    });
   };
 
   const remove = () => {
@@ -100,10 +121,21 @@ export function useCoverUpload(projectId: Id<"projects">): CoverUpload {
       await convex.mutation(api.projects.save, { projectId, coverAssetId: null });
       return null;
     };
-    void run("표지를 빼는 중", takeOff, "표지를 뺐습니다.");
+    void run({
+      label: "표지를 빼는 중",
+      done: "표지를 뺐습니다.",
+      failed: "표지를 빼지 못했습니다. 책 정보에서 다시 빼 주세요.",
+      work: takeOff,
+    });
   };
 
-  return { step, upload, remove };
+  const dismiss = () => {
+    if (!isWorking) {
+      setStep(IDLE);
+    }
+  };
+
+  return { step, upload, remove, dismiss };
 }
 
 async function register(

@@ -10,9 +10,11 @@ export type BookFields = Pick<Doc<"projects">, "title" | "language" | "metadata"
 export const LISTED_LANGUAGES = ["ko", "en", "ja", "zh-Hans", "zh-Hant"] as const;
 /** 고르는 칸의 「직접 입력」. */
 export const WRITTEN = "written";
+export type LanguageChoice = (typeof LISTED_LANGUAGES)[number] | typeof WRITTEN;
 
 /** MARC 의 역할 코드. 전자책에는 이 코드를 적는 것이 표준이다. */
 export const LISTED_ROLES = { trl: "옮긴이", ill: "그린이", edt: "엮은이" } as const;
+export type RoleChoice = keyof typeof LISTED_ROLES | typeof WRITTEN;
 /** 고르는 칸에는 없지만 가져온 책에 있다. 둘째 저자부터 이 역할의 기여자가 된다. */
 const ROLE_NAMES: ReadonlyMap<string, string> = new Map([
   ...Object.entries(LISTED_ROLES),
@@ -50,8 +52,7 @@ interface Contributor {
 export interface BookDraft {
   title: string;
   author: string;
-  /** `LISTED_LANGUAGES` 의 하나나 `WRITTEN`. */
-  languageChoice: string;
+  languageChoice: LanguageChoice;
   writtenLanguage: string;
   description: string;
   publisher: string;
@@ -64,20 +65,19 @@ export interface BookDraft {
 
 export interface NewContributor {
   name: string;
-  /** `LISTED_ROLES` 의 하나나 `WRITTEN`. */
-  roleChoice: string;
+  roleChoice: RoleChoice;
   writtenRole: string;
 }
 
 const NO_CONTRIBUTOR: NewContributor = { name: "", roleChoice: "trl", writtenRole: "" };
 
 export function draftOf({ title, language, metadata }: BookFields): BookDraft {
-  const isListed = LISTED_LANGUAGES.some((tag) => tag === language);
+  const listed = LISTED_LANGUAGES.find((tag) => tag === language);
   return {
     title,
     author: metadata.author ?? "",
-    languageChoice: isListed ? language : WRITTEN,
-    writtenLanguage: isListed ? "" : language,
+    languageChoice: listed ?? WRITTEN,
+    writtenLanguage: listed === undefined ? language : "",
     description: metadata.description ?? "",
     publisher: metadata.publisher ?? "",
     isbn: metadata.isbn ?? "",
@@ -166,7 +166,8 @@ export function errorsOf(draft: BookDraft): FieldErrors {
   const { newContributor } = draft;
   const isRoleWritten = newContributor.roleChoice === WRITTEN;
   const language = languageError(draft);
-  const isNameless = isRoleWritten && newContributor.writtenRole.trim() !== "";
+  const hasName = newContributor.name.trim() !== "";
+  const hasRole = newContributor.writtenRole.trim() !== "";
   return {
     ...tooLong("title", draft.title),
     ...(draft.title.trim() === "" && { title: "제목을 적어 주세요." }),
@@ -177,8 +178,8 @@ export function errorsOf(draft: BookDraft): FieldErrors {
     ...tooLong("isbn", draft.isbn),
     ...tooLong("subjects", draft.newSubject),
     ...tooLong("contributors.name", newContributor.name),
-    ...(isNameless &&
-      newContributor.name.trim() === "" && { "contributors.name": "이름을 적어 주세요." }),
+    ...(isRoleWritten && hasRole && !hasName && { "contributors.name": "이름을 적어 주세요." }),
+    ...(isRoleWritten && hasName && !hasRole && { "contributors.role": "역할을 적어 주세요." }),
     ...(isRoleWritten && tooLong("contributors.role", newContributor.writtenRole)),
   };
 }

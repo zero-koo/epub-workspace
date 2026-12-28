@@ -17,7 +17,7 @@ interface BookLoaderProps {
   projectId: Id<"projects">;
   /** 책을 아직 받지 못했으면 `null` 이다. */
   form: BookForm | null;
-  isEdited: boolean;
+  isDirty: boolean;
   isSaving: boolean;
   cover: CoverUpload;
   onForm: (form: BookForm) => void;
@@ -50,7 +50,7 @@ function NotLoaded({ error, reset }: ErrorComponentProps) {
 function LoadedBook({
   projectId,
   form,
-  isEdited,
+  isDirty,
   isSaving,
   cover,
   onForm,
@@ -90,7 +90,7 @@ function LoadedBook({
       </WhileEditing>
       <BookActions
         importId={importId ?? null}
-        isEdited={isEdited}
+        isDirty={isDirty}
         onLeave={onLeave}
         projectId={projectId}
         title={project.title}
@@ -103,8 +103,9 @@ function LoadedBook({
 function WhileEditing({ isSaving, children }: { isSaving: boolean; children: ReactNode }) {
   const ref = useRef<HTMLFieldSetElement>(null);
   useEffect(() => {
-    // 칸이 서랍보다 늦게 오면 초점이 서랍의 제목에 있다. 작가가 이미 옮겼으면 그대로 둔다.
-    if (document.activeElement?.tagName === "H2") {
+    // 칸이 서랍보다 늦게 오면 초점이 서랍의 제목에 있거나, 없어진 「다시 시도」와 함께 사라졌다. 작가가 서랍의 버튼으로
+    // 옮겼으면 그대로 둔다.
+    if (document.activeElement?.tagName !== "BUTTON") {
       ref.current?.querySelector("input")?.focus();
     }
   }, []);

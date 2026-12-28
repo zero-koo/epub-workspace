@@ -12,26 +12,30 @@ import {
   type BookForm,
   errorsOf,
   type FieldErrors,
+  type LanguageChoice,
   LIMITS,
   LISTED_LANGUAGES,
   LISTED_ROLES,
   type LimitedField,
   MAX_ITEMS,
+  type RoleChoice,
   roleName,
   WRITTEN,
 } from "./bookForm.js";
 
-const BY_HAND = { value: WRITTEN, label: "직접 입력" };
-const LANGUAGES: { value: string; label: string }[] = [
+const BY_HAND = { value: WRITTEN, label: "직접 입력" } as const;
+const LANGUAGES: { value: LanguageChoice; label: string }[] = [
   ...LISTED_LANGUAGES.map((value) => ({ value, label: formatLanguage(value) })),
   BY_HAND,
 ];
-const ROLES: { value: string; label: string }[] = [
-  ...Object.entries(LISTED_ROLES).map(([value, label]) => ({ value, label })),
+const ROLES: { value: RoleChoice; label: string }[] = [
+  { value: "trl", label: LISTED_ROLES.trl },
+  { value: "ill", label: LISTED_ROLES.ill },
+  { value: "edt", label: LISTED_ROLES.edt },
   BY_HAND,
 ];
 
-/** 한 줄 글인 칸. */
+/** 글을 그대로 적는 칸. */
 type PlainField = "author" | "description" | "isbn" | "publisher" | "title";
 
 interface FieldsProps {

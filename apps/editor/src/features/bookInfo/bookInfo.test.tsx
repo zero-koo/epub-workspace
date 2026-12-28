@@ -63,6 +63,7 @@ const client = {
 } as unknown as ConvexReactClient;
 
 let root: Root;
+const onClose = vi.fn();
 let path: () => string;
 
 const settle = async (step: () => void = () => undefined) =>
@@ -75,15 +76,30 @@ const reply = async (name: string, answer: unknown) =>
     }
   });
 
+/** 집필 화면처럼 서랍을 스스로 닫고, 서재처럼 부품 하나로 다른 책을 연다. */
 function Screen() {
   const [open, setOpen] = useState(true);
+  const [projectId, setProjectId] = useState(PROJECT);
   return (
     <ConvexProvider client={client}>
       <h1>원고</h1>
       <button onClick={() => setOpen(true)} type="button">
         다시 열기
       </button>
-      <BookInfo onClose={() => setOpen(false)} open={open} projectId={PROJECT} />
+      <button onClick={() => setOpen(false)} type="button">
+        챕터 옮기기
+      </button>
+      <button onClick={() => setProjectId("p2" as Id<"projects">)} type="button">
+        다른 책
+      </button>
+      <BookInfo
+        onClose={() => {
+          onClose();
+          setOpen(false);
+        }}
+        open={open}
+        projectId={projectId}
+      />
       <Notices />
     </ConvexProvider>
   );
@@ -101,6 +117,7 @@ beforeEach(async () => {
   answers.clear();
   on.clear();
   calls.length = 0;
+  onClose.mockClear();
   document.body.innerHTML = "<div></div>";
   const router = createRouter({
     routeTree: createRootRoute({ component: Screen, notFoundComponent: Screen }),
@@ -403,4 +420,100 @@ it("표지를 빼면 바로 저장한다", async () => {
   await press("표지 빼기");
   expect(saved()).toEqual([{ projectId: PROJECT, coverAssetId: null }]);
   expect(text()).toContain("표지를 뺐습니다.");
+});
+
+/** 답을 미뤄 둔 저장을 보낸다. */
+async function saveSlowly() {
+  await load();
+  const answer = Promise.withResolvers<null>();
+  on.set("projects:save", () => answer.promise);
+  await write("저자", "한지우");
+  await press("저장");
+  return answer;
+}
+
+it("저장하는 동안에는 묻지 않고 닫히고, 저장이 끝나도 그사이에 연 창을 닫지 않는다", async () => {
+  const { resolve } = await saveSlowly();
+  await press("그만두기");
+  expect(text()).not.toContain("저장하지 않은 내용이 있습니다.");
+  expect(onClose).toHaveBeenCalledOnce();
+  await settle(() => resolve(null));
+  expect(text()).toContain("책 정보를 저장했습니다.");
+  expect(onClose).toHaveBeenCalledOnce();
+  await press("다시 열기");
+  expect(field("저자").value).toBe("");
+});
+
+it("부모가 닫은 뒤 다시 열어도 저장이 이어지고, 그동안 새로 적지 못한다", async () => {
+  const { resolve } = await saveSlowly();
+  await press("챕터 옮기기");
+  await press("다시 열기");
+  expect(field("저자").value).toBe("한지우");
+  expect(field("저자").closest("fieldset")?.disabled).toBe(true);
+  await settle(() => resolve(null));
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+it("닫힌 동안 저장이 실패하면 알리고, 다시 열면 적은 글과 까닭이 있다", async () => {
+  const { reject } = await saveSlowly();
+  await press("그만두기");
+  await settle(() => reject(new Error("비밀")));
+  expect(text()).toContain("책 정보를 저장하지 못했습니다.");
+  await press("다시 열기");
+  expect(field("저자").value).toBe("한지우");
+  expect(alerts()).toEqual(["문제가 생겼습니다. 잠시 뒤에 다시 시도해 주세요."]);
+});
+
+it("다른 책을 열면 앞 책에서 고치던 글이 없다", async () => {
+  await load();
+  await write("저자", "한지우");
+  await press("다른 책");
+  expect(field("저자").value).toBe("");
+});
+
+it("늦게 받아도 첫 칸으로 초점이 가고, 작가가 버튼으로 옮겼으면 그대로 둔다", async () => {
+  await settle(() => vi.advanceTimersByTime(300));
+  await load();
+  expect(document.activeElement).toBe(field("제목"));
+  await press("다른 책");
+  answers.clear();
+  await press("챕터 옮기기");
+  await press("다시 열기");
+  await settle(() => named("button", "그만두기")?.focus());
+  await load();
+  expect(document.activeElement).toBe(named("button", "그만두기"));
+});
+
+it("표지의 주소를 받지 못하면 알리고 다시 받는다. 죽은 주소도 새로 받는다", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: 0 });
+  on.set("assets:getUrls", () => Promise.reject(new Error("비밀")));
+  await load(book({ coverAssetId: "a1" as Id<"assets"> }));
+  expect(alerts()).toEqual(["지금 표지를 불러오지 못했습니다. 표지는 책에 그대로 있습니다."]);
+  on.set("assets:getUrls", () => ["https://blob.example/old"]);
+  await press("표지 다시 불러오기");
+  expect(alerts()).toEqual([]);
+  const image = () => document.querySelector("img");
+  expect(image()?.src).toBe("https://blob.example/old");
+
+  vi.setSystemTime(15 * 60 * 1000);
+  on.set("assets:getUrls", () => ["https://blob.example/new"]);
+  await settle(() => image()?.dispatchEvent(new Event("error")));
+  expect(image()?.src).toBe("https://blob.example/new");
+});
+
+it("본 표지 실패는 닫으면 치우고, 닫힌 동안 난 실패는 알리고 남긴다", async () => {
+  await load();
+  await drop(png(10, "image/gif"));
+  await press("그만두기");
+  await press("다시 열기");
+  expect(alerts()).toEqual([]);
+
+  const { promise, reject } = Promise.withResolvers<never>();
+  on.set("assets:requestUploads", () => promise);
+  await drop(png());
+  await press("그만두기");
+  await settle(() => reject(new Error("비밀")));
+  expect(text()).toContain("표지를 올리지 못했습니다.");
+  await press("다시 열기");
+  expect(alerts()).toEqual(["문제가 생겼습니다. 잠시 뒤에 다시 시도해 주세요."]);
 });

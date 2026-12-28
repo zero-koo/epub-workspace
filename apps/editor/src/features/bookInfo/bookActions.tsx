@@ -13,12 +13,12 @@ interface BookActionsProps {
   title: string;
   /** 새로 쓴 책이면 `null` 이다. */
   importId: Id<"imports"> | null;
-  isEdited: boolean;
+  isDirty: boolean;
   onLeave: () => void;
 }
 
 /** 서랍을 떠나는 일. 저장하지 않은 입력이 있으면 먼저 묻는다. */
-export function BookActions({ projectId, title, importId, isEdited, onLeave }: BookActionsProps) {
+export function BookActions({ projectId, title, importId, isDirty, onLeave }: BookActionsProps) {
   const move = useMutation(api.trash.move);
   const restore = useMutation(api.trash.restore);
   const navigate = useNavigate();
@@ -67,7 +67,7 @@ export function BookActions({ projectId, title, importId, isEdited, onLeave }: B
           </p>
           <ButtonLink
             onClick={(event) => {
-              if (isEdited) {
+              if (isDirty) {
                 event.preventDefault();
                 setAsking("report");
               }
@@ -82,7 +82,7 @@ export function BookActions({ projectId, title, importId, isEdited, onLeave }: B
       <Button
         isPending={step === "moving"}
         onClick={() => {
-          if (isEdited) {
+          if (isDirty) {
             setAsking("trash");
           } else {
             void moveToTrash();

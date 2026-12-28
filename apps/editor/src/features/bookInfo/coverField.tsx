@@ -1,11 +1,10 @@
 import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
-import { useConvex } from "convex/react";
+import { useAction } from "convex/react";
 import { ImagePlus } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Button } from "../../ui/button.js";
 import { ProgressBar } from "../../ui/progressBar.js";
-import { createImageUrls } from "../writing/imageUrls.js";
 import { COVER_TYPES, type CoverUpload } from "./coverUpload.js";
 
 interface CoverFieldProps {
@@ -16,11 +15,11 @@ interface CoverFieldProps {
 
 /** 표지. 누르거나 끌어 놓아 올리고, 올리거나 빼는 즉시 저장한다. */
 export function CoverField({ assetId, cover: { step, upload, remove } }: CoverFieldProps) {
-  const { url, onBroken } = useCoverUrl(assetId);
+  const { url, hasFailed, onBroken, onReload } = useCoverUrl(assetId);
   const inputRef = useRef<HTMLInputElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
-  const isOver = useFileDrop(upload);
   const isWorking = step.kind === "working";
+  const isOver = useFileDrop(isWorking ? null : upload);
   const choose = () => {
     if (!isWorking) {
       inputRef.current?.click();
@@ -75,6 +74,21 @@ export function CoverField({ assetId, cover: { step, upload, remove } }: CoverFi
         <p className="text-muted text-status">
           누르거나 파일을 끌어 놓으세요. PNG, JPEG, WebP, 10 MB까지. 바로 저장됩니다.
         </p>
+        {hasFailed ? (
+          <div className="flex flex-col items-start gap-2">
+            <p className="text-danger text-status" role="alert">
+              지금 표지를 불러오지 못했습니다. 표지는 책에 그대로 있습니다.
+            </p>
+            <Button
+              onClick={() => {
+                onReload();
+                buttonRef.current?.focus();
+              }}
+            >
+              표지 다시 불러오기
+            </Button>
+          </div>
+        ) : null}
         {isWorking && (
           <div className="w-full" role="status">
             <p className="mb-1 text-status">{step.label}</p>
@@ -114,25 +128,51 @@ export function CoverField({ assetId, cover: { step, upload, remove } }: CoverFi
   );
 }
 
+/** 새로 받은 주소도 열리지 않으면 파일이 없는 것이다. 이 안에는 또 받지 않는다. */
+const REFRESH_AFTER_MS = 60_000;
+
 /** 표지를 읽는 주소. 15분 뒤에 죽으므로 열리지 않으면 새로 받는다. */
 function useCoverUrl(assetId: Id<"assets"> | null) {
-  const convex = useConvex();
-  const [urls] = useState(() =>
-    createImageUrls((assetIds) =>
-      convex.action(api.assets.getUrls, { assetIds: assetIds as Id<"assets">[] }),
-    ),
-  );
-  const known = useSyncExternalStore(urls.subscribe, urls.current);
+  const getUrls = useAction(api.assets.getUrls);
+  /** 마지막으로 받은 답. `url` 이 `null` 이면 받지 못했거나 열리지 않는다. */
+  const [answer, setAnswer] = useState<{ id: Id<"assets">; url: string | null } | null>(null);
+  const receivedAt = useRef(0);
+  // 기다리는 사이에 표지가 바뀌었으면 답의 `id` 가 달라 보이지 않는다.
+  const current = answer?.id === assetId ? answer : null;
+
+  const load = async (id: Id<"assets">) => {
+    try {
+      const [url = null] = await getUrls({ assetIds: [id] });
+      receivedAt.current = Date.now();
+      setAnswer({ id, url });
+    } catch {
+      setAnswer({ id, url: null });
+    }
+  };
+  const loadFirst = useEffectEvent(load);
   useEffect(() => {
     if (assetId !== null) {
-      urls.want(assetId);
+      void loadFirst(assetId);
     }
-  }, [urls, assetId]);
+  }, [assetId]);
+
   return {
-    url: assetId === null ? null : (known.get(assetId) ?? null),
-    onBroken: () => {
+    url: current?.url ?? null,
+    hasFailed: current?.url === null,
+    onReload: () => {
+      setAnswer(null);
       if (assetId !== null) {
-        urls.broken(assetId);
+        void load(assetId);
+      }
+    },
+    onBroken: () => {
+      if (assetId === null) {
+        return;
+      }
+      if (Date.now() - receivedAt.current >= REFRESH_AFTER_MS) {
+        void load(assetId);
+      } else {
+        setAnswer({ id: assetId, url: null });
       }
     },
   };
@@ -143,9 +183,9 @@ const hasFiles = ({ dataTransfer }: DragEvent): boolean =>
 
 /**
  * 서랍이 열려 있는 동안 창 어디에 놓아도 표지로 받는다. 표지 자리에서만 받으면 조금 빗나간 파일을 브라우저가 열어
- * 고치던 화면을 떠난다. 끄는 동안 `true` 다.
+ * 고치던 화면을 떠난다. 끄는 동안 `true` 다. 받을 수 없을 때는 `onFile` 이 `null` 이고 커서로 알린다.
  */
-function useFileDrop(onFile: (file: File) => void): boolean {
+function useFileDrop(onFile: ((file: File) => void) | null): boolean {
   const [isOver, setIsOver] = useState(false);
   const onDrop = useEffectEvent((event: DragEvent) => {
     const file = event.dataTransfer?.files[0];
@@ -153,17 +193,19 @@ function useFileDrop(onFile: (file: File) => void): boolean {
       event.preventDefault();
       setIsOver(false);
       if (file !== undefined) {
-        onFile(file);
+        onFile?.(file);
       }
     }
   });
+  const onOver = useEffectEvent((event: DragEvent) => {
+    if (hasFiles(event) && event.dataTransfer) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = onFile === null ? "none" : "copy";
+      setIsOver(onFile !== null);
+    }
+  });
   useEffect(() => {
-    const over = (event: DragEvent) => {
-      if (hasFiles(event)) {
-        event.preventDefault();
-        setIsOver(true);
-      }
-    };
+    const over = (event: DragEvent) => onOver(event);
     const leave = ({ relatedTarget }: DragEvent) => {
       if (relatedTarget === null) {
         setIsOver(false);
