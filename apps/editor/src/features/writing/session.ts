@@ -27,7 +27,7 @@ export function forgetBooks(): void {
   books.clear();
 }
 
-/** 책을 휴지통으로 옮기기 전에 부른다. 옮긴 뒤에는 저장할 곳이 없다. 보내지 못한 글은 이 기기에 남는다. */
+/** 열어 둔 책이면 쓰던 글을 저장한다. 보내지 못한 글은 이 기기에 남는다. */
 export async function saveBook(projectId: Id<"projects">): Promise<void> {
   await books.get(projectId)?.flushAll();
 }

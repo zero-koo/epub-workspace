@@ -239,7 +239,7 @@ describe("저장", () => {
       type("둘 ");
       fake.state.delay = delay;
       await pass(delay === 0 ? 0 : 900);
-      // 이 탭이 남긴 버전 기록은 글을 바꾸지 않고 번호만 올린다.
+      // 이 탭이 남긴 수동 저장은 글을 바꾸지 않고 번호만 올린다.
       fake.saveElsewhere(A, "하나 a 처음");
       await pass(5000);
       expect(status()).toMatchObject({ kind: "saved" });
@@ -269,6 +269,7 @@ describe("저장", () => {
     expect(book.current().statuses.get(A)).toEqual({ kind: "rejected", code: "not-found" });
     fake.state.failures.clear();
     await show(A);
+    book.wake();
     await pass(1000);
     expect(textOf(fake.at(A).doc)).toBe("늦은 글 a 처음");
     expect(status()).toMatchObject({ kind: "saved" });

@@ -72,7 +72,7 @@ export function Writing({ projectId, chapterId, at }: WritingProps) {
           </Beside>
         }
         characters={characters}
-        exportingMark={<ExportingMark key={projectId} projectId={projectId} />}
+        exportingMark={<ExportingMark projectId={projectId} />}
         hasLocalBackup={hasLocalBackup}
         manuscript={
           chapterId === null ? (

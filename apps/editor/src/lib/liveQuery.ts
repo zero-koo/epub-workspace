@@ -22,6 +22,7 @@ export interface Live<Value> {
  * 질의를 구독하므로 함께 끊었다가 다시 묻는다.
  */
 const cut = new Set<string>();
+const idOf = (name: string, key: string): string => `${name} ${key}`;
 const listeners = new Set<() => void>();
 
 function setCut(id: string, isCut: boolean): void {
@@ -51,10 +52,9 @@ export function useLiveQueries<Query extends FunctionReference<"query">>(
   // `api.…` 와 인자는 그릴 때마다 새 객체다. 그대로 주면 `useQueries` 가 끝없이 다시 구독하므로 글자로 견준다.
   const name = getFunctionName(query);
   const keys = argsList.map((args) => JSON.stringify(args));
-  const idOf = (key: string) => `${name} ${key}`;
   const joined = JSON.stringify(keys);
   const joinedCut = useSyncExternalStore(subscribeToCuts, () =>
-    JSON.stringify(keys.filter((key) => cut.has(idOf(key)))),
+    JSON.stringify(keys.filter((key) => cut.has(idOf(name, key)))),
   );
   const queries = useMemo(() => {
     const cutKeys: string[] = JSON.parse(joinedCut);
@@ -67,7 +67,7 @@ export function useLiveQueries<Query extends FunctionReference<"query">>(
   const results: Record<string, unknown> = useQueries(queries);
   useEffect(() => {
     for (const key of JSON.parse(joinedCut) as string[]) {
-      setCut(`${name} ${key}`, false);
+      setCut(idOf(name, key), false);
     }
   }, [name, joinedCut]);
 
@@ -86,7 +86,7 @@ export function useLiveQueries<Query extends FunctionReference<"query">>(
     return {
       value: (isError ? undefined : result) ?? kept.get(key),
       error: isError && errorCode(result) !== "unauthenticated" ? result : null,
-      retry: () => setCut(idOf(key), true),
+      retry: () => setCut(idOf(name, key), true),
     };
   });
 }

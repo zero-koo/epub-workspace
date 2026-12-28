@@ -8,8 +8,8 @@ import { titleAsObject } from "../../lib/particle.js";
 import { Button, ButtonLink } from "../../ui/button.js";
 import { ConfirmDialog } from "../../ui/dialog.js";
 import { notify } from "../../ui/notices.js";
+import { useMoveToTrash } from "../trash/move.js";
 import { restoreFailure } from "../trash/restore.js";
-import { saveBook } from "../writing/session.js";
 
 interface BookActionsProps {
   projectId: Id<"projects">;
@@ -22,7 +22,7 @@ interface BookActionsProps {
 
 /** 서랍을 떠나는 일. 저장하지 않은 입력이 있으면 먼저 묻는다. */
 export function BookActions({ projectId, title, importId, isDirty, onLeave }: BookActionsProps) {
-  const move = useMutation(api.trash.move);
+  const move = useMoveToTrash();
   const restore = useMutation(api.trash.restore);
   const navigate = useNavigate();
   const [step, setStep] = useState<"ready" | "moving" | { failed: string }>("ready");
@@ -42,8 +42,7 @@ export function BookActions({ projectId, title, importId, isDirty, onLeave }: Bo
   const moveToTrash = async () => {
     setStep("moving");
     try {
-      await saveBook(projectId);
-      await move({ projectId });
+      await move(projectId);
     } catch (error) {
       setStep({ failed: errorMessage(error) });
       return;

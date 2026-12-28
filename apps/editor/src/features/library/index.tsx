@@ -16,8 +16,8 @@ import { BookInfo } from "../bookInfo/index.js";
 import { useStartImport } from "../imports/index.js";
 import { UnsavedNotice } from "../recovery/index.js";
 import { useTitleFocus } from "../trash/focus.js";
+import { useMoveToTrash } from "../trash/move.js";
 import { restoreFailure } from "../trash/restore.js";
-import { saveBook } from "../writing/session.js";
 import { BookTile } from "./bookTile.js";
 import { useCoverUrls } from "./coverUrls.js";
 import { DropZone } from "./dropZone.js";
@@ -175,7 +175,7 @@ interface ShelfProps {
 }
 
 function Shelf({ books, emptyActions, onProblems }: ShelfProps) {
-  const move = useMutation(api.trash.move);
+  const move = useMoveToTrash();
   const restore = useMutation(api.trash.restore);
   const covers = useCoverUrls(books.flatMap(({ coverAssetId }) => coverAssetId ?? []));
   const navigate = useNavigate();
@@ -205,8 +205,7 @@ function Shelf({ books, emptyActions, onProblems }: ShelfProps) {
   const moveToTrash = async ({ _id: projectId, title }: Project) => {
     onProblems(NO_PROBLEMS);
     try {
-      await saveBook(projectId);
-      await move({ projectId });
+      await move(projectId);
       notify(`${titleAsObject(title)} 휴지통으로 옮겼습니다.`, {
         label: "되돌리기",
         run: () => void bringBack(projectId),

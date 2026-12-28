@@ -119,7 +119,7 @@ export function openChapter({
   });
 
   /**
-   * 서버가 앞섰어도 글은 이 화면이 바탕으로 삼은 그대로인지. 버전 기록을 남기면 글은 그대로이고 번호만 오른다. 그때는 덮을
+   * 서버가 앞섰어도 글은 이 화면이 바탕으로 삼은 그대로인지. 수동 저장을 남기면 글은 그대로이고 번호만 오른다. 그때는 덮을
    * 남의 글이 없다.
    */
   const isBaseDoc = (latest: StoredBody): boolean => {
@@ -142,8 +142,9 @@ export function openChapter({
     bodySaver.reset();
   };
 
-  /** 서버가 앞섰으면 따라간다. 보내는 중이면 그 저장이 올린 번호일 수 있어 답을 기다린다. */
+  /** 보내는 중이면 그 저장이 올린 번호일 수 있어 답을 기다린다. */
   const canFollow = () => !(isClosed || isPaused || bodySaver.isSending());
+  /** 서버가 앞섰으면 따라간다. */
   const followServer = () => {
     if (canFollow() && serverVersion > baseVersion && bodySaver.status().kind !== "stale") {
       void catchUp();
