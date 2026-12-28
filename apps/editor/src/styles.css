@@ -14,6 +14,8 @@
   --color-muted: light-dark(#63636b, #a0a3a8);
   --color-selected: light-dark(#ededf0, #2c2e32);
   --color-preview: light-dark(#f1f1f3, #121315);
+  --color-phone: light-dark(#111111, #111111);
+  --color-paper: light-dark(#ffffff, #1e1f22);
   --color-primary: light-dark(#18181b, #e6e6e4);
   --color-on-primary: light-dark(#ffffff, #17181a);
   --color-control: light-dark(#85858d, #777b82);
