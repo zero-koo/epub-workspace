@@ -1078,7 +1078,7 @@ MVP 가 안고 가는 부채다. 어느 것도 MVP 를 막지 않지만 출시 �
 | D6 | 브라우저 매트릭스. | Playwright 는 chromium + webkit. Firefox/Edge 는 안 봄. | Safari/iPad Pro 작가의 버그. 첫 비 Chromium 이슈가 나오면 CI 에 Firefox 채널 추가(해결됨, 정책 확정). |
 | D7 | 성능 예산. | 정량 목표가 없었다. | 성능이 조용히 회귀할 때. 해결됨. 세 p95 목표(`docs/REQUIREMENTS.md` §8)와 두 조건 게이트(이 문서 §12.1). |
 | D8 | 접근성 범위. | axe-core 는 붙였지만 통과 기준이 없었다. | 고객이 접근성 감사를 요구할 때. 해결됨. 편집기 WCAG 2.1 AA 게이트. |
-| D9 | Apple Books / Calibre / Google Play Books 에서 "깨끗이 열림" 수용 스크립트. | 목표에 있지만 통과·실패 스크립트가 없었다. | 해결됨(정책). 스크립트와 `RELEASE_CHECKLIST.md` 는 아직 작성 전. |
+| D9 | Apple Books / Calibre / Google Play Books 에서 "깨끗이 열림" 수용 스크립트. | 목표에 있지만 통과·실패 스크립트가 없었다. | 해결됨. Calibre 는 `apps/editor/e2e/flows.spec.ts` 가 `ebook-convert` 로 CI 에서 보고, 세 앱의 화면은 `RELEASE_CHECKLIST.md` 6절을 사람이 따라 한다. |
 | D10 | 삭제 요청 권리 준수. | 버전 기록, 원본 `.epub`, 내보내기, 백업을 보관한다. "내 계정 삭제" 흐름은 설계되지 않았다. | 첫 개인정보 요청. 30일 소프트 삭제 정책은 해결됨(ADR-0023). 흐름 설계는 Auth 하위 프로젝트가 들어올 때. |
 | D11 | 공급망 감시. | lockfile 고정과 Renovate 는 있다. | 우리에게 영향을 주는 첫 epubcheck CVE. 업그레이드 주기는 해결됨(분기 검토). JVM CVE 대응 런북은 아직 없음. |
 | D12 | epubcheck 를 돌릴 곳. | 해결됨. Vercel Sandbox 다(ADR-0025). 멈춘 검증의 처리도 해결됨(§10.2 5단계, ADR-0021 5번). | Sandbox 의 만들기 실패나 한도 때문에 `'failed-to-run'` 이 느는 경우. |
