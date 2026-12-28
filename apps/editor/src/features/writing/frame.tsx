@@ -135,6 +135,7 @@ export function WritingFrame(props: WritingFrameProps) {
           hasLocalBackup={props.hasLocalBackup}
           isInert={isCovered}
           language={props.book?.language ?? null}
+          onStats={() => onSide("stats")}
           onWindow={onWindow}
           status={props.status}
         />

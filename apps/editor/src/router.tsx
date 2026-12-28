@@ -9,7 +9,7 @@ export function getRouter() {
     defaultErrorComponent: Failed,
     defaultNotFoundComponent: () => <NotFound />,
     scrollRestoration: true,
-    // 기본값은 `?at=3.10` 을 숫자 3.1 로 읽는다. 값은 모두 글자로 둔다.
+    // 기본값은 `?at=3.10` 을 숫자 3.1 로 읽는다. 그래도 `3.1` 처럼 글자로 되돌릴 수 있는 값은 숫자로 온다.
     parseSearch: parseSearchWith((value) => value),
     stringifySearch: stringifySearchWith(String),
   });

@@ -1,6 +1,7 @@
 import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import { type ErrorComponentProps, Navigate } from "@tanstack/react-router";
+import { useState } from "react";
 import { errorCode } from "../../lib/messages.js";
 import { lastChapterOf } from "../../lib/settings.js";
 import { Failure, Loading, NotFound, Skeleton } from "../../ui/states.js";
@@ -10,6 +11,10 @@ import { useKeptQuery } from "./keptQuery.js";
 /** 책을 열면 이 기기에서 마지막으로 연 챕터로, 없으면 첫 챕터로 넘긴다(docs/SCREENS.md §1). */
 export function OpenBook({ projectId }: { projectId: Id<"projects"> }) {
   const chapters = useKeptQuery(api.chapters.list, { projectId });
+  const [wasEmpty, setWasEmpty] = useState(false);
+  if (chapters?.length === 0 && !wasEmpty) {
+    setWasEmpty(true);
+  }
   if (chapters === undefined) {
     return (
       <main className="p-6">
@@ -32,6 +37,8 @@ export function OpenBook({ projectId }: { projectId: Id<"projects"> }) {
     <Navigate
       params={{ projectId, chapterId: chapter._id }}
       replace={true}
+      // 빈 책에 챕터가 생겼으면 방금 만든 것이다.
+      state={{ focusTitle: wasEmpty }}
       to="/books/$projectId/chapters/$chapterId"
     />
   );
