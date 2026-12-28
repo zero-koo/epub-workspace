@@ -206,7 +206,7 @@ export async function appRows<Table extends TableNames>(tableName: Table): Promi
   return (await allRows({ componentId: null, tableName })) as unknown as Doc<Table>[];
 }
 
-async function storedPathnames(): Promise<string[]> {
+export async function storedPathnames(): Promise<string[]> {
   const pathnames: string[] = [];
   let cursor: string | null = null;
   do {

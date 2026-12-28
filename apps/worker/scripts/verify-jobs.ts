@@ -36,6 +36,7 @@ import {
   runInternal,
   signIn,
   slowestSvg,
+  storedPathnames,
   system,
   tally,
   together,
@@ -50,11 +51,10 @@ import { ConvexError } from "convex/values";
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
+const HOUR = 60 * MINUTE;
 const MB = 1_000_000;
 /** 작업의 마감(15분)보다 길다. */
 const SETTLE_MS = 17 * MINUTE;
-/** 올리기 주소가 죽고 1시간 뒤에 지운다. 정리는 한 시간에 한 번 돈다. */
-const GONE_MS = 150 * MINUTE;
 const LANES = 3;
 const CHAPTERS = 1000;
 const LARGE_IMAGES = Number(process.env.VERIFY_IMAGES ?? 50);
@@ -498,7 +498,7 @@ async function checkRecalled(author: Author): Promise<void> {
   );
 }
 
-/** 작업자가 가져오기를 하다가, 다른 작업자는 내보내기를 잡자마자 죽은 것처럼 답을 끊는다. */
+/** 작업자가 가져오기를 하다가, 다른 작업자는 내보낸 EPUB 을 올리고 죽은 것처럼 답을 끊는다. */
 async function checkAbandoned(author: Author): Promise<void> {
   // 배포된 작업자가 끝내기 전에 넘겨받을 만큼 크다.
   const { projectId } = await importedProject(
@@ -516,7 +516,17 @@ async function checkAbandoned(author: Author): Promise<void> {
   const worker = new ConvexHttpClient(CONVEX_URL, { logger: false });
   const { jobId, token } = importing;
   const job = { jobId, token };
-  await worker.mutation(api.jobs.claim, { jobId: exporting.jobId, token: exporting.token });
+  const exportJob = { jobId: exporting.jobId, token: exporting.token };
+  await worker.mutation(api.jobs.claim, exportJob);
+  const epub = await syntheticBook("minimal-3.epub");
+  const upload = await worker.action(api.exportJob.requestUpload, {
+    ...exportJob,
+    byteSize: epub.length,
+  });
+  if (upload.ended) {
+    throw new Error("내보낸 EPUB 의 주소를 받지 못했다");
+  }
+  await put(upload.value.uploadUrl, epub);
   await worker.mutation(api.jobs.claim, job);
   const sha256 = createHash("sha256").update("abandoned").digest("hex");
   await worker.mutation(api.importJob.recordHash, { ...job, sha256 });
@@ -569,22 +579,67 @@ async function checkAbandoned(author: Author): Promise<void> {
     `보이는 것 ${visible.length}개`,
   );
 
-  const isGone = async () => {
-    const rows = await rowsOf(author.userId);
-    const left = rows.filter(
-      ({ tableName, row }) =>
-        (tableName === "projects" && row._id !== projectId) ||
-        (tableName === "files" && row.projectId !== projectId),
+  await checkSweep(author, projectId);
+}
+
+/**
+ * 죽은 작업이 남긴 것을 정리가 모두 지우는지 본다. 정리는 올리기 주소가 죽고 1시간 뒤에 파일을, 하루에 한 번 프로젝트를
+ * 지운다. 행의 시각을 앞당기고 그 정리를 직접 부른다. 정리는 배포 전체에서 때가 된 것을 지운다.
+ */
+async function checkSweep({ userId }: Author, projectId: Id<"projects">): Promise<void> {
+  const leftFiles = async () =>
+    (await appRows("files")).filter(
+      (file) =>
+        file.ownerId === userId && !(file.projectId === projectId && file.state.kind === "stored"),
     );
-    return left.length === 0;
-  };
-  const startedAt = Date.now();
-  // biome-ignore lint/performance/noAwaitInLoops: 정리가 지울 때까지 기다린다
-  while (Date.now() < startedAt + GONE_MS && !(await isGone())) {
-    await sleep(MINUTE);
+  const leftProjects = async () =>
+    (await appRows("projects")).filter(
+      ({ _id, ownerId }) => ownerId === userId && _id !== projectId,
+    );
+  const patchFile = async (fileId: Id<"files">, fields: Partial<Doc<"files">>) =>
+    await admin.mutation(system.patchDocuments, {
+      ...{ table: "files", componentId: null, ids: [fileId] },
+      fields,
+    });
+
+  const files = await leftFiles();
+  const projects = await leftProjects();
+  const reserved = files.filter(({ state }) => state.kind === "reserved");
+  await Promise.all(
+    reserved.map(({ _id }) => patchFile(_id, { uploadExpiresAt: Date.now() - 2 * HOUR })),
+  );
+  await runInternal(internal.cleanup.abandoned.run, {});
+  await Promise.all(
+    (await leftFiles()).map(({ _id, state }) =>
+      state.kind === "deleting"
+        ? patchFile(_id, { state: { ...state, nextAttemptAt: Date.now() } })
+        : undefined,
+    ),
+  );
+  await runInternal(internal.cleanup.files.run, {});
+  await untilEmpty(leftFiles);
+  await runInternal(internal.cleanup.purge.run, {});
+  await untilEmpty(leftProjects);
+
+  const kinds = files.map(({ kind }) => kind).toSorted((x, y) => x.localeCompare(y));
+  const inBlob = new Set(await storedPathnames());
+  const kept = files.filter(({ pathname }) => inBlob.has(pathname));
+  const rows = [...(await leftFiles()), ...(await leftProjects())];
+  check(
+    "죽은 작업이 남긴 파일과 프로젝트를 정리가 지운다",
+    isDeepStrictEqual(kinds, ["export-epub", "image", "image", "source-epub"]) &&
+      projects.length === 1 &&
+      kept.length === 0 &&
+      rows.length === 0,
+    `지울 것 ${kinds.join(", ")} 와 프로젝트 ${projects.length}개, 저장소에 남은 파일 ${kept.length}개, 남은 행 ${rows.length}개`,
+  );
+}
+
+async function untilEmpty(rows: () => Promise<unknown[]>, attempts = 30): Promise<void> {
+  if (attempts > 0 && (await rows()).length > 0) {
+    await sleep(2 * SECOND);
+    await untilEmpty(rows, attempts - 1);
   }
-  const minutes = Math.round((Date.now() - startedAt) / MINUTE);
-  check("만들다 만 프로젝트와 파일을 정리가 지운다", await isGone(), `실패한 뒤 ${minutes}분`);
 }
 
 interface LargeBook {
