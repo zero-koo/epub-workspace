@@ -6,9 +6,11 @@ import type { Recovering } from "./hooks.js";
 import { OfferActions } from "./offerActions.js";
 import { keyOf, type Offer } from "./offers.js";
 import { excerptOf, offerText } from "./offerText.js";
+import type { Answering } from "./useAnswer.js";
 
 export interface OffersDialogProps {
   recovering: Recovering;
+  answering: Answering;
   offers: Offer[];
   session: ChapterSession | null;
   open: boolean;
@@ -21,6 +23,7 @@ export interface OffersDialogProps {
 /** 저장하지 못한 글을 줄마다 보이는 작은 창(docs/SCREENS.md §9.6). */
 export function OffersDialog({
   recovering,
+  answering,
   offers,
   session,
   open,
@@ -55,6 +58,7 @@ export function OffersDialog({
                 {more !== undefined && <p>{more}</p>}
               </div>
               <OfferActions
+                answering={answering}
                 offer={offer}
                 onSettled={settle}
                 recovering={recovering}

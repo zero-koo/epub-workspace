@@ -1,21 +1,24 @@
 import { useNavigate } from "@tanstack/react-router";
-import { type ReactNode, useState } from "react";
+import type { ReactNode } from "react";
 import type { ChapterSession } from "../../contracts.js";
 import { Button, ButtonLink } from "../../ui/button.js";
 import { notify } from "../../ui/notices.js";
+import { AnswerFailed } from "./answerFailed.js";
 import {
-  answerFailure,
+  latestOf,
   type RestoredElsewhere,
   restoreAsBook,
   restoreAsChapter,
   restoreHere,
 } from "./answers.js";
 import type { Recovering } from "./hooks.js";
-import type { Offer } from "./offers.js";
+import { keyOf, type Offer } from "./offers.js";
+import type { Answering } from "./useAnswer.js";
 
 export interface OfferActionsProps {
   recovering: Recovering;
   offer: Offer;
+  answering: Answering;
   /** 그 챕터가 열려 있으면 그 자리에 되살린다. 아니면 챕터를 열게 한다. */
   session: ChapterSession | null;
   /** 답이 끝났다. */
@@ -23,7 +26,6 @@ export interface OfferActionsProps {
 }
 
 type Action = "here" | "chapter" | "book" | "discard";
-type Step = { kind: "asking"; failure?: string } | { kind: "working"; on: Action };
 
 const tellOmitted = (count: number): void => {
   if (count > 0) {
@@ -32,27 +34,31 @@ const tellOmitted = (count: number): void => {
 };
 
 /** 제안에 답하는 버튼들(docs/SCREENS.md §9.6 의 표). */
-export function OfferActions({ recovering, offer, session, onSettled }: OfferActionsProps) {
-  const { store, recorder } = recovering;
+export function OfferActions({
+  recovering,
+  offer,
+  answering,
+  session,
+  onSettled,
+}: OfferActionsProps) {
+  const { store, tabs, recorder } = recovering;
   const { draft, situation } = offer;
-  const [step, setStep] = useState<Step>({ kind: "asking" });
+  const { answer, look, failureOf } = answering;
+  const about = keyOf(offer);
   const navigate = useNavigate();
 
-  const answer = async (on: Action, run: () => Promise<void>) => {
-    setStep({ kind: "working", on });
-    try {
-      await run();
-      setStep({ kind: "asking" });
-      onSettled(offer);
-    } catch (error) {
-      setStep({ kind: "asking", failure: answerFailure(error) });
-    }
-  };
-  const button = (on: Action, label: string, run: () => Promise<void>): ReactNode => (
+  const button = (choice: Action, label: string, run: () => Promise<void>): ReactNode => (
     <Button
-      disabled={step.kind === "working" && step.on !== on}
-      isPending={step.kind === "working" && step.on === on}
-      onClick={() => void answer(on, run)}
+      {...look({ about, choice })}
+      onClick={() =>
+        void answer({ about, choice }, async () => {
+          await run();
+          if (draft.tabId === tabs.id) {
+            recorder.release(draft.chapterId);
+          }
+          onSettled(offer);
+        })
+      }
     >
       {label}
     </Button>
@@ -84,14 +90,16 @@ export function OfferActions({ recovering, offer, session, onSettled }: OfferAct
     await open(restored);
   };
   const discard = async () => {
+    const left = await latestOf(store, draft);
     await store.remove(draft);
     notify("쓰던 글을 버렸습니다.", {
       label: "되돌리기",
       run: () => {
-        // 그 사이 로그아웃했으면 되돌리지 않는다.
-        if (!recorder.isStopped()) {
-          void store.put(draft).then(() => store.tell({ kind: "answered" }));
-        }
+        store.put(left).then(
+          () => store.tell({ kind: "answered" }),
+          // 배너가 이미 사라져 까닭을 남길 자리가 여기뿐이다.
+          () => notify("쓰던 글을 되돌리지 못했습니다. 이 기기에 보관할 수 없습니다."),
+        );
       },
     });
   };
@@ -119,11 +127,7 @@ export function OfferActions({ recovering, offer, session, onSettled }: OfferAct
         {(session !== null || situation === "no-chapter" || situation === "no-book") &&
           button("discard", "버리기", discard)}
       </div>
-      {step.kind === "asking" && step.failure !== undefined && (
-        <p className="text-danger" role="alert">
-          {step.failure}
-        </p>
-      )}
+      <AnswerFailed message={failureOf(about)} />
     </div>
   );
 }

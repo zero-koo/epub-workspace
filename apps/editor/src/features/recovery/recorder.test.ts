@@ -130,7 +130,7 @@ it("남길 수 없으면 알리고, 저장하지 못한 글이 있을 때만 탭
   expect(leaves()).toBe(true);
 });
 
-it("로그아웃하면 남기지 않고, 다시 로그인하면 남긴다", async () => {
+it("로그아웃하면 남기지 않는다", async () => {
   const session = open();
   recorder.follow(session, CONTEXT);
   recorder.stop();
@@ -138,10 +138,15 @@ it("로그아웃하면 남기지 않고, 다시 로그인하면 남긴다", asyn
   await written();
   expect(drafts()).toEqual([]);
   expect(recorder.backup()).toBe("off");
-  recorder.resume();
+});
+
+it("로그인이 풀린 사이 다른 작가가 로그인해도 쓴 사람의 글로 남긴다", async () => {
+  const session = open();
+  recorder.follow(session, CONTEXT);
+  recorder.follow(session, { ...CONTEXT, userId: "other" as Id<"users"> });
+  type(session, "하나");
   await written();
-  expect(drafts()).toHaveLength(1);
-  expect(recorder.backup()).toBe("on");
+  expect(drafts().map(({ userId }) => userId)).toEqual([USER]);
 });
 
 it("30초 넘게 밀렸다가 이어지면 한 번 세고, 5분 안에는 또 세지 않는다", async () => {
@@ -189,4 +194,34 @@ it("고친 것이 없으면 끊겨도 밀린 것이 아니다", async () => {
   await vi.advanceTimersByTimeAsync(60_000);
   await settle(SAVED);
   expect(onDelayed).not.toHaveBeenCalled();
+});
+
+it("한 챕터를 남기지 못하면 다른 챕터를 남겨도 알림을 거두지 않는다", async () => {
+  const other = "other" as Id<"chapters">;
+  const first = open();
+  const second = open({ chapterId: other });
+  recorder.follow(first, CONTEXT);
+  recorder.follow(second, CONTEXT);
+  store.isBroken = true;
+  type(first, "하나");
+  await written();
+  store.isBroken = false;
+  type(second, "둘");
+  await written();
+  expect(recorder.backup()).toBe("off");
+  expect(leaves()).toBe(false);
+  type(first, "셋");
+  await written();
+  expect(recorder.backup()).toBe("on");
+});
+
+it("지워진 챕터의 글에 답하면 남은 글이 없다", async () => {
+  const session = open({ titleDraft: "고친 제목" });
+  recorder.follow(session, CONTEXT);
+  type(session, "하나");
+  await written();
+  recorder.release(CHAPTER);
+  await written();
+  expect(recorder.hasUnsaved()).toBe(false);
+  expect(drafts()).toEqual([]);
 });

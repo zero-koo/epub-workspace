@@ -24,6 +24,14 @@ export function useRecovering(): Recovering {
       rememberAuthor(userId);
     }
   }, [userId]);
+  const { isAuthenticated } = useConvexAuth();
+  const { recorder } = openDevice(convex);
+  useEffect(() => {
+    // 로그아웃하며 이 탭의 책을 모두 버렸다. 새로 읽어야 다시 쓴다.
+    if (isAuthenticated && recorder.isStopped()) {
+      location.reload();
+    }
+  }, [recorder, isAuthenticated]);
   return useMemo(
     () => ({ ...openDevice(convex), server: recoveryServer(convex), userId }),
     [convex, userId],
@@ -38,14 +46,8 @@ export function useRecording(
 ): void {
   const { projectId, current, statuses } = book;
   const project = useKeptQuery(api.projects.get, { projectId });
-  const { isAuthenticated } = useConvexAuth();
   const backup = useSyncExternalStore(recorder.subscribe, recorder.backup);
 
-  useEffect(() => {
-    if (isAuthenticated) {
-      recorder.resume();
-    }
-  }, [recorder, isAuthenticated]);
   useEffect(() => {
     if (current !== null && userId !== null && project !== undefined && title !== null) {
       recorder.follow(current, {
@@ -62,13 +64,11 @@ export function useRecording(
 
 /** 어느 기록을 볼지. 적지 않은 것은 가리지 않는다. */
 export interface Scope {
-  projectId?: Id<"projects"> | undefined;
   chapterId?: Id<"chapters"> | undefined;
 }
 
-const isWithin = ({ projectId, chapterId }: Scope, draft: Draft): boolean =>
-  (projectId === undefined || draft.projectId === projectId) &&
-  (chapterId === undefined || draft.chapterId === chapterId);
+const isWithin = ({ chapterId }: Scope, draft: Draft): boolean =>
+  chapterId === undefined || draft.chapterId === chapterId;
 
 export interface Offers {
   /** 최근 것부터다. */
@@ -79,14 +79,16 @@ export interface Offers {
 
 export function useOffers(
   { store, tabs, server, userId }: Recovering,
-  { projectId, chapterId }: Scope,
+  { chapterId }: Scope,
+  /** 바뀌면 다시 찾는다. */
+  savability = "",
 ): Offers {
   const { isAuthenticated } = useConvexAuth();
   const [found, setFound] = useState<Offer[]>([]);
   const [round, setRound] = useState(0);
 
   useEffect(() => store.listen(() => setRound((before) => before + 1)), [store]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `round` 가 바뀌면 다시 찾는다
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `round` 나 `savability` 가 바뀌면 다시 찾는다
   useEffect(() => {
     if (userId === null || !isAuthenticated) {
       return;
@@ -95,7 +97,7 @@ export function useOffers(
     let isOver = false;
     const find = async () => {
       const { offers, liveTabs } = await findOffers({ store, tabs, server }, userId, (draft) =>
-        isWithin({ projectId, chapterId }, draft),
+        isWithin({ chapterId }, draft),
       );
       if (!isOver) {
         setFound(offers);
@@ -112,7 +114,7 @@ export function useOffers(
         stop();
       }
     };
-  }, [store, tabs, server, userId, isAuthenticated, projectId, chapterId, round]);
+  }, [store, tabs, server, userId, isAuthenticated, chapterId, savability, round]);
 
   const settle = useCallback(
     (offer: Offer) => {
@@ -122,7 +124,7 @@ export function useOffers(
     [store],
   );
   // 챕터를 옮긴 바로 뒤에는 앞 챕터의 것이 남아 있다.
-  return { offers: found.filter(({ draft }) => isWithin({ projectId, chapterId }, draft)), settle };
+  return { offers: found.filter(({ draft }) => isWithin({ chapterId }, draft)), settle };
 }
 
 /** 이 탭에서 이미 센 기록. 화면을 오가도 같은 제안을 또 세지 않는다. */

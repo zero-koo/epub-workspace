@@ -34,17 +34,19 @@ export function offerText({ draft, situation }: Offer, now: number): OfferText {
 
 const EXCERPT_CHARACTERS = 80;
 
-/** 한 챕터에 기록이 여럿일 때 무엇이 다른지 알아보게 하는 글의 앞부분. */
+/** 한 챕터에 기록이 여럿일 때 무엇이 다른지 알아보게 하는 글의 앞부분. 문단 사이는 한 칸 띄운다. */
 export function excerptOf(draft: Draft): string {
-  const texts: string[] = [];
-  JSON.stringify(readDraft(draft).doc, (key, value) => {
-    if (key === "text") {
-      texts.push(value);
-    }
-    return value;
-  });
-  const characters = Array.from(texts.join(" "));
+  const characters = Array.from(textOf(readDraft(draft)).replaceAll(/\s+/gu, " ").trim());
   return characters.length > EXCERPT_CHARACTERS
     ? `${characters.slice(0, EXCERPT_CHARACTERS).join("")}…`
     : characters.join("");
 }
+
+interface TextTree {
+  type: string;
+  text?: string;
+  content?: readonly TextTree[];
+}
+
+const textOf = ({ type, text, content = [] }: TextTree): string =>
+  type === "text" ? (text ?? "") : `${content.map(textOf).join("")} `;

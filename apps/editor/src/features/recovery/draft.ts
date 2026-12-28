@@ -1,7 +1,13 @@
-/** 이 기기에 남기는 글 하나(docs/SCREENS.md §9.6). */
+/** 이 기기에 남기는 글 하나(docs/SCREENS.md §9.6). 초안으로 표시한 챕터(`isDraft`)와는 다른 말이다. */
 
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
-import { type ChapterDoc, ChapterError, migrateChapter, validateShape } from "@epub/chapter";
+import {
+  type ChapterDoc,
+  ChapterError,
+  migrateChapter,
+  normalize,
+  validateShape,
+} from "@epub/chapter";
 
 /** 기록은 작가, 챕터, 탭마다 하나다. */
 export interface DraftKey {
@@ -27,24 +33,22 @@ export interface Draft extends DraftKey {
   writtenAt: number;
 }
 
-export interface DraftBody {
-  doc: ChapterDoc;
-  /** 서버가 받을 모양이다. 아니면 편집기에서 고친 뒤에만 저장된다. */
-  isValid: boolean;
-}
-
-/** 이 화면보다 새 버전에서 쓴 글이면 `newer-schema-version` 을 던진다(ADR-0015). */
-export function readDraft({ doc, docSchemaVersion }: Draft): DraftBody {
+/** 서버가 받지 않을 글도 그대로 준다. 이 화면보다 새 버전에서 쓴 글이면 `newer-schema-version` 을 던진다(ADR-0015). */
+export function readDraft({ doc, docSchemaVersion }: Draft): ChapterDoc {
   const migrated = migrateChapter(JSON.parse(doc), docSchemaVersion);
   try {
-    return { doc: validateShape(migrated), isValid: true };
+    return validateShape(migrated);
   } catch (error) {
     if (error instanceof ChapterError) {
-      return { doc: migrated as ChapterDoc, isValid: false };
+      return migrated as ChapterDoc;
     }
     throw error;
   }
 }
+
+/** 새 챕터로 보낼 글. 서버가 거절할 글이면 보내기 전에 같은 코드의 `ChapterError` 를 던진다. */
+export const sendableDoc = (draft: Draft): string =>
+  JSON.stringify(normalize(validateShape(readDraft(draft))));
 
 /** 서버가 받는 챕터 제목의 길이(docs/REQUIREMENTS.md §7.2). */
 const MAX_TITLE_CHARACTERS = 300;

@@ -7,6 +7,7 @@ import type { ConvexReactClient } from "convex/react";
 import { ConvexError } from "convex/values";
 import { errorCode } from "../../lib/messages.js";
 import type { StoredBody } from "../writing/body.js";
+import { convexServer } from "../writing/server.js";
 import type { DelayedSaves } from "./recorder.js";
 
 type ChapterId = Id<"chapters">;
@@ -54,8 +55,7 @@ export function recoveryServer(convex: ConvexReactClient): RecoveryServer {
     },
     createChapter: async (chapter) => await convex.mutation(api.chapters.create, chapter),
     createBook: async (book) => await convex.mutation(api.projects.create, book),
-    // WebSocket 은 끊긴 것을 늦게 안다. 브라우저가 먼저 아는 때가 있다.
-    isOnline: () => navigator.onLine && convex.connectionState().isWebSocketConnected,
+    isOnline: convexServer(convex).isOnline,
   };
 }
 

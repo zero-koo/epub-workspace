@@ -2,16 +2,19 @@
 
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import { type ChapterDoc, ChapterError, normalize } from "@epub/chapter";
+import type { Editor } from "@tiptap/core";
 import type { ChapterSession } from "../../contracts.js";
-import { errorCode, errorMessage } from "../../lib/messages.js";
+import { codeMessage, errorCode, errorMessage } from "../../lib/messages.js";
+import { SaveRejected } from "../writing/autosaver.js";
 import { readBody, type StoredBody, writeBody } from "../writing/body.js";
 import { replaceDoc } from "../writing/manuscriptEditor.js";
-import { type Draft, fitTitle, otherTitle, readDraft } from "./draft.js";
+import { type Draft, fitTitle, otherTitle, readDraft, sendableDoc } from "./draft.js";
 import type { DraftStore } from "./draftStore.js";
 import { omitImages } from "./images.js";
 import type { Offer } from "./offers.js";
 import { type ManualSave, missingImagesOf, type RecoveryServer } from "./server.js";
 import { isSameDoc } from "./shouldOfferRestore.js";
+import type { Tabs } from "./tabs.js";
 
 const REPLACED_MEMO = "다른 곳의 글 대신 저장";
 const RESTORED_MEMO = "저장하지 못한 글 되살림";
@@ -27,13 +30,11 @@ export function answerFailure(error: unknown): string {
   if (error instanceof NotNow) {
     return error.message;
   }
-  return error instanceof ChapterError ? codeText(error) : errorMessage(error);
+  if (error instanceof SaveRejected) {
+    return codeMessage(error.rejection.code);
+  }
+  return error instanceof ChapterError ? codeMessage(error.code) : errorMessage(error);
 }
-
-const codeText = ({ code }: ChapterError): string =>
-  code === "newer-schema-version"
-    ? "편집기가 새로워졌습니다. 새로고침해 주세요."
-    : "글을 읽지 못했습니다. 쓴 글은 이 기기에 남아 있습니다.";
 
 /** 끊긴 채 부르면 이어질 때까지 답이 오지 않는다. */
 function assertOnline(server: RecoveryServer): void {
@@ -66,43 +67,46 @@ export async function keepMine(server: RecoveryServer, session: ChapterSession):
   }
 }
 
-/** 화면의 글이 이미 들어간 새 챕터. 서버의 글을 불러오다 실패했으면 다시 눌러도 또 만들지 않는다. */
-export interface MovedText {
-  chapterId: Id<"chapters">;
-  doc: string;
-}
+/**
+ * 화면의 글이 이미 들어간 새 챕터. 서버의 글을 불러오다 실패했으면, 다른 챕터에 다녀와 다시 눌러도 또 만들지 않는다. 편집기는
+ * 저장하지 못한 글이 있는 동안 살아 있다.
+ */
+const movedTexts = new WeakMap<Editor, { chapterId: Id<"chapters">; doc: string }>();
 
-export interface MoveMineOptions {
-  projectId: Id<"projects">;
-  title: string;
-  moved: MovedText | null;
-  onMoved: (moved: MovedText) => void;
+export interface Moved {
+  chapterId: Id<"chapters">;
+  /** 원래 챕터가 지워져 불러올 글이 없다. */
+  isOriginalGone: boolean;
 }
 
 /** 화면의 글을 새 초안 챕터에 두고, 원래 챕터는 서버의 글로 바꾼다. */
 export async function moveMine(
   server: RecoveryServer,
   session: ChapterSession,
-  { projectId, title, moved, onMoved }: MoveMineOptions,
-): Promise<Id<"chapters">> {
+  { projectId, title }: { projectId: Id<"projects">; title: string },
+): Promise<Moved> {
   assertOnline(server);
   session.pause();
   try {
     const doc = writeBody(session.editor);
-    let target = moved?.doc === doc ? moved : null;
-    if (target === null) {
+    let target = movedTexts.get(session.editor);
+    if (target?.doc !== doc) {
       const chapterId = await server.createChapter({
         ...{ projectId, doc, isDraft: true },
         title: otherTitle(title),
       });
       target = { chapterId, doc };
-      onMoved(target);
+      movedTexts.set(session.editor, target);
     }
     const latest = await server.getBody(session.chapterId);
-    if (latest !== null) {
+    if (latest === null) {
+      // 글은 새 챕터에 있다. 저장할 것으로 두면 지워진 챕터의 글로 또 묻는다.
+      session.replaceBody(JSON.parse(doc) as ChapterDoc, session.baseVersion);
+    } else {
       session.replaceBody(readBody(latest), latest.version);
     }
-    return target.chapterId;
+    movedTexts.delete(session.editor);
+    return { chapterId: target.chapterId, isOriginalGone: latest === null };
   } finally {
     session.resume();
   }
@@ -113,18 +117,20 @@ export interface Restored {
   omittedImages: number;
 }
 
-/** 열려 있는 챕터에 되살린다. 원고는 부르는 쪽이 멈춰 두었다. */
+/** 열려 있는 챕터에 되살린다. 원고는 멈춘 채로 둔다. 남은 제안이 있는지는 부르는 쪽이 안다. */
 export async function restoreHere(
-  { store, server }: Sources,
+  { store, server, tabs }: Sources,
   session: ChapterSession,
   draft: Draft,
 ): Promise<Restored> {
   assertOnline(server);
+  session.pause();
   // 이 탭에서 쓰던 글이 있으면 먼저 버전 기록에 들어가야 한다.
   if ((await session.flush()) !== "saved") {
+    session.resume();
     throw new NotNow("지금 화면의 글을 저장하지 못해 되살릴 수 없습니다. 저장된 뒤에 눌러 주세요.");
   }
-  const omittedImages = await restoreBody(server, session, draft);
+  const omittedImages = await restoreBody({ store, server, tabs }, session, draft);
   if (draft.isTitleUnsaved) {
     await server.rename(draft.chapterId, fitTitle(draft.title));
   }
@@ -135,14 +141,16 @@ export async function restoreHere(
 interface Sources {
   store: DraftStore;
   server: RecoveryServer;
+  tabs: Tabs;
 }
 
 async function restoreBody(
-  server: RecoveryServer,
+  sources: Sources,
   session: ChapterSession,
   draft: Draft,
 ): Promise<number> {
-  const { doc } = readDraft(draft);
+  const { server } = sources;
+  const doc = readDraft(draft);
   const current = await bodyOf(server, session);
   if (isSameDoc(doc, readBody(current))) {
     return 0;
@@ -162,7 +170,7 @@ async function restoreBody(
     if (!isBodyRejected(error)) {
       throw error;
     }
-    await putBackUnsaved(server, session, doc);
+    await putBackUnsaved(sources, session, draft);
     return 0;
   }
 }
@@ -204,9 +212,9 @@ function isBodyRejected(error: unknown): boolean {
  * 서버의 글을 직접 저장으로 남겨 두어야 고친 글에 밀려나도 지워지지 않는다.
  */
 async function putBackUnsaved(
-  server: RecoveryServer,
+  { store, server, tabs }: Sources,
   session: ChapterSession,
-  doc: ChapterDoc,
+  draft: Draft,
 ): Promise<void> {
   const current = await bodyOf(server, session);
   const version = await saveOver(server, {
@@ -214,48 +222,68 @@ async function putBackUnsaved(
     baseVersion: current.version,
   });
   session.replaceBody(readBody(current), version);
-  replaceDoc(session.editor, doc);
+  // 부르는 쪽이 죽은 탭의 기록을 지운다. 그 전에 이 탭의 기록으로 옮겨 둔다.
+  await tabs.claim();
+  await store.put({ ...draft, tabId: tabs.id, baseVersion: version });
+  replaceDoc(session.editor, readDraft(draft));
 }
+
+type Elsewhere = Omit<Sources, "tabs">;
 
 export interface RestoredElsewhere extends Restored {
   projectId: Id<"projects">;
   chapterId: Id<"chapters">;
-  title: string;
 }
+
+/** 찾은 뒤에도 이 탭에서 더 썼을 수 있다. */
+export const latestOf = async (store: DraftStore, draft: Draft): Promise<Draft> =>
+  (await store.list(draft.userId)).find(
+    ({ chapterId, tabId }) => chapterId === draft.chapterId && tabId === draft.tabId,
+  ) ?? draft;
 
 /** 새 챕터로 되살린다. 원래 챕터가 남아 있으면 책에 두 번 들어가지 않게 초안으로 둔다. */
 export async function restoreAsChapter(
-  { store, server }: Sources,
-  { draft, situation }: Offer,
+  { store, server }: Elsewhere,
+  { draft: found, situation }: Offer,
 ): Promise<RestoredElsewhere> {
   assertOnline(server);
+  const draft = await latestOf(store, found);
   const { projectId } = draft;
   const isBeside = situation === "ahead";
   const title = isBeside ? otherTitle(draft.title) : fitTitle(draft.title);
   const { result: chapterId, omittedImages } = await sendWithoutMissing(
-    JSON.stringify(normalize(readDraft(draft).doc)),
+    sendableDoc(draft),
     async (doc) => await server.createChapter({ projectId, title, isDraft: isBeside, doc }),
   );
-  await store.remove(draft);
-  return { projectId, chapterId, title, omittedImages };
+  // 챕터는 만들었다. 실패로 알리면 다시 눌러 또 만든다. 남은 기록은 다음에 열 때 다시 묻는다.
+  await store.remove(draft).catch(() => undefined);
+  return { projectId, chapterId, omittedImages };
 }
 
 /** 새 책으로 되살린다. 옛 책의 이미지는 쓸 수 없어 모두 뺀다. */
 export async function restoreAsBook(
-  { store, server }: Sources,
-  { draft }: Offer,
+  { store, server }: Elsewhere,
+  { draft: found }: Offer,
 ): Promise<RestoredElsewhere> {
   assertOnline(server);
+  const draft = await latestOf(store, found);
   const { doc, omitted } = omitImages(draft.doc);
+  // 새 책에 들어갈 수 없는 글이면 빈 책을 만들지 않는다.
+  sendableDoc({ ...draft, doc });
   const projectId = await server.createBook({ title: draft.bookTitle, language: draft.language });
-  // 여기서 멈추면 다음에는 이 책에 새 챕터로 되살릴지 묻는다. 책을 또 만들지 않는다.
   const moved: Draft = { ...draft, projectId, doc };
   await store.put(moved);
-  const restored = await restoreAsChapter(
-    { store, server },
-    { draft: moved, situation: "no-chapter" },
-  );
-  return { ...restored, omittedImages: omitted.size };
+  try {
+    const restored = await restoreAsChapter(
+      { store, server },
+      { draft: moved, situation: "no-chapter" },
+    );
+    return { ...restored, omittedImages: omitted.size };
+  } catch (error) {
+    // 이제 이 책에 새 챕터로 되살릴지 묻는다. 책을 또 만들지 않는다.
+    store.tell({ kind: "answered" });
+    throw error;
+  }
 }
 
 interface Sent<Result> {

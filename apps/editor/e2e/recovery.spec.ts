@@ -6,7 +6,7 @@ import { expectAccessible } from "./support/accessibility.js";
 import type { Author } from "./support/authors.js";
 import { paragraphs, seedBook } from "./support/books.js";
 import { seedImage } from "./support/images.js";
-import { test as it } from "./support/test.js";
+import { test } from "./support/test.js";
 import { atEachWidth } from "./support/widths.js";
 
 const LEFT = "에 쓰던 글이 저장되지 않은 채 남아 있습니다.";
@@ -15,6 +15,8 @@ const CONFLICT = "이 챕터가 다른 탭이나 기기에서 먼저 저장되�
 const NO_BACKUP = "이 기기에 보관할 수 없음";
 const DAY = 24 * 60 * 60 * 1000;
 const MAX_TABS = 60;
+/** 한 챕터는 25만 자까지다. */
+const TOO_LONG = 250_001;
 
 const SAVES = /"chapters(?:\.js)?:(?:save|rename)"/u;
 const CREATES = /"chapters(?:\.js)?:create"/u;
@@ -47,10 +49,22 @@ const press = async (within: Locator | Page, name: string) =>
 
 /** 첫 문단의 맨 앞에 쓴다. */
 async function write(page: Page, text: string): Promise<void> {
-  await manuscript(page).evaluate((element) => {
-    (element as HTMLElement).focus();
-    getSelection()?.collapse(element.querySelector("p"), 0);
-  });
+  // 글을 막 바꾼 ProseMirror 는 잠깐 동안 밖에서 옮긴 선택을 되돌린다. 머무를 때까지 다시 옮긴다.
+  await expect(async () => {
+    const isKept = await manuscript(page).evaluate(async (element) => {
+      (element as HTMLElement).focus();
+      const selection = getSelection();
+      selection?.collapse(element.querySelector("p"), 0);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const before = document.createRange();
+      before.selectNodeContents(element);
+      if (selection?.anchorNode) {
+        before.setEnd(selection.anchorNode, selection.anchorOffset);
+      }
+      return before.toString() === "";
+    });
+    expect(isKept).toBe(true);
+  }).toPass({ timeout: 5000 });
   await page.keyboard.insertText(text);
 }
 
@@ -189,6 +203,12 @@ async function tabTo(page: Page, target: Locator): Promise<void> {
   throw new Error("Tab 으로 갈 수 없다");
 }
 
+/** 누른 버튼이 사라져도 초점이 페이지의 처음으로 돌아가지 않는다. */
+const expectFocusKept = async (page: Page): Promise<void> =>
+  await expect
+    .poll(async () => await page.evaluate(() => document.activeElement !== document.body))
+    .toBe(true);
+
 /** 폭 세 가지, 두 화면색에서 가로로 밀리지 않고 접근성 위반이 없다. */
 async function expectFits(page: Page): Promise<void> {
   // 창이 떠오르는 동안에는 반쯤 비쳐 명암비를 잴 수 없다.
@@ -202,7 +222,7 @@ async function expectFits(page: Page): Promise<void> {
   });
 }
 
-it("쓰는 도중 닫힌 탭의 글과 제목을 키보드만으로 되살린다", async ({ page, context, author }) => {
+test("쓰는 도중 닫힌 탭의 글과 제목을 키보드만으로 되살린다", async ({ page, context, author }) => {
   const opened = await seedChapter(author);
   await dieWriting(context, opened, { text: "잃을 뻔한 글. ", title: "고친 제목" });
   expect(await bodyOf(author, opened.chapterId)).not.toContain("잃을 뻔한");
@@ -232,7 +252,7 @@ it("쓰는 도중 닫힌 탭의 글과 제목을 키보드만으로 되살린다
   await expect(banner(page, CONFLICT)).toBeHidden();
 });
 
-it("저장은 되고 답만 잃었으면 묻지 않고 기록을 지운다", async ({ page, context, author }) => {
+test("저장은 되고 답만 잃었으면 묻지 않고 기록을 지운다", async ({ page, context, author }) => {
   const opened = await seedChapter(author);
   await dieWriting(context, opened, { text: "닿은 글. " });
   await saveElsewhere(author, opened, paragraphs("닿은 글. 처음 글"));
@@ -243,7 +263,7 @@ it("저장은 되고 답만 잃었으면 묻지 않고 기록을 지운다", asy
   await expect(manuscript(page)).toHaveAttribute("contenteditable", "true");
 });
 
-it("서버가 앞섰으면 되살린 뒤 다른 곳의 글이 버전 기록에 직접 저장으로 남는다", async ({
+test("서버가 앞섰으면 되살린 뒤 다른 곳의 글이 버전 기록에 직접 저장으로 남는다", async ({
   page,
   context,
   author,
@@ -260,7 +280,7 @@ it("서버가 앞섰으면 되살린 뒤 다른 곳의 글이 버전 기록에 �
   expect(counted).toEqual([{ event: "editor.restore_offered", serverAhead: true }]);
 });
 
-it("버리면 되돌릴 수 있고, 새 챕터로 되살리면 지금 글이 그대로다", async ({
+test("버리면 되돌릴 수 있고, 새 챕터로 되살리면 지금 글이 그대로다", async ({
   page,
   context,
   author,
@@ -285,7 +305,7 @@ it("버리면 되돌릴 수 있고, 새 챕터로 되살리면 지금 글이 그
   expect(await bodyOf(author, opened.chapterId)).toContain("다른 곳의 글");
 });
 
-it("한 챕터에 죽은 탭의 기록이 둘이면 둘 다 보고 고를 수 있다", async ({
+test("한 챕터에 죽은 탭의 기록이 둘이면 둘 다 보고 고를 수 있다", async ({
   page,
   context,
   author,
@@ -312,13 +332,14 @@ it("한 챕터에 죽은 탭의 기록이 둘이면 둘 다 보고 고를 수 �
   // 남은 하나를 이어서 묻는다.
   await expect(banner(page, AHEAD)).toBeVisible();
   await expect(manuscript(page)).toHaveAttribute("contenteditable", "false");
+  await expectFocusKept(page);
   await press(page, "되살리기");
   await expect(manuscript(page)).toHaveText("나중에 쓴 글. 처음 글");
   await expect(manuscript(page)).toHaveAttribute("contenteditable", "true");
   await expectKept(author, opened, "먼저 쓴 글.");
 });
 
-it("살아 있는 다른 탭의 글은 묻지 않다가 그 탭이 죽으면 묻는다", async ({
+test("살아 있는 다른 탭의 글은 묻지 않다가 그 탭이 죽으면 묻는다", async ({
   page,
   context,
   author,
@@ -341,7 +362,7 @@ it("살아 있는 다른 탭의 글은 묻지 않다가 그 탭이 죽으면 묻
   await expect(banner(page, LEFT)).toBeVisible();
 });
 
-it("두 탭이 같은 챕터를 고치면 뒤의 탭에 배너가 뜨고, 「내 글로 저장」이 두 글을 다 남긴다", async ({
+test("두 탭이 같은 챕터를 고치면 뒤의 탭에 배너가 뜨고, 「내 글로 저장」이 두 글을 다 남긴다", async ({
   page: one,
   context,
   author,
@@ -377,7 +398,7 @@ it("두 탭이 같은 챕터를 고치면 뒤의 탭에 배너가 뜨고, 「내
   await expect.poll(async () => await localDrafts(page)).toEqual([]);
 });
 
-it("내 글을 새 챕터로 두고 불러온다. 만들다 실패하면 원래 글이 그대로다", async ({
+test("내 글을 새 챕터로 두고 불러온다. 만들다 실패하면 원래 글이 그대로다", async ({
   page,
   author,
 }) => {
@@ -416,7 +437,7 @@ it("내 글을 새 챕터로 두고 불러온다. 만들다 실패하면 원래 
   expect(await bodyOf(author, opened.chapterId)).toContain("다른 탭의 글");
 });
 
-it("저장되면 이 기기에 원고가 없다", async ({ page, author }) => {
+test("저장되면 이 기기에 원고가 없다", async ({ page, author }) => {
   const opened = await seedChapter(author);
   await page.goto(opened.address);
   await expect(manuscript(page)).toHaveText("처음 글");
@@ -426,7 +447,7 @@ it("저장되면 이 기기에 원고가 없다", async ({ page, author }) => {
   await expect.poll(async () => await localDrafts(page)).toEqual([]);
 });
 
-it("로그아웃하면 이 기기에 원고가 없다", async ({ page, context, author }) => {
+test("로그아웃하면 이 기기에 원고가 없다", async ({ page, context, author }) => {
   const opened = await seedChapter(author);
   const other = await writeUnsaved(context, opened, { text: "다른 탭의 글. " });
   await dieWriting(context, opened, { text: "남은 글. " });
@@ -437,13 +458,118 @@ it("로그아웃하면 이 기기에 원고가 없다", async ({ page, context, 
   await press(page, "지우고 로그아웃");
   await expect(page).toHaveURL(/\/login/u);
   await expect.poll(async () => await localDrafts(page)).toEqual([]);
-  // 함께 열려 있던 탭도 더 남기지 않는다.
-  await write(other, "로그아웃 뒤. ");
-  await expect(other.getByText(NO_BACKUP)).toBeVisible();
+  // 함께 열려 있던 탭의 글도 다음 사람에게 보이지 않는다.
+  await expect(other.getByText("다른 탭의 글.")).toBeHidden();
   expect(await localDrafts(page)).toEqual([]);
 });
 
-it("30일이 지난 기록은 지우고 묻지 않는다", async ({ page, context, author }) => {
+test("버린 글은 로그아웃한 뒤에 되돌려도 이 기기에 남지 않는다", async ({
+  page,
+  context,
+  author,
+}) => {
+  const opened = await seedChapter(author);
+  await dieWriting(context, opened, { text: "버릴 글. " });
+  const other = await context.newPage();
+  await other.goto(opened.address);
+  await press(other, "버리기");
+  await expect(other.getByRole("button", { name: "되돌리기" })).toBeVisible();
+
+  await page.goto("/");
+  await press(page, "계정");
+  await page.getByRole("menuitem", { name: "로그아웃" }).press("Enter");
+  await expect(page).toHaveURL(/\/login/u);
+  await press(other, "되돌리기");
+  await expect(other.getByRole("button", { name: "되돌리기" })).toBeHidden();
+  expect(await localDrafts(page)).toEqual([]);
+});
+
+test("쓰는 도중 챕터가 지워지면 이 탭의 글을 새 챕터로 되살린다", async ({ page, author }) => {
+  const opened = await seedChapter(author);
+  await page.goto(opened.address);
+  await expect(manuscript(page)).toBeVisible();
+  await author.convex.mutation(api.chapters.remove, { chapterId: opened.chapterId });
+  await write(page, "지워진 뒤 쓴 글. ");
+  await expect(banner(page, "에 쓰던 챕터가 지워졌습니다.")).toBeVisible();
+  await press(page, "새 챕터로 되살리기");
+  await expect(page).not.toHaveURL(new RegExp(opened.chapterId, "u"));
+  await expect(manuscript(page)).toHaveText("지워진 뒤 쓴 글. 처음 글");
+  await expect.poll(async () => await localDrafts(page)).toEqual([]);
+  // 답한 글을 서재에서 또 묻지 않는다.
+  await page.goto("/");
+  await expect(page.getByText("봄밤").first()).toBeVisible();
+  await expect(banner(page, "저장하지 못한 글이")).toBeHidden();
+});
+
+test("이 탭의 글을 서버가 받지 않으면, 다른 글을 묻는 동안에도 고칠 수 있다", async ({
+  page,
+  context,
+  author,
+}) => {
+  const opened = await seedChapter(author);
+  const other = await writeUnsaved(context, opened, { text: "다른 탭의 글. " });
+  await page.goto(opened.address);
+  await write(page, "가".repeat(TOO_LONG));
+  await expect(page.getByText("저장할 수 없음", { exact: false }).first()).toBeVisible();
+  await other.close();
+  await expect(banner(page, LEFT)).toBeVisible();
+  await expect(manuscript(page)).toHaveAttribute("contenteditable", "true");
+  await press(page, "되살리기");
+  await expect(page.getByText("지금 화면의 글을 저장하지 못해 되살릴 수 없습니다.")).toBeVisible();
+  await expect(manuscript(page)).toHaveAttribute("contenteditable", "true");
+});
+
+/** 이 탭의 로그인을 푼다. 부르면 다시 로그인하는 함수를 준다. */
+async function endSession(context: BrowserContext): Promise<() => Promise<void>> {
+  const other = await context.newPage();
+  await other.goto("/assets/none");
+  const tokens = await other.evaluate(() => {
+    const kept = Object.entries(localStorage).filter(([key]) => key.startsWith("__convexAuth"));
+    for (const [key] of kept) {
+      localStorage.removeItem(key);
+    }
+    return kept;
+  });
+  return async () => {
+    await other.evaluate((kept) => {
+      for (const [key, value] of kept) {
+        localStorage.setItem(key, value);
+      }
+    }, tokens);
+    await other.close();
+  };
+}
+
+test("로그인이 풀린 채 쓴 글은 「다시 로그인」으로 페이지를 떠나도 이 기기에 남는다", async ({
+  page,
+  context,
+  author,
+}) => {
+  const opened = await seedChapter(author);
+  await page.goto(opened.address);
+  await expect(manuscript(page)).toBeVisible();
+  const signIn = await endSession(context);
+  await page.bringToFront();
+  await expect(page.getByRole("alert")).toContainText("쓰던 글은 이 기기에 남아 있습니다.");
+  await titleOf(page).fill("풀린 채 고친 제목");
+  await write(page, "풀린 채 쓴 글. ");
+  // 다 남기기를 기다리지 않고 곧바로 누른다.
+  await press(page, "다시 로그인");
+  await expect(page).toHaveURL(/\/login/u);
+  // Google 의 화면으로 떠나는 자리다.
+  await page.goto("/assets/none");
+  expect((await localDrafts(page)).join("")).toContain("풀린 채 쓴 글.");
+
+  await signIn();
+  await page.goto(opened.address);
+  await expect(banner(page, LEFT)).toBeVisible();
+  await press(page, "되살리기");
+  await expect(manuscript(page)).toHaveText("풀린 채 쓴 글. 처음 글");
+  await expect(titleOf(page)).toHaveValue("풀린 채 고친 제목");
+  expect(await bodyOf(author, opened.chapterId)).toContain("풀린 채 쓴 글. 처음 글");
+});
+
+test("30일이 지난 기록은 지우고 묻지 않는다", async ({ page, context, author }) => {
   const opened = await seedChapter(author);
   await dieWriting(context, opened, { text: "오래된 글. " });
   await page.clock.setFixedTime(Date.now() + 31 * DAY);
@@ -453,7 +579,11 @@ it("30일이 지난 기록은 지우고 묻지 않는다", async ({ page, contex
   await expect(banner(page, LEFT)).toBeHidden();
 });
 
-it("IndexedDB 를 막으면 상태 줄에 알리고 쓰기와 저장은 된다", async ({ page, context, author }) => {
+test("IndexedDB 를 막으면 상태 줄에 알리고 쓰기와 저장은 된다", async ({
+  page,
+  context,
+  author,
+}) => {
   const opened = await seedChapter(author);
   await page.addInitScript(() => {
     IDBFactory.prototype.open = () => {
@@ -476,7 +606,7 @@ it("IndexedDB 를 막으면 상태 줄에 알리고 쓰기와 저장은 된다",
   await question.accept();
 });
 
-it("30초 넘게 밀린 저장을 원고 없이 한 번 센다", async ({ page, context, author }) => {
+test("30초 넘게 밀린 저장을 원고 없이 한 번 센다", async ({ page, context, author }) => {
   const opened = await seedChapter(author);
   const counted = await tapSocket(page);
   await page.clock.install();
@@ -494,7 +624,7 @@ it("30초 넘게 밀린 저장을 원고 없이 한 번 센다", async ({ page, 
   await expect.poll(async () => await bodyOf(author, opened.chapterId)).toContain("끊긴 채 쓴 글.");
 });
 
-it("남은 글이 많아도 창 안에서 모두 본다", async ({ page, context, author }) => {
+test("남은 글이 많아도 창 안에서 모두 본다", async ({ page, context, author }) => {
   const opened = await seedChapter(author);
   const tab = await writeUnsaved(context, opened, { text: "남은 글. " });
   const [draft] = await readDrafts(tab);
@@ -513,7 +643,7 @@ it("남은 글이 많아도 창 안에서 모두 본다", async ({ page, context
   await expect(rows.last()).toBeInViewport();
 });
 
-it("지워진 챕터의 글을 서재에서 새 챕터로 되살리고, 사라진 이미지는 빼고 알린다", async ({
+test("지워진 챕터의 글을 서재에서 새 챕터로 되살리고, 사라진 이미지는 빼고 알린다", async ({
   page,
   context,
   author,
@@ -548,7 +678,7 @@ it("지워진 챕터의 글을 서재에서 새 챕터로 되살리고, 사라�
   await expect.poll(async () => await localDrafts(page)).toEqual([]);
 });
 
-it("휴지통에 있는 책의 글을 서재에서 새 책으로 되살린다", async ({ page, context, author }) => {
+test("휴지통에 있는 책의 글을 서재에서 새 책으로 되살린다", async ({ page, context, author }) => {
   const opened = await seedChapter(author);
   const image = await seedImage(author, opened.projectId);
   const tab = await writeUnsaved(context, opened, { text: "살릴 글. ", title: "고친 제목" });
@@ -572,7 +702,7 @@ it("휴지통에 있는 책의 글을 서재에서 새 책으로 되살린다", 
   expect(books[0]?._id).not.toBe(opened.projectId);
 });
 
-it("「찾을 수 없습니다」 화면에도 그 챕터의 글이 있다", async ({ page, context, author }) => {
+test("「찾을 수 없습니다」 화면에도 그 챕터의 글이 있다", async ({ page, context, author }) => {
   const opened = await seedChapter(author);
   await dieWriting(context, opened, { text: "살릴 글. " });
   await author.convex.mutation(api.chapters.remove, { chapterId: opened.chapterId });
@@ -585,9 +715,12 @@ it("「찾을 수 없습니다」 화면에도 그 챕터의 글이 있다", asy
   await expect(page.getByRole("heading", { name: "찾을 수 없습니다." })).toBeVisible();
   await expect(banner(page, "쓰던 책이 휴지통에 있거나 지워졌습니다.")).toBeVisible();
   await expectFits(page);
+  await press(page, "버리기");
+  await expect(page.getByText("쓰던 글을 버렸습니다.")).toBeVisible();
+  await expectFocusKept(page);
 });
 
-it("다른 작가에게는 보이지 않는다", async ({ context, author, stranger, openAs }) => {
+test("다른 작가에게는 보이지 않는다", async ({ context, author, stranger, openAs }) => {
   const opened = await seedChapter(author);
   const tab = await writeUnsaved(context, opened, { text: "남이 볼 수 없는 글. " });
   const drafts = await readDrafts(tab);

@@ -2,6 +2,7 @@
 
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import type { ConvexReactClient } from "convex/react";
+import { forgetBooks } from "../writing/session.js";
 import { type DraftStore, idbDraftStore } from "./draftStore.js";
 import { createRecorder, type Recorder } from "./recorder.js";
 import { countDelayedSaves } from "./server.js";
@@ -37,7 +38,9 @@ function createDevice(convex: ConvexReactClient): Device {
   });
   store.listen((news) => {
     if (news.kind === "forgotten" && news.userId === author) {
+      // 먼저 남기기를 멈춰야 책을 닫는 동안 다시 쓰지 않는다.
       recorder.stop();
+      forgetBooks();
       // 로그아웃한 탭이 지운 뒤에 이 탭이 쓰던 것이 들어갔을 수 있다.
       store.forget(news.userId).catch(() => undefined);
     }
@@ -61,9 +64,10 @@ export async function hasLocalDrafts(): Promise<boolean> {
   );
 }
 
-/** 이 기기에 남은 이 작가의 글을 모두 지운다. 로그아웃하기 전에 부른다. */
+/** 이 작가의 저장하지 못한 글을 이 기기와 열린 탭 모두에서 지운다. 로그아웃하기 전에 부른다. */
 export async function forgetLocalDrafts(): Promise<void> {
   const { store, userId } = mine();
+  // 이 탭도 듣고, 다른 탭과 똑같이 버린다.
   store.tell({ kind: "forgotten", userId });
   if (await store.canOpen()) {
     await store.forget(userId);

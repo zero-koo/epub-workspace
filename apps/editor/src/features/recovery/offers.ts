@@ -83,7 +83,7 @@ async function offerOf(
   { store, server }: Pick<Sources, "server" | "store">,
 ): Promise<Offer | null> {
   const { chapterId, baseVersion } = draft;
-  const { doc } = readDraft(draft);
+  const doc = readDraft(draft);
   const stored = await server.getBody(chapterId);
   const isOffered = shouldOfferRestore({
     ...{ localDoc: doc, localVersion: baseVersion, localTs: draft.writtenAt },

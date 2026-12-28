@@ -36,9 +36,10 @@ export interface Recorder {
   /** 이 기기에 남길 수 있는지. */
   backup: () => Backup;
   subscribe: (listener: () => void) => () => void;
-  /** 로그아웃한다. `resume` 할 때까지 남기지 않는다. */
+  /** 저장할 곳이 없어진 챕터의 글에 작가가 답했다. 다시 고치기 전에는 남기지 않는다. */
+  release: (chapterId: ChapterId) => void;
+  /** 로그아웃한다. 이 페이지에서는 더 남기지 않는다. */
   stop: () => void;
-  resume: () => void;
   isStopped: () => boolean;
 }
 
@@ -53,6 +54,8 @@ interface Mirror {
   isWriting: boolean;
   /** 쓰는 동안 또 바뀌었다. */
   isBehind: boolean;
+  /** 마지막으로 쓰거나 지우다 실패했다. */
+  hasFailed: boolean;
 }
 
 export interface RecorderOptions {
@@ -66,6 +69,8 @@ export function createRecorder({ store, tabs, onDelayed }: RecorderOptions): Rec
   const listeners = new Set<() => void>();
   let backup: Backup = "on";
   let isStopped = false;
+  /** 저장 공간을 열지 못했다. */
+  let isBlocked = false;
   let countedAt = Number.NEGATIVE_INFINITY;
 
   const hasUnsaved = () => [...mirrors.values()].some(isUnsaved);
@@ -75,7 +80,10 @@ export function createRecorder({ store, tabs, onDelayed }: RecorderOptions): Rec
       event.preventDefault();
     }
   };
-  const setBackup = (next: Backup) => {
+  const showBackup = () => {
+    const isOff =
+      isStopped || isBlocked || [...mirrors.values()].some(({ hasFailed }) => hasFailed);
+    const next = isOff ? "off" : "on";
     if (next === backup) {
       return;
     }
@@ -105,10 +113,6 @@ export function createRecorder({ store, tabs, onDelayed }: RecorderOptions): Rec
         tabId: tabs.id,
       });
     }
-    // 기다리는 동안 로그아웃했으면 켜지 않는다.
-    if (!isStopped) {
-      setBackup("on");
-    }
   };
 
   /** 한 번에 하나씩 쓴다. 쓰는 동안 바뀐 것은 끝난 뒤에 마지막 글만 쓴다. */
@@ -121,9 +125,12 @@ export function createRecorder({ store, tabs, onDelayed }: RecorderOptions): Rec
     mirror.isBehind = false;
     try {
       await writeOnce(mirror);
+      mirror.hasFailed = false;
+      isBlocked = false;
     } catch {
-      setBackup("off");
+      mirror.hasFailed = true;
     }
+    showBackup();
     mirror.isWriting = false;
     if (mirror.isBehind) {
       await write(mirror);
@@ -133,6 +140,11 @@ export function createRecorder({ store, tabs, onDelayed }: RecorderOptions): Rec
   const markSaved = (mirror: Mirror) => {
     mirror.isBodyUnsaved = false;
     void write(mirror);
+  };
+
+  const forgetUnsaved = (mirror: Mirror) => {
+    mirror.session = { ...mirror.session, titleDraft: null };
+    markSaved(mirror);
   };
 
   const countDelay = () => {
@@ -161,7 +173,13 @@ export function createRecorder({ store, tabs, onDelayed }: RecorderOptions): Rec
     const { editor, chapterId } = session;
     const mirror: Mirror = {
       ...{ session, context, status: session.status },
-      ...{ isBodyUnsaved: false, delayedSince: null, isWriting: false, isBehind: false },
+      ...{
+        isBodyUnsaved: false,
+        delayedSince: null,
+        isWriting: false,
+        isBehind: false,
+        hasFailed: false,
+      },
     };
     let seen = editor.state.doc;
     editor.on("update", () => {
@@ -176,15 +194,17 @@ export function createRecorder({ store, tabs, onDelayed }: RecorderOptions): Rec
     editor.on("destroy", () => {
       mirror.status = { kind: "saved", savedAt: null };
       followDelay(mirror);
-      mirror.session = { ...mirror.session, titleDraft: null };
-      markSaved(mirror);
+      forgetUnsaved(mirror);
       if (mirrors.get(chapterId) === mirror) {
         mirrors.delete(chapterId);
       }
     });
     mirrors.set(chapterId, mirror);
     // 이 기기에 남길 수 있는지 첫 글자를 치기 전에 안다.
-    store.list(context.userId).catch(() => setBackup("off"));
+    store.list(context.userId).catch(() => {
+      isBlocked = true;
+      showBackup();
+    });
     return mirror;
   };
 
@@ -196,7 +216,8 @@ export function createRecorder({ store, tabs, onDelayed }: RecorderOptions): Rec
       const isChanged =
         before.baseVersion !== session.baseVersion || before.titleDraft !== session.titleDraft;
       mirror.session = session;
-      mirror.context = context;
+      // 로그인이 풀린 사이 다른 작가가 로그인해도 글은 쓴 사람의 것이다.
+      mirror.context = { ...context, userId: mirror.context.userId };
       if (isChanged) {
         followDelay(mirror);
         void write(mirror);
@@ -220,20 +241,17 @@ export function createRecorder({ store, tabs, onDelayed }: RecorderOptions): Rec
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    stop: () => {
-      isStopped = true;
-      setBackup("off");
-    },
-    isStopped: () => isStopped,
-    resume: () => {
-      if (isStopped) {
-        isStopped = false;
-        setBackup("on");
-        for (const mirror of mirrors.values()) {
-          void write(mirror);
-        }
+    release: (chapterId) => {
+      const mirror = mirrors.get(chapterId);
+      if (mirror !== undefined) {
+        forgetUnsaved(mirror);
       }
     },
+    stop: () => {
+      isStopped = true;
+      showBackup();
+    },
+    isStopped: () => isStopped,
   };
 }
 

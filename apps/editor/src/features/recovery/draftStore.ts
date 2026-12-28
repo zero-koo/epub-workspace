@@ -23,6 +23,7 @@ export interface DraftStore {
   canOpen: () => Promise<boolean>;
   /** 30일이 지난 기록을 지우고, 이 작가의 기록을 최근 것부터 준다. */
   list: (userId: UserId) => Promise<Draft[]>;
+  /** 로그아웃한 작가의 글이면 남기지 않는다. */
   put: (draft: Draft) => Promise<void>;
   remove: (key: DraftKey) => Promise<void>;
   forget: (userId: UserId) => Promise<void>;
@@ -43,6 +44,9 @@ export function idbDraftStore(): DraftStore {
   let opening: Promise<IDBPDatabase<Schema>> | null = null;
   const listeners = new Set<(news: DraftNews) => void>();
   const channel = new BroadcastChannel(DATABASE);
+
+  /** 로그아웃한 작가. 그 앞에 시작한 되살리기가 뒤늦게 글을 남기지 않게 한다. */
+  const forgotten = new Set<UserId>();
 
   const reopen = () => {
     opening = null;
@@ -66,6 +70,9 @@ export function idbDraftStore(): DraftStore {
   };
 
   const hear = (news: DraftNews) => {
+    if (news.kind === "forgotten") {
+      forgotten.add(news.userId);
+    }
     for (const listener of listeners) {
       listener(news);
     }
@@ -93,7 +100,10 @@ export function idbDraftStore(): DraftStore {
       return drafts.toSorted((a, b) => b.writtenAt - a.writtenAt);
     },
     put: async (draft) => {
-      await (await open()).put(DRAFTS, draft);
+      const db = await open();
+      if (!forgotten.has(draft.userId)) {
+        await db.put(DRAFTS, draft);
+      }
     },
     remove: async ({ userId, chapterId, tabId }) => {
       await (await open()).delete(DRAFTS, [userId, chapterId, tabId]);
