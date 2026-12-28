@@ -197,5 +197,9 @@ jobs:
         run: gh api "$LABELS" -f 'labels[]=perf-regression'
 
       - name: 다시 빨라졌으면 라벨을 뗀다
-        if: ${{ needs.performance.result == 'success' && contains(github.event.pull_request.labels.*.name, 'perf-regression') }}
-        run: gh api -X DELETE "$LABELS/perf-regression"
+        if: ${{ needs.performance.result == 'success' }}
+        # 이벤트에 든 라벨은 처음 돌 때의 것이라, 다시 돌리면 낡았다.
+        run: |
+          if gh api "$LABELS" --jq '.[].name' | grep -qx perf-regression; then
+            gh api -X DELETE "$LABELS/perf-regression"
+          fi

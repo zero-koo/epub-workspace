@@ -1,18 +1,16 @@
 /**
  * 화면의 성능 예산(docs/REQUIREMENTS.md §8, docs/ARCHITECTURE.md §12.1). `pnpm --filter @epub/editor test:performance` 로 돌린다.
  *
- * `PERFORMANCE_BASE` 에 다른 체크아웃을 주면 그 편집기, 함수, 미리보기를 함께 띄워 번갈아 잰다. 재는 코드는 언제나 이 파일이다.
+ * `PERFORMANCE_BASE` 에 다른 체크아웃을 주면 그 편집기, 함수, 미리보기를 함께 띄워 번갈아 잰다. 책은 저마다의 `support/` 로 심고,
+ * 재는 코드는 언제나 이 파일이다.
  */
 
-import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
 import type { ChapterDoc } from "@epub/chapter";
 import { type Browser, chromium, expect, type Page } from "@playwright/test";
-import { build, preview } from "vite";
 import { baseCheckout, enforce } from "../../../fixtures/src/performanceGate.js";
 import { PREVIEW_ORIGINS } from "../csp.js";
-import { createAuthor, signedInState } from "./support/authors.js";
-import { paragraphs, seedBook } from "./support/books.js";
+import { startPreviewSite } from "./support/previewSite.js";
 import type { Stack } from "./support/stack/index.js";
 import { type StackAddress, test } from "./support/test.js";
 
@@ -48,8 +46,15 @@ declare global {
   // biome-ignore-end lint/style/useVarsOnTop: 위에서 연 것을 닫는다
 }
 
+type Books = typeof import("./support/books.js");
+type Authors = typeof import("./support/authors.js");
+
+/** `root` 의 `support/` 에 있는 것. 함수의 인자와 본문의 모양이 바뀐 PR 에서도 base 는 제 모양으로 심는다. */
+const supportOf = async <Module>(root: string, file: string): Promise<Module> =>
+  (await import(join(root, "apps/editor/e2e/support", file))) as Module;
+
 /** 1만 단어. 첫 문단은 `title` 로 시작한다. */
-const longChapter = (title: string): ChapterDoc => {
+const longChapter = (paragraphs: Books["paragraphs"], title: string): ChapterDoc => {
   const text = new Array(WORDS_IN_PARAGRAPH).fill("별이").join(" ");
   const [, ...rest] = new Array<string>(PARAGRAPHS).fill(text);
   return paragraphs(`${title}${text.slice(title.length)}`, ...rest);
@@ -88,34 +93,23 @@ function record(): void {
   }).observe(document, { childList: true, subtree: true });
 }
 
-/** `root` 의 미리보기 사이트를 빈 포트에 띄운다. */
-async function startPreview(root: string, outDir: string) {
-  const app = join(root, "apps/preview");
-  await build({ root: app, logLevel: "warn", build: { outDir } });
-  return await preview({
-    root: app,
-    logLevel: "warn",
-    build: { outDir },
-    preview: { host: "127.0.0.1", port: 0, strictPort: false },
-  });
-}
-
 async function openSide(
   root: string,
   origin: string,
   stack: StackAddress,
   outDir: string,
 ): Promise<Side> {
-  const site = await startPreview(root, outDir);
-  const { port } = site.httpServer.address() as AddressInfo;
+  const { createAuthor, signedInState } = await supportOf<Authors>(root, "authors.ts");
+  const { paragraphs, seedBook } = await supportOf<Books>(root, "books.ts");
+  const site = await startPreviewSite(root, outDir);
   // 요청을 가로채 넘기면 그 시간이 섞인다. 브라우저가 미리보기의 주소를 이 서버로 찾게 한다.
   const { host } = new URL(PREVIEW_ORIGINS.development);
   const browser: Browser = await chromium.launch({
-    args: [`--host-resolver-rules=MAP ${host} 127.0.0.1:${port}`],
+    args: [`--host-resolver-rules=MAP ${host} ${new URL(site.origin).host}`],
   });
   const author = await createAuthor(stack);
   const { projectId, chapterIds } = await seedBook(author, {
-    chapters: TITLES.map((title) => ({ title, doc: longChapter(title) })),
+    chapters: TITLES.map((title) => ({ title, doc: longChapter(paragraphs, title) })),
   });
   const page = await browser.newPage({
     storageState: signedInState(author, { appOrigin: origin, ...stack }),
@@ -186,9 +180,10 @@ test.beforeAll(async ({ stack, baseURL }, testInfo) => {
     return;
   }
   const origin = `http://localhost:${Number(new URL(baseURL ?? "").port) + 1}`;
-  const { startStack } = (await import(join(root, "apps/editor/e2e/support/stack/index.ts"))) as {
-    startStack: (origin: string) => Promise<Stack>;
-  };
+  const { startStack } = await supportOf<typeof import("./support/stack/index.js")>(
+    root,
+    "stack/index.ts",
+  );
   const { stop, ...address } = await startStack(origin);
   stopBase = stop;
   base = await openSide(root, origin, address, testInfo.outputPath("base-preview"));

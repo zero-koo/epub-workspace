@@ -5,15 +5,17 @@
  */
 
 import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { api } from "@epub/backend/convex/_generated/api.js";
 import { expect, type Locator, type Page } from "@playwright/test";
+import { PREVIEW_ORIGINS } from "../csp.js";
 import { expectAccessible } from "./support/accessibility.js";
 import type { Author } from "./support/authors.js";
 import { paragraphs, seedBook } from "./support/books.js";
 import { dragOver } from "./support/dropFile.js";
 import { seedImage } from "./support/images.js";
 import { controlNetwork } from "./support/network.js";
+import { startPreviewSite } from "./support/previewSite.js";
 import { test } from "./support/test.js";
 import { closeWhileWriting } from "./support/unsaved.js";
 
@@ -120,6 +122,30 @@ const addressOf = (route: string, { projectId, chapterId, importId }: Seeded) =>
     .replace("$chapterId", chapterId)
     .replace("$importId", importId);
 
+let site: ReturnType<typeof startPreviewSite> | undefined;
+
+test.afterAll(async () => {
+  await (await site)?.close();
+});
+
+/** 진짜 미리보기 사이트를 이어 주고 켠다. */
+async function openPreview(page: Page): Promise<void> {
+  site ??= startPreviewSite(
+    resolve(import.meta.dirname, "../../.."),
+    test.info().outputPath("preview"),
+  );
+  const { origin } = await site;
+  await page.route(`${PREVIEW_ORIGINS.development}/**`, async (route) => {
+    const url = route.request().url().replace(PREVIEW_ORIGINS.development, origin);
+    await route.fulfill({ response: await route.fetch({ url }) });
+  });
+  await press(banner(page), "미리보기");
+}
+
+/** 틀 안에 그려진 원고. 사이트가 뜨기 전이나 실패한 뒤에는 없다. */
+const drawnPreview = (page: Page) =>
+  page.frameLocator('iframe[title="미리보기"]').getByText("무림의 고수");
+
 interface Surface {
   name: string;
   open: (page: Page) => Promise<void>;
@@ -137,6 +163,14 @@ const WINDOWS: Record<string, Surface[]> = {
       name: "새 책",
       open: async (page) => await press(banner(page), "새 책"),
       shown: (page) => dialog(page, "새 책"),
+    },
+    {
+      name: "언어 목록",
+      open: async (page) => {
+        await press(banner(page), "새 책");
+        await page.getByRole("combobox", { name: "언어" }).press("Enter");
+      },
+      shown: (page) => page.getByRole("option", { name: "일본어" }),
     },
     {
       name: "버릴지 묻는 창",
@@ -213,8 +247,8 @@ const WINDOWS: Record<string, Surface[]> = {
   [WRITING]: [
     {
       name: "미리보기",
-      open: async (page) => await press(banner(page), "미리보기"),
-      shown: (page) => page.getByRole("region", { name: "미리보기" }),
+      open: openPreview,
+      shown: drawnPreview,
     },
     {
       name: "책 정보",
@@ -314,6 +348,14 @@ const WINDOWS: Record<string, Surface[]> = {
       shown: (page) => page.getByRole("menuitemradio", { name: "본문" }),
     },
     {
+      name: "루비 칸",
+      open: async (page) => {
+        await selectText(page);
+        await press(page, "루비");
+      },
+      shown: (page) => page.getByRole("textbox", { name: /^읽기/u }),
+    },
+    {
       name: "넣기 메뉴",
       open: async (page) => {
         await manuscript(page).focus();
@@ -353,8 +395,8 @@ const NARROW_WINDOWS: Surface[] = [
   },
   {
     name: "화면을 채운 미리보기",
-    open: async (page) => await press(banner(page), "미리보기"),
-    shown: (page) => page.getByRole("region", { name: "미리보기" }),
+    open: openPreview,
+    shown: drawnPreview,
   },
 ];
 

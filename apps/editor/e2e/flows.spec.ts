@@ -1,15 +1,16 @@
 /** 화면과 티켓을 넘는 흐름(docs/ARCHITECTURE.md §12.1 「종단 간」). 화면 하나의 동작은 저마다의 파일이 본다. */
 
+import { Buffer } from "node:buffer";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { api } from "@epub/backend/convex/_generated/api.js";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { FIXTURES, toEpub } from "../../../fixtures/src/synthetic.js";
 import type { Author } from "./support/authors.js";
 import { paragraphs, seedBook } from "./support/books.js";
 import { type DroppedFile, dragOver } from "./support/dropFile.js";
 import { expectValid, meaningOf, textInReader } from "./support/epubs.js";
-import { PNG } from "./support/images.js";
+import { PNG, seedImage } from "./support/images.js";
 import { controlNetwork } from "./support/network.js";
 import { test } from "./support/test.js";
 import { closeWhileWriting } from "./support/unsaved.js";
@@ -158,28 +159,40 @@ test("서재에 놓은 책의 보고서에서 경고를 누르면 원고의 그 
     .toBe(lowered?.content[0]?.text);
 });
 
+/** 너비 1 의 PNG. 새 표지 `PNG` 는 너비가 7 이다. */
+const OLD_COVER = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  "base64",
+);
+
 test("책 정보에서 바꾼 표지가 서재에 보인다", async ({ page, author }) => {
   const { projectId, chapterIds } = await seedBook(author, {
     title: "봄밤",
     chapters: [{ title: "1화" }],
   });
-  await page.goto(`/books/${projectId}/chapters/${chapterIds[0]}`);
+  const coverAssetId = await seedImage(author, projectId, { kind: "cover", bytes: OLD_COVER });
+  await author.convex.mutation(api.projects.save, { projectId, coverAssetId });
+  const widthOf = async (cover: Locator) =>
+    await cover.evaluate((image) => (image as HTMLImageElement).naturalWidth);
+  const inLibrary = page.getByRole("main").getByRole("listitem").getByRole("presentation");
+  await page.goto("/");
+  await expect.poll(async () => await widthOf(inLibrary)).toBe(1);
+
+  await page.getByRole("main").getByRole("link", { name: "봄밤" }).press("Enter");
+  await expect(page).toHaveURL(`/books/${projectId}/chapters/${chapterIds[0]}`);
   await bannerButton(page, "책 정보").press("Enter");
   const drawer = page.getByRole("dialog", { name: "책 정보", exact: true });
   await drawer
     .locator("input[type=file]")
     .setInputFiles({ name: "표지.png", mimeType: "image/png", buffer: PNG });
-  await expect(drawer.getByRole("img", { name: "지금 표지" })).toBeVisible();
+  const inDrawer = drawer.getByRole("img", { name: "지금 표지" });
+  await expect.poll(async () => await widthOf(inDrawer)).toBe(7);
   await drawer.getByRole("button", { name: "그만두기" }).press("Enter");
   await expect(drawer).toBeHidden();
 
   await page.getByRole("link", { name: "서재" }).press("Enter");
   await expect(page).toHaveURL("/");
-  const cover = page.getByRole("main").getByRole("listitem").getByRole("presentation");
-  // `PNG` 의 크기다.
-  await expect
-    .poll(async () => await cover.evaluate((image) => (image as HTMLImageElement).naturalWidth))
-    .toBe(7);
+  await expect.poll(async () => await widthOf(inLibrary)).toBe(7);
 });
 
 test("1,000 챕터가 넘는 책을 가져와 열고, 제목으로 찾아 열고, 맨 뒤로 옮긴다", async ({

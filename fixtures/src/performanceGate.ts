@@ -2,6 +2,7 @@
 /** 성능 예산의 게이트(docs/ARCHITECTURE.md §12.1). 화면과 내보내기가 같은 식으로 잰다. */
 
 import { appendFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import process from "node:process";
 
 /** 기준선보다 이만큼 느려야 진짜로 느려진 것으로 본다. 러너의 흔들림은 이보다 작다. */
@@ -29,7 +30,7 @@ export function baseCheckout(): string | null {
   if (PERFORMANCE_BASE === undefined && CI !== undefined) {
     throw new Error("CI 에서는 PERFORMANCE_BASE 에 base 를 체크아웃한 폴더를 준다");
   }
-  return PERFORMANCE_BASE ?? null;
+  return PERFORMANCE_BASE === undefined ? null : resolve(PERFORMANCE_BASE);
 }
 
 interface Summary {
@@ -89,6 +90,7 @@ export async function enforce(budget: Budget, samples: Samples): Promise<void> {
   if (!isWithinBudget(budget, samples)) {
     // CI 가 이것을 보고 라벨을 단다. 재지 못해 실패한 것과 가른다.
     await tellGithub("GITHUB_OUTPUT", "regressed=true");
-    throw new Error(`${budget.name}: p95 가 예산을 넘고 중앙값이 base 의 ${SLOWER}배를 넘는다`);
+    const slower = samples.base === null ? "" : ` 중앙값이 base 의 ${SLOWER}배를 넘는다.`;
+    throw new Error(`${budget.name}: p95 가 예산을 넘는다.${slower}`);
   }
 }
