@@ -1,7 +1,7 @@
 import { X } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useRef } from "react";
 import { flushSync } from "react-dom";
-import { formatLanguage } from "../../lib/format.js";
+import { LANGUAGE_OPTIONS } from "../../lib/languages.js";
 import { isComposing } from "../../lib/shortcuts.js";
 import { Button, IconButton } from "../../ui/button.js";
 import { SelectField, TextArea, TextField } from "../../ui/field.js";
@@ -14,7 +14,6 @@ import {
   type FieldErrors,
   type LanguageChoice,
   LIMITS,
-  LISTED_LANGUAGES,
   LISTED_ROLES,
   type LimitedField,
   MAX_ITEMS,
@@ -24,10 +23,7 @@ import {
 } from "./bookForm.js";
 
 const BY_HAND = { value: WRITTEN, label: "직접 입력" } as const;
-const LANGUAGES: { value: LanguageChoice; label: string }[] = [
-  ...LISTED_LANGUAGES.map((value) => ({ value, label: formatLanguage(value) })),
-  BY_HAND,
-];
+const LANGUAGES: { value: LanguageChoice; label: string }[] = [...LANGUAGE_OPTIONS, BY_HAND];
 const ROLES: { value: RoleChoice; label: string }[] = [
   { value: "trl", label: LISTED_ROLES.trl },
   { value: "ill", label: LISTED_ROLES.ill },

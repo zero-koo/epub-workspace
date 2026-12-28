@@ -3,7 +3,6 @@ import { ConvexError } from "convex/values";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { button, close, FakeConvex, press, settle, show } from "../library/fakeConvex.js";
 import { Trash, timeLeft } from "./index.js";
-import { titleAsObject } from "./title.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -94,16 +93,4 @@ it("옮긴 날과 남은 날을 적는다", () => {
   expect(timeLeft(deletedAt, deletedAt + 2 * DAY)).toBe("12월 25일에 옮김 · 28일 남음");
   expect(timeLeft(deletedAt, deletedAt + 5 * DAY + 1)).toBe("12월 25일에 옮김 · 25일 남음");
   expect(timeLeft(deletedAt, deletedAt + 30 * DAY)).toMatch(/곧 지워짐$/u);
-});
-
-it.each([
-  ["봄밤", "『봄밤』을"],
-  ["나무", "『나무』를"],
-  ["나는 신이다!", "『나는 신이다!』를"],
-  ["12화", "『12화』를"],
-  ["1984", "『1984』를"],
-  ["시즌 3", "『시즌 3』을"],
-  ["Love", "『Love』를"],
-])("%s 의 조사를 맞춘다", (title, expected) => {
-  expect(titleAsObject(title)).toBe(expected);
 });

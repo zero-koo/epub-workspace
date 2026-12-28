@@ -4,11 +4,11 @@ import { useNavigate } from "@tanstack/react-router";
 import { useMutation } from "convex/react";
 import { useState } from "react";
 import { errorMessage } from "../../lib/messages.js";
+import { titleAsObject } from "../../lib/particle.js";
 import { Button, ButtonLink } from "../../ui/button.js";
 import { ConfirmDialog } from "../../ui/dialog.js";
 import { notify } from "../../ui/notices.js";
 import { restoreFailure } from "../trash/restore.js";
-import { titleAsObject } from "../trash/title.js";
 import { saveBook } from "../writing/session.js";
 
 interface BookActionsProps {

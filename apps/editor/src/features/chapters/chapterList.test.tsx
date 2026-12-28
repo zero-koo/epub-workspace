@@ -17,7 +17,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { BookSession, ChapterSession, SaveStatus } from "../../contracts.js";
 import { useLiveQuery } from "../../lib/liveQuery.js";
 import { codeMessage } from "../../lib/messages.js";
-import { type Chapter, titleAsObject } from "./actions.js";
+import type { Chapter } from "./actions.js";
 import { ChapterList } from "./index.js";
 
 const server = vi.hoisted(() => ({
@@ -170,16 +170,6 @@ it("지금 챕터는 저장하고 멈춘 뒤에 지우고, 지우지 못하면 �
     codeMessage("unauthenticated"),
   );
   expect(router.state.location.pathname).toBe("/");
-});
-
-it.each([
-  ["12화", "『12화』를"],
-  ["봄밤", "『봄밤』을"],
-  ["1부 3", "『1부 3』을"],
-  ["끝(完)", "『끝(完)』를"],
-  ["", "『제목 없음』을"],
-])("「%s」에 받침에 맞는 조사를 붙인다", (title, expected) => {
-  expect(titleAsObject({ title })).toBe(expected);
 });
 
 it("챕터가 없으면 그렇게 적고, 새 챕터를 만들 수 있다", async () => {

@@ -3,7 +3,9 @@ import type { Doc, Id } from "@epub/backend/convex/_generated/dataModel.js";
 import { useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery_experimental as useQueryResult } from "convex/react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import { PROJECT_LIMIT } from "../../lib/limits.js";
 import { codeMessage, errorMessage } from "../../lib/messages.js";
+import { titleAsObject } from "../../lib/particle.js";
 import { Banner } from "../../ui/banner.js";
 import { Button } from "../../ui/button.js";
 import { notify } from "../../ui/notices.js";
@@ -15,7 +17,6 @@ import { useStartImport } from "../imports/index.js";
 import { UnsavedNotice } from "../recovery/index.js";
 import { useTitleFocus } from "../trash/focus.js";
 import { restoreFailure } from "../trash/restore.js";
-import { titleAsObject } from "../trash/title.js";
 import { saveBook } from "../writing/session.js";
 import { BookTile } from "./bookTile.js";
 import { useCoverUrls } from "./coverUrls.js";
@@ -26,8 +27,6 @@ import { NewBook } from "./newBook.js";
 type Project = Doc<"projects">;
 
 const MAIN = "library";
-/** 작가 한 명의 활성 프로젝트 한도(docs/REQUIREMENTS.md §7.1). */
-const PROJECT_LIMIT = 20;
 const SKELETONS = ["a", "b", "c", "d", "e", "f"];
 const GRID = "grid grid-cols-[repeat(auto-fill,minmax(9.25rem,1fr))] gap-x-4 gap-y-6";
 
