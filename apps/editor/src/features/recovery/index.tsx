@@ -6,7 +6,7 @@ import type { BookSession, ChapterSession } from "../../contracts.js";
 import { formatCount } from "../../lib/format.js";
 import { Banner } from "../../ui/banner.js";
 import { Button } from "../../ui/button.js";
-import { useKeptQuery } from "../writing/keptQuery.js";
+import { useLiveQuery } from "../exporting/liveQuery.js";
 import { ConflictBanner } from "./conflictBanner.js";
 import { type Scope, useOfferCount, useOffers, useRecording, useRecovering } from "./hooks.js";
 import { keyOf, type Offer } from "./offers.js";
@@ -29,7 +29,7 @@ export function Recovery({ book }: RecoveryProps) {
   const recovering = useRecovering();
   const { projectId, current } = book;
   const { chapterId } = useScope();
-  const chapters = useKeptQuery(api.chapters.list, { projectId });
+  const { value: chapters } = useLiveQuery(api.chapters.list, { projectId });
   const savedTitle = chapters?.find(({ _id }) => _id === current?.chapterId)?.title ?? null;
   useRecording(recovering, book, savedTitle);
 

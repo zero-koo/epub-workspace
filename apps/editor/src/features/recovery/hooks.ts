@@ -38,7 +38,10 @@ export function useRecovering(): Recovering {
   );
 }
 
-/** 열려 있는 책의 저장되지 않은 글을 이 기기에 비춘다. `title` 은 서버의 챕터 제목이다. */
+/**
+ * 열려 있는 책의 저장되지 않은 글을 이 기기에 비춘다. `title` 은 서버의 챕터 제목이다. 아직 모르면 빈 글자로 적고
+ * 본문은 남긴다.
+ */
 export function useRecording(
   { recorder, userId }: Recovering,
   book: BookSession,
@@ -49,9 +52,9 @@ export function useRecording(
   const backup = useSyncExternalStore(recorder.subscribe, recorder.backup);
 
   useEffect(() => {
-    if (current !== null && userId !== null && project !== undefined && title !== null) {
+    if (current !== null && userId !== null && project !== undefined) {
       recorder.follow(current, {
-        ...{ userId, projectId, title },
+        ...{ userId, projectId, title: title ?? "" },
         bookTitle: project.title,
         language: project.language,
       });
