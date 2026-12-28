@@ -43,10 +43,10 @@ describe("테스트 실행기가 도중에 꺼져도", () => {
         },
       );
       const exited = once(runner, "exit");
-      const jvm = await vi.waitUntil(
-        async () => (await processesOn(`${folder}/.*epubcheck\\.jar`))[0],
-        { timeout: 40_000, interval: 50 },
-      );
+      const jvm = await vi.waitUntil(async () => (await processesOn(folder, "epubcheck.jar"))[0], {
+        timeout: 40_000,
+        interval: 50,
+      });
       // 멈춰 세운 JVM 은 저절로 끝나지 않는다. 누가 끝내야만 사라진다.
       process.kill(jvm, "SIGSTOP");
       runner.kill(signal);
