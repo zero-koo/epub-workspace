@@ -4,6 +4,7 @@ import { ConvexError } from "convex/values";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BookSession, UnsavedChapter } from "../../contracts.js";
+import { Notices } from "../../ui/notices.js";
 import type { ExportRow } from "./exportRow.js";
 import { Exporting } from "./index.js";
 import { ExportingMark } from "./mark.js";
@@ -37,18 +38,27 @@ let convex: FakeConvex;
 let unsaved: UnsavedChapter[];
 let onClose: ReturnType<typeof vi.fn<() => void>>;
 let openBookInfo: ReturnType<typeof vi.fn<() => void>>;
+let openExport: ReturnType<typeof vi.fn<() => void>>;
 let flushAll: BookSession["flushAll"];
 
 function Screen() {
   const [open, setOpen] = useState(true);
-  const book = { projectId, flushAll: () => flushAll(), openBookInfo } as unknown as BookSession;
+  const [isBehind, setIsBehind] = useState(false);
+  const book = {
+    ...{ projectId, openBookInfo, openExport },
+    flushAll: () => flushAll(),
+  } as unknown as BookSession;
   return (
     <>
       <button onClick={() => setOpen(!open)} type="button">
         여닫기
       </button>
       <ExportingMark projectId={projectId} />
-      <Exporting book={book} onClose={onClose} open={open} />
+      <button onClick={() => setIsBehind(!isBehind)} type="button">
+        다른 창
+      </button>
+      <Exporting book={book} isBehind={isBehind} onClose={onClose} open={open} />
+      <Notices />
     </>
   );
 }
@@ -58,6 +68,7 @@ beforeEach(() => {
   flushAll = async () => await Promise.resolve({ unsaved });
   onClose = vi.fn<() => void>();
   openBookInfo = vi.fn<() => void>();
+  openExport = vi.fn<() => void>();
   convex = new FakeConvex({
     "projects:get": { title: "봄/밤", language: "ko" },
     "chapters:list": [chapter("a", "1화"), chapter("b", "")],
@@ -120,6 +131,57 @@ describe("지난 파일", () => {
     expect(items[1]?.querySelector("button")).toBeNull();
     expect(items[18]?.textContent).toContain("파일은 최근 5개까지 남습니다");
     expect(items[18]?.querySelector("button")).toBeNull();
+  });
+});
+
+describe("창을 닫은 사이 끝나면", () => {
+  const News = "책을 다 만들었습니다.";
+  const run = async (progress: ExportRow["progress"]) =>
+    await convex.reply({ "exports:list": [row("1", progress)] });
+
+  it("알리고, 「열기」가 창을 연다", async () => {
+    await run(pending);
+    await show(convex, <Screen />);
+    await press("여닫기");
+    await run(done());
+    expect(text()).toContain(News);
+    await press("열기");
+    expect(openExport).toHaveBeenCalledOnce();
+  });
+
+  it("보고 있었거나 실패했거나 전에 끝난 것이면 알리지 않는다", async () => {
+    await run(done());
+    await show(convex, <Screen />);
+    await run(pending);
+    await run(done());
+    expect(text()).not.toContain(News);
+    await press("여닫기");
+    await run(pending);
+    await run(failed("worker-failed"));
+    expect(text()).not.toContain(News);
+  });
+
+  it("다른 창이 떠 있으면 닫힐 때까지 미루고 한 번만 알린다", async () => {
+    await run(pending);
+    await show(convex, <Screen />);
+    await press("여닫기");
+    await press("다른 창");
+    await run(done());
+    expect(text()).not.toContain(News);
+    await press("다른 창");
+    expect(text()).toContain(News);
+    await press("다른 창");
+    await press("다른 창");
+    await vi.waitFor(() => expect(text()).not.toContain(News));
+  });
+
+  it("창을 열면 알림을 거둔다", async () => {
+    await run(pending);
+    await show(convex, <Screen />);
+    await press("여닫기");
+    await run(done());
+    await press("여닫기");
+    await vi.waitFor(() => expect(text()).not.toContain(News));
   });
 });
 

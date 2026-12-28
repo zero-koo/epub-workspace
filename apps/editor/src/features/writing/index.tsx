@@ -134,7 +134,12 @@ export function Writing({ projectId, chapterId, at }: WritingProps) {
       />
       <Beside>
         <BookInfo onClose={closeWindow} open={window?.kind === "bookInfo"} projectId={projectId} />
-        <Exporting book={book} onClose={closeWindow} open={window?.kind === "export"} />
+        <Exporting
+          book={book}
+          isBehind={window !== null && window.kind !== "export"}
+          onClose={closeWindow}
+          open={window?.kind === "export"}
+        />
         <Images
           editor={editor}
           onClose={closeWindow}

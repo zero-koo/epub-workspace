@@ -166,8 +166,6 @@ test("키보드만으로 내보내고 책 제목으로 된 파일을 받으면 �
   author,
 }) => {
   test.setTimeout(2 * EXPORT_MS);
-  // 창이 다 나타나기 전에 내보내기가 끝나기도 한다. 나타나는 동안의 옅은 글을 재지 않는다.
-  await page.emulateMedia({ reducedMotion: "reduce" });
   await openBook(page, author);
   await write(page, "방금 친 글 ");
   // 자동 저장을 기다리지 않는다.
@@ -200,8 +198,6 @@ test("저장하지 못한 글이 있으면 내보내지 않고, 이어지면 그
   author,
 }) => {
   test.setTimeout(2 * EXPORT_MS);
-  // 나타나는 도중의 흐린 글은 대비를 잴 수 없다.
-  await page.emulateMedia({ reducedMotion: "reduce" });
   const network = await controlNetwork(context);
   const { projectId } = await openBook(page, author);
   await network.cut();
@@ -287,6 +283,36 @@ test("창을 닫았다 열어도 진행이 이어지고 막대에 표시가 있�
   await openWindow(page);
   await expect(exportWindow(page).getByRole("listitem")).toHaveCount(1);
   await expect(exportWindow(page).getByRole("listitem")).toContainText(NOT_CHECKED);
+});
+
+test("창을 닫은 사이 끝나면 알리고, 다른 창에 입력이 있으면 그 창을 닫은 뒤에 알린다", async ({
+  page,
+  author,
+}) => {
+  test.setTimeout(2 * EXPORT_MS);
+  const release = await holdFinish(page);
+  await openBook(page, author);
+  await openWindow(page);
+  await exportButton(page).press("Enter");
+  await expect(exportWindow(page).getByRole("progressbar")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(exportWindow(page)).toBeHidden();
+
+  await page.getByRole("banner").getByRole("button", { name: "책 정보" }).press("Enter");
+  const drawer = page.getByRole("dialog", { name: "책 정보" });
+  await drawer.getByRole("textbox", { name: "출판사" }).fill("달빛");
+  release();
+  const notice = page.getByRole("status", { name: "알림" });
+  await expect(page.getByText("내보내는 중")).toHaveCount(0, { timeout: EXPORT_MS });
+  await expect(drawer.getByRole("textbox", { name: "출판사" })).toHaveValue("달빛");
+  await expect(notice.getByText("책을 다 만들었습니다.")).toHaveCount(0);
+
+  await drawer.getByRole("button", { name: "저장", exact: true }).press("Enter");
+  await expect(notice).toContainText("책을 다 만들었습니다.");
+  await expectAccessible(page);
+  await notice.getByRole("button", { name: "열기" }).press("Enter");
+  await expect(exportWindow(page).getByText(FINISHED)).toBeVisible();
+  await expect(notice.getByText("책을 다 만들었습니다.")).toHaveCount(0);
 });
 
 test("내용을 바꿔 다시 누르면 새 내보내기를 따라간다", async ({ page, author }) => {

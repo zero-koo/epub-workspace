@@ -17,9 +17,9 @@ export interface NoticeAction {
 /**
  * 끝난 일을 왼쪽 아래에 알린다(docs/SCREENS.md §3.2). 5초, 버튼이 있으면 10초 보이고 마우스나 초점이 있으면 남는다.
  *
- * 실패는 이것으로 알리지 않는다. 일어난 자리에 남긴다.
+ * 실패는 이것으로 알리지 않는다. 일어난 자리에 남긴다. 돌려준 것을 부르면 알림을 거둔다.
  */
-export function notify(message: string, action?: NoticeAction): void {
+export function notify(message: string, action?: NoticeAction): () => void {
   const id = manager.add({
     title: message,
     timeout: action === undefined ? SHOWN_MS : SHOWN_WITH_ACTION_MS,
@@ -33,6 +33,7 @@ export function notify(message: string, action?: NoticeAction): void {
       },
     }),
   });
+  return () => manager.close(id);
 }
 
 /** 알림이 뜨는 자리. `__root.tsx` 가 한 번 그린다. */
