@@ -166,6 +166,8 @@ test("키보드만으로 내보내고 책 제목으로 된 파일을 받으면 �
   author,
 }) => {
   test.setTimeout(2 * EXPORT_MS);
+  // 창이 다 나타나기 전에 내보내기가 끝나기도 한다. 나타나는 동안의 옅은 글을 재지 않는다.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await openBook(page, author);
   await write(page, "방금 친 글 ");
   // 자동 저장을 기다리지 않는다.

@@ -419,7 +419,8 @@ test("마우스 없이 기록을 남기고, 고르고, 되돌린다", async ({ p
   const status = page.getByRole("banner").getByRole("button", { name: /^저장됨/u });
   await tabTo(status);
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("menu")).toBeVisible();
+  // 메뉴가 보인 다음에 초점이 들어온다. 그 전에 누른 키는 메뉴로 가지 않는다.
+  await expect(page.getByRole("menuitem").first()).toBeFocused();
   await page.keyboard.press("End");
   await expect(page.getByRole("menuitem", { name: "버전 기록" })).toBeFocused();
   await page.keyboard.press("Enter");
