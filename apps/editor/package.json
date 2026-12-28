@@ -9,6 +9,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:browser": "playwright test",
+    "test:performance": "playwright test --config playwright.performance.config.ts",
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {

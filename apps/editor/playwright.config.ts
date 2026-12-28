@@ -8,6 +8,8 @@ const isCi = process.env.CI !== undefined;
 
 export default defineConfig({
   testDir: "e2e",
+  // 속도는 `playwright.performance.config.ts` 로 따로 잰다.
+  testIgnore: "performance.spec.ts",
   forbidOnly: isCi,
   retries: isCi ? 1 : 0,
   reporter: isCi ? [["github"], ["list"]] : "list",
