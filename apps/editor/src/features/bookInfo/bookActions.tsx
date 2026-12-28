@@ -7,6 +7,8 @@ import { errorMessage } from "../../lib/messages.js";
 import { Button, ButtonLink } from "../../ui/button.js";
 import { ConfirmDialog } from "../../ui/dialog.js";
 import { notify } from "../../ui/notices.js";
+import { restoreFailure } from "../trash/restore.js";
+import { titleAsObject } from "../trash/title.js";
 
 interface BookActionsProps {
   projectId: Id<"projects">;
@@ -30,7 +32,7 @@ export function BookActions({ projectId, title, importId, isDirty, onLeave }: Bo
       await restore({ projectId });
     } catch (error) {
       // 「되돌리기」를 누를 때는 서랍이 없다. 까닭을 남길 자리가 알림뿐이다.
-      notify(errorMessage(error), {
+      notify(restoreFailure(error), {
         label: "휴지통 보기",
         run: () => void navigate({ to: "/trash" }),
       });
@@ -45,7 +47,7 @@ export function BookActions({ projectId, title, importId, isDirty, onLeave }: Bo
       return;
     }
     onLeave();
-    notify(`『${title}』을 휴지통으로 옮겼습니다.`, {
+    notify(`${titleAsObject(title)} 휴지통으로 옮겼습니다.`, {
       label: "되돌리기",
       run: () => void bringBack(),
     });
