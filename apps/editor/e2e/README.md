@@ -49,6 +49,9 @@ test("챕터를 연다", async ({ page, author }) => {
 | 네트워크 끊기 | `controlNetwork(context)` 를 페이지를 열기 전에 부르고 `cut()`, `restore()`. `context.setOffline` 은 이미 열린 WebSocket 을 끊지 않아 Convex 의 구독이 산다 |
 | 두 화면색에서 axe | `expectAccessible(page)` |
 | 폭 세 가지(1280, 768, 320) | `atEachWidth(page, async (width) => { … })` |
+| 두 화면색과 폭 세 가지에서 axe 와 가로 넘침을 한꺼번에 | `expectSoundScreen(page)` |
+| 키보드로만 초점 옮기기 | `tabTo(page, locator)`. webkit 에서는 링크도 거치게 `Alt+Tab` 을 누른다 |
+| 질의나 뮤테이션 하나를 실패시키기 | `failFunction(page, "projects:list")` 를 페이지를 열기 전에 부르고 `repair()` |
 | 화면 없이 브라우저에서 함수 부르기 | `browserConvex(page, stack.convexUrl)` |
 
 테스트마다 작가가 다르므로 나란히 돌아도 섞이지 않는다. 로그인은 `packages/backend/scripts/verify-live.ts` 처럼 관리자 키로 세션을 만드는 것이고, 배포되는 함수에는 테스트용 로그인이 없다.

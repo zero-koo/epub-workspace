@@ -14,6 +14,12 @@ export function UnsavedNotice() {
   return null;
 }
 
+/** 서버에 가지 못한 이 작가의 글이 이 기기에 있는지. 로그아웃하기 전에 묻는다. */
+export async function hasLocalDrafts(): Promise<boolean> {
+  // 아직 이 기기에 남기는 글이 없다.
+  return await Promise.resolve(false);
+}
+
 /** 이 기기에 남은 이 작가의 글을 모두 지운다. 로그아웃하기 전에 부른다. */
 export async function forgetLocalDrafts(): Promise<void> {
   // 아직 이 기기에 남기는 글이 없다.
