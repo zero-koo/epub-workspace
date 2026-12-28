@@ -90,13 +90,13 @@ jobs:
         run: pnpm -r ${{ matrix.packages }} run test
 
   browser:
-    name: 브라우저 (${{ matrix.shard }}/3)
+    name: 브라우저 (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     # 버전은 @playwright/test 와 같아야 한다. 그 버전의 브라우저가 들어 있다.
     container: mcr.microsoft.com/playwright:v1.66.1-noble
 
@@ -113,9 +113,24 @@ jobs:
           path: apps/editor/.convex/downloads
           key: convex-backend-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/editor/e2e/support/stack/convexBinary.ts') }}
 
-      # 새 앱도 `test:browser` 를 두면 저절로 여기 들어온다. 앱마다 셋으로 나누므로 세 조각을 더하면 모든 앱의 테스트가 한 번씩 돈다.
+      # 내보낸 책을 여는 Calibre 와, 다시 내보낸 책을 검사하는 epubcheck. 둘 다 쓰기 전마다 sha256 을 확인한다.
+      - uses: actions/cache@v6
+        with:
+          path: apps/editor/.calibre
+          key: calibre-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/editor/e2e/support/calibre.ts') }}
+
+      - uses: actions/cache@v6
+        with:
+          path: packages/epub-validate/.toolchain
+          key: epubcheck-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/epub-validate/src/toolchain.ts') }}
+
+      # 컨테이너에 없는 것. Calibre 의 압축을 풀 때와, Calibre 가 시간대를 읽을 때 쓴다.
+      - name: xz 와 시간대 자료 설치
+        run: apt-get update && apt-get install -y --no-install-recommends xz-utils tzdata
+
+      # 새 앱도 `test:browser` 를 두면 저절로 여기 들어온다. 앱마다 넷으로 나누므로 네 조각을 더하면 모든 앱의 테스트가 한 번씩 돈다.
       - name: 브라우저 테스트
-        run: pnpm -r run test:browser --shard=${{ matrix.shard }}/3
+        run: pnpm -r run test:browser --shard=${{ matrix.shard }}/4
 
       - uses: actions/upload-artifact@v7
         if: ${{ failure() }}
@@ -123,3 +138,64 @@ jobs:
           name: 브라우저 테스트의 기록 ${{ matrix.shard }}
           path: apps/*/test-results/
           retention-days: 7
+
+  performance:
+    name: 성능 예산
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container: mcr.microsoft.com/playwright:v1.66.1-noble
+    outputs:
+      regressed: ${{ steps.export.outputs.regressed || steps.screen.outputs.regressed }}
+
+    steps:
+      # PR 의 체크아웃은 base 와 합친 커밋이다. 그 첫 부모가 견줄 base 이고, main 에서는 바로 앞 커밋이다.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - uses: ./.github/actions/setup
+
+      - name: base 를 체크아웃하고 의존성 설치
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git worktree add --detach "$RUNNER_TEMP/base" HEAD^1
+          cd "$RUNNER_TEMP/base"
+          pnpm install --frozen-lockfile
+          echo "PERFORMANCE_BASE=$PWD" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@v6
+        with:
+          path: apps/editor/.convex/downloads
+          key: convex-backend-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/editor/e2e/support/stack/convexBinary.ts') }}
+
+      - name: 내보내기
+        id: export
+        run: pnpm --filter @epub/fixtures test:performance
+
+      - name: 타이핑과 미리보기
+        id: screen
+        if: ${{ !cancelled() }}
+        run: pnpm --filter @epub/editor test:performance
+
+  # PR 의 코드를 돌리지 않는 곳에만 쓰는 권한을 준다.
+  performance-label:
+    name: 성능 라벨
+    needs: performance
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      LABELS: repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels
+
+    steps:
+      - name: 느려졌으면 라벨을 단다
+        if: ${{ needs.performance.outputs.regressed == 'true' }}
+        run: gh api "$LABELS" -f 'labels[]=perf-regression'
+
+      - name: 다시 빨라졌으면 라벨을 뗀다
+        if: ${{ needs.performance.result == 'success' && contains(github.event.pull_request.labels.*.name, 'perf-regression') }}
+        run: gh api -X DELETE "$LABELS/perf-regression"
