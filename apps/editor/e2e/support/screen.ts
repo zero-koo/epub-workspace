@@ -21,8 +21,6 @@ export async function tabTo(page: Page, target: Locator): Promise<void> {
 
 /** 폭 세 가지에서 접근성 위반이 없고 가로로 밀리지 않는지 본다. */
 export async function expectSoundScreen(page: Page): Promise<void> {
-  // 나타나는 도중의 흐린 글은 대비를 잴 수 없다.
-  await page.emulateMedia({ reducedMotion: "reduce" });
   await atEachWidth(page, async () => {
     await expectAccessible(page);
     const overflow = await page.evaluate(

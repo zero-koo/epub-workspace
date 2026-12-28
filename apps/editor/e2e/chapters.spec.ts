@@ -340,8 +340,6 @@ test("목록을 불러오지 못하면 알리고, 다시 시도하면 보인다"
 });
 
 test("밝은 화면과 어두운 화면에서 메뉴와 창까지 접근성 위반이 없다", async ({ page, author }) => {
-  // 나타나는 동안의 옅은 색을 재지 않는다.
-  await page.emulateMedia({ reducedMotion: "reduce" });
   const { chapterIds } = await openBook(page, author);
   await author.convex.mutation(api.chapters.setDraft, { chapterId: chapterIds[1]!, isDraft: true });
   await expect(rowOf(page, "2화")).toContainText("초안");
