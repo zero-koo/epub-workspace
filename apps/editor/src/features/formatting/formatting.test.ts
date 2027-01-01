@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ALIGNS, alignmentOf, setAlignment } from "./alignment.js";
 import { emptyParagraph, INSERTS, KINDS, kindOf, setKind } from "./blocks.js";
 import { insertFootnote } from "./footnotes.js";
-import { clearMarks, toggleScript } from "./marks.js";
+import { clearMarks, isMarkOn, toggleScript } from "./marks.js";
 import { hrefFrom, linkTarget, rubyTarget, setLink, setRuby } from "./rubyAndLink.js";
 import { open, paste, pasteText, press, saved, select, type } from "./testEditor.js";
 
@@ -509,6 +509,10 @@ describe("붙여 넣기", () => {
     ['<p align="right">글</p>', "right"],
     ['<div style="text-align: justify"><p>글</p></div>', "justify"],
     ["<center><p>글</p></center>", "center"],
+    ['<div style="text-align: center"> <b></b>글</div>', "center"],
+    ["<center>글</center>", "center"],
+    ['<h5 align="center">글</h5>', "center"],
+    ['<div align="right"><div>글</div><p>아래</p></div>', "right"],
     ['<div align="center"><p style="text-align: start">글</p></div>', undefined],
     ["<p>글</p>", undefined],
   ])("정렬을 읽는다: %s", (html, align) => {
@@ -555,6 +559,53 @@ describe("붙여 넣기", () => {
     middle.commands.setTextSelection(2);
     paste(middle, html);
     expect(saved(middle)).toEqual([paragraph(text("앞가뒤"))]);
+  });
+
+  it("인용과 목록에 바로 적힌 글의 정렬을 읽고, 줄바꿈으로 문단을 나누지 않는다", () => {
+    const editor = open(paragraph());
+    paste(
+      editor,
+      '<p>앞</p><blockquote style="text-align: right">가<br>나</blockquote><ul><li style="text-align: center">다<ul><li>라</li></ul></li></ul>',
+    );
+    expect(saved(editor)).toEqual([
+      paragraph(text("앞")),
+      {
+        type: "blockquote",
+        content: [aligned("right", paragraph(text("가"), { type: "hard_break" }, text("나")))],
+      },
+      bullets(
+        item(
+          aligned("center", paragraph(text("다"))),
+          bullets(item(aligned("center", paragraph(text("라"))))),
+        ),
+      ),
+    ]);
+  });
+
+  it("커서가 빈 문단에 있어도 정렬한 글을 놓은 자리에 넣는다", () => {
+    const editor = open(paragraph(), paragraph(text("앞뒤")));
+    editor.commands.setTextSelection(1);
+    editor.view.posAtCoords = () => ({ pos: 4, inside: 0, affinity: 1 });
+    const html = '<p style="text-align: center">가</p>';
+    const event = new Event("drop", { bubbles: true, cancelable: true });
+    const getData = (kind: string) => (kind === "text/html" ? html : "");
+    editor.view.dom.dispatchEvent(
+      Object.assign(event, { clientX: 0, clientY: 0, dataTransfer: { getData, files: [] } }),
+    );
+    expect(saved(editor)).toEqual([paragraph(), paragraph(text("앞가뒤"))]);
+  });
+
+  it("위첨자와 아래첨자를 함께 고르면 어느 쪽도 켜지지 않은 것이다", () => {
+    const up = text("가", { type: "superscript" });
+    const down = text("나", { type: "subscript" });
+    const editor = open(paragraph(up, down));
+    select(editor, "가나");
+    expect(["superscript", "subscript"].map((name) => isMarkOn(editor, name))).toEqual([
+      false,
+      false,
+    ]);
+    select(editor, "가");
+    expect(isMarkOn(editor, "superscript")).toBe(true);
   });
 
   it("읽기가 같은 루비가 맞붙어 있으면 읽기도 잇는다", () => {

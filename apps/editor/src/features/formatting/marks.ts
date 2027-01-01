@@ -22,6 +22,12 @@ export const toggleScript = (editor: Editor, name: "superscript" | "subscript"):
     .toggleMark(name)
     .run();
 
+/** 위첨자와 아래첨자를 함께 고르면 TipTap 은 둘 다 켜졌다고 답한다. */
+export const isMarkOn = (editor: Editor, name: string): boolean =>
+  editor.isActive(name) &&
+  !(name === "superscript" && editor.isActive("subscript")) &&
+  !(name === "subscript" && editor.isActive("superscript"));
+
 export function clearMarks({ state, view }: Editor): void {
   const range = textIn(state.doc, state.selection);
   if (range === null) {

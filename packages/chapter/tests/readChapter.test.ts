@@ -480,6 +480,7 @@ describe("첨자", () => {
     ["x<sup>2</sup>", [text("x"), text("2", Sup)]],
     ["H<sub>2</sub>O", [text("H"), text("2", Sub), text("O")]],
     ['x<span style="vertical-align: super">2</span>', [text("x"), text("2", Sup)]],
+    ['<div style="vertical-align: super">x</div>', [text("x")]],
     ["<sup>가<sub>나</sub></sup>", [text("가", Sup), text("나", Sub)]],
     [
       '<sup><a href="https://e.com">가</a></sup>',

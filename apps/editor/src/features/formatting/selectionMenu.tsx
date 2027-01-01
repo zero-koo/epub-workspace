@@ -28,7 +28,7 @@ import { Floating } from "./floating.js";
 import { footnoteAction, goToBlock, goToReference, insertFootnote } from "./footnotes.js";
 import { MarkForm } from "./markForm.js";
 import { textIn } from "./markRuns.js";
-import { clearMarks, toggleScript } from "./marks.js";
+import { clearMarks, isMarkOn, toggleScript } from "./marks.js";
 import { besideSelection, selectionBox, visibleBox } from "./position.js";
 import { hrefFrom, linkTarget, rubyTarget, setLink, setRuby } from "./rubyAndLink.js";
 import type { MenuStage } from "./useMenuStage.js";
@@ -203,7 +203,7 @@ function Tools({ editor, setStage }: Pick<SelectionMenuProps, "editor" | "setSta
       kind: kindOf(editor.state),
       alignment: alignmentOf(editor.state),
       hasText: textIn(editor.state.doc, editor.state.selection) !== null,
-      marks: MARKS.filter(({ name }) => editor.isActive(name)).map(({ name }) => name),
+      marks: MARKS.filter(({ name }) => isMarkOn(editor, name)).map(({ name }) => name),
       ruby: rubyTarget(editor.state),
       link: linkTarget(editor.state),
       footnote: footnoteAction(editor.state),

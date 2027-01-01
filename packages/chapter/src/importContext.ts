@@ -164,6 +164,11 @@ const ITALIC = /^(?:italic|oblique)/u;
 
 /** `align` 속성이 안의 글을 맞추는 요소. 표와 이미지의 `align` 은 그것이 놓이는 자리다. */
 const ALIGNABLE: ReadonlySet<string> = new Set("p div h1 h2 h3 h4 h5 h6 td th".split(" "));
+const INLINE: ReadonlySet<string> = new Set(
+  "a abbr b big cite code del dfn em font i ins kbd mark q s samp small span strike strong sub sup tt u var".split(
+    " ",
+  ),
+);
 const SPACES = /\s+/u;
 const CLASS_ALIGNS: ReadonlyMap<string, string> = new Map(
   Object.entries(ALIGN_CLASSES).map(([align, name]) => [name, align]),
@@ -186,16 +191,22 @@ export function withStyles(element: XmlElement, context: Context): Context {
     context.chapter.styleOf(element),
     ...(own === undefined ? [] : [`text-align:${own}`]),
     attributeOf(element, "style") ?? "",
-  ].reduce(withDeclarations, context);
+  ].reduce(
+    (inner, declarations) => withDeclarations(declarations, inner, INLINE.has(element.name)),
+    context,
+  );
 }
 
-function withDeclarations(context: Context, declarations: string): Context {
+function withDeclarations(declarations: string, context: Context, isInline: boolean): Context {
   let inner = context;
   for (const declaration of declarations.toLowerCase().split(";")) {
     const [property = "", value = ""] = declaration.split(":");
     // `!important` 를 뗀다.
     const [setting = ""] = value.split("!");
-    inner = withStyle(property.trim(), setting.trim(), inner);
+    // 표의 칸 같은 블록의 `vertical-align` 은 그 안의 글자를 올리거나 내리지 않는다.
+    if (isInline || property.trim() !== "vertical-align") {
+      inner = withStyle(property.trim(), setting.trim(), inner);
+    }
   }
   return inner;
 }

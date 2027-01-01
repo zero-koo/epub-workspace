@@ -4,6 +4,7 @@ import { type Align, alignFrom } from "@epub/chapter";
 import { type Editor, Extension } from "@tiptap/core";
 import { Slice } from "@tiptap/pm/model";
 import { type EditorState, Plugin } from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
 import { paragraphsIn } from "./blocks.js";
 
 /** `auto` 는 정하지 않은 것이다. 챕터 문서에는 적지 않는다. */
@@ -45,7 +46,7 @@ const writtenAlign = (element: HTMLElement): string => {
 };
 
 /** 붙여 넣은 문단이나 그것을 감싼 요소가 정한 정렬. 가까운 것이 이긴다. */
-function readAlign(paragraph: HTMLElement): Align | null {
+export function readAlign(paragraph: HTMLElement): Align | null {
   for (let element: HTMLElement | null = paragraph; element; element = element.parentElement) {
     const align = alignFrom(writtenAlign(element));
     if (align !== undefined) {
@@ -56,19 +57,27 @@ function readAlign(paragraph: HTMLElement): Align | null {
 }
 
 /** ProseMirror 는 붙인 첫 문단의 글만 빈 문단에 옮긴다. 정렬이 있으면 문단째 바꿔 끼운다. */
-function keepFirstAlign(slice: Slice, { selection }: EditorState): Slice {
+function pasteAligned({ state, dispatch }: EditorView, slice: Slice): boolean {
+  const { selection, tr } = state;
   const { parent } = selection.$from;
   const isIntoEmpty =
     selection.empty && parent.type.name === "paragraph" && parent.childCount === 0;
   const first = slice.content.firstChild;
-  return isIntoEmpty && slice.openStart === 1 && first?.attrs.align
-    ? new Slice(slice.content, 0, slice.openEnd)
-    : slice;
+  if (!(isIntoEmpty && slice.openStart === 1 && first?.attrs.align)) {
+    return false;
+  }
+  const whole = new Slice(slice.content, 0, slice.openEnd);
+  dispatch(
+    tr.replaceSelection(whole).scrollIntoView().setMeta("paste", true).setMeta("uiEvent", "paste"),
+  );
+  return true;
 }
 
 /** 인라인 스타일이라 다른 편집기에 붙여도 정렬이 남는다. */
 export const Alignment = Extension.create({
   name: "alignment",
+  // 이미지 파일을 받거나 뺀 이미지를 알리는 확장이 먼저 듣는다.
+  priority: 50,
   addGlobalAttributes: () => [
     {
       types: ["paragraph", "heading"],
@@ -83,7 +92,7 @@ export const Alignment = Extension.create({
   ],
   addProseMirrorPlugins: () => [
     new Plugin({
-      props: { transformPasted: (slice, { state }) => keepFirstAlign(slice, state) },
+      props: { handlePaste: (view, _event, slice) => pasteAligned(view, slice) },
     }),
   ],
 });
