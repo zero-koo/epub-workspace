@@ -96,6 +96,7 @@ EPUB 모듈은 프레임워크와 무관한 평범한 TypeScript 이고 따로 �
 | `blob-store` | Convex(Node 런타임) | `@vercel/blob` 을 부르는 유일한 곳(ADR-0020). `"use node"` 파일은 다른 런타임에서 import 할 수 없으므로 모두 내부 action 이다. `signPuts`, `signGets`, `heads`, `sniff`, `del` 은 여러 개를 한 번에 받고, `list` 는 한 쪽씩 준다. `sniff` 는 앞 1 MB 를 읽어 형식과 화소 수만 돌려준다. 그 값을 받아들일지는 부르는 쪽이 정한다. 비즈니스 로직이 없고, 테스트는 메모리에서 도는 가짜로 바꿔 끼운다. |
 | `files` | Convex | `files` 행의 상태 전이와 작가별 사용량. 다른 모듈은 `files` 를 직접 고치지 않는다. `reserveFiles`, `registerFiles`, `deleteFiles` 는 부르는 쪽의 mutation 안에서 도는 도우미다(§5.3). `claimDeletions`, `settleDeletions` 는 파일 지우기 작업만 쓴다. |
 | `assets` | Convex | 편집기의 이미지, 표지, 폰트(§8). 종류별 형식과 크기를 확인해 올리기 주소를 주고, 올라온 파일을 확인해 에셋으로 만들고, 책의 본문 이미지를 나열하고(`list`), 읽기 주소를 준다. 형식과 화소 수는 순수 함수 `lib/sniffImage` 가 앞 1 MB 로 알아낸다. |
+| `clips` | Convex | 작가의 상용구(§5.8). 목록, 만들기, 고치기, 지우기. 개수와 크기의 상한을 집행한다. |
 | `log` | Convex | 로그를 남기는 유일한 곳. 정해진 이름, 숫자, id, 코드만 받는다(§13). |
 | `editor-events` | Convex | 화면이 알리는 카운터(`record`). 정해진 이벤트와 숫자, 참거짓만 받아 로그 한 줄로 남기고 데이터베이스에 쓰지 않는다(§13.1). |
 | `public-errors` | Convex | 공개 함수가 던지는 코드의 목록과 타입 `PublicErrorCode`. 파일은 `lib/publicErrors.ts` 다. 화면은 이 타입으로 문구의 표를 만든다(`docs/SCREENS.md` §16). `convex/` 에서 던지는 코드가 여기에도, 작업자만 듣는 코드의 목록(`tests/audit-exceptions.ts`)에도 없으면 감사 테스트가 실패한다. 던지지 않고 답으로 주는 이유는 들어 있지 않다. `assets.register` 의 것은 `Registration` 타입에 있다. |
@@ -268,6 +269,11 @@ ownerUsage                                     -- 작가마다 한 줄. files �
   ownerId, fileBytes
   인덱스: 소유자
 
+clips                                          -- 작가의 상용구. 책에 딸리지 않는다(§5.8)
+  ownerId, name
+  doc, docSchemaVersion                        -- 챕터 본문과 같은 문서. 이미지는 없다
+  인덱스: 소유자
+
 auditLog                                       -- 추가만 하는 운영 감사 로그
   actor           'user' | 'operator' | 'system'
   actorId?, targetUserId?, targetResource, targetId?
@@ -316,6 +322,7 @@ auditLog                                       -- 추가만 하는 운영 감사
 - **인자는 래퍼가 검사한다.** Convex 의 검사는 어긋난 인자를 통째로 로그와 오류에 적어 원고, 책 제목, 토큰 원문이 남는다(2026-12-27 로컬 백엔드에서 확인). 그래서 소유자 래퍼와 작업 래퍼는 `lib/unloggedArgs.ts` 로 Convex 에 `v.any()` 를 선언하고 `args` 로 직접 검사한다. 어긋나면 작가용 함수는 `invalid-arguments`, 작업 함수는 `invalid-job-arguments` 로 거절한다. 받는 값은 Convex 의 검사와 같다. 다만 action 에는 `db` 가 없어 id 가 글자인지만 보고, 다른 테이블의 id 는 action 이 부르는 단계에서 걸린다. 원고가 실리는 내부 함수도 같은 도우미로 선언한다.
 - `getOwned` 는 소유자가 다르거나, 없거나, 프로젝트가 `active` 가 아니면 같은 오류를 낸다. 휴지통 함수만 `trashed` 프로젝트를 가져오는 별도 도우미를 쓴다.
 - `imports` 는 예외다. 프로젝트가 아직 없거나 `importing` 인 동안에도 진행과 실패 이유를 보여야 하므로 `imports.ownerId` 로만 확인한다. 그 행으로 `importing` 프로젝트의 내용을 읽을 수는 없다.
+- `clips` 도 `ownerId` 로만 확인한다. 작가의 것이라 프로젝트가 없다.
 - 파일 주소를 만드는 함수도 `getOwned` 를 거친다. 경로나 파일 id 를 안다고 읽을 수 없다. 이미 내준 주소는 만료될 때까지 누구에게나 듣는다. 확인은 Blob 이 서명으로 한다.
 - 소유권 이전은 MVP 에 없다.
 
@@ -459,9 +466,21 @@ Convex 예약 작업이 하루에 한 번씩 돈다. 파일, 자동 저장, 멈�
 
 Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다. 값이 무엇이든 있으면 멈추고, 풀려면 변수를 없앤다. 백업을 복원하는 동안 쓴다. 환경 변수는 백업에 덮이지 않는다.
 
+**계정을 지울 때.** 프로젝트에 딸린 행은 위의 영구 삭제가 지우지만 상용구는 작가에게 딸려 남는다. `internal.cleanup.clips.purgeOwner` 가 작가 한 명의 상용구를 20개씩 지우고 남으면 스스로 다시 예약한다. 계정 삭제 흐름은 아직 없다(§14 D10). Auth 하위 프로젝트가 만들 때 새 로그인을 막은 뒤 이것을 부른다.
+
 실패한 가져오기가 만든 프로젝트(`importing`)는 실패 처리에서 바로 `purging` 으로 바꾼다. 가져오기 행은 `projectId` 를 비워 남긴다. 함께 지우면 작가가 실패한 이유를 볼 수 없다.
 
 내보내기가 끝나면 같은 프로젝트의 내보낸 EPUB 가운데 최근 5개만 남기고 나머지 파일을 15분 뒤로 잡아 `deleting` 으로 바꾼다. 받고 있던 다운로드가 끊기지 않게 하려는 것이다. 내보내기 행과 검증 요약은 남는다.
+
+### 5.8 상용구
+
+작가가 저장해 두고 모든 책에서 쓰는 글이다. 화면은 `docs/SCREENS.md` §9.10 에 있다.
+
+- **챕터 문서와 같은 모양이다.** `clips.doc` 은 §5.4 의 문서이고 저장할 때 챕터 본문과 같은 `checkBody` 를 지난다. 읽을 때는 `migrateChapter` 와 `validateShape` 를 지난다. 그래서 스키마가 오르면 상용구도 같은 사슬로 옮겨지고, 옛 탭이 새 버전의 상용구를 만나면 그 하나만 쓸 수 없다고 알린다. 나머지와 원고는 그대로 쓴다.
+- **이미지는 담지 않는다.** `src` 는 한 프로젝트의 에셋 id 라 다른 책에서 읽을 수 없다. 화면이 빼고 알리며, 서버도 이미지가 있으면 `clip-has-image` 로 거절한다.
+- **각주는 블록까지 담고 넣을 때마다 새 id 를 준다.** 상용구 안의 각주는 문서 하나에서 짝이 맞는다. 넣는 일은 붙여 넣기의 정리(`transformPasted`, `features/formatting/footnotes.ts`)를 지나므로 블록이 챕터 끝으로 가고 번호를 다시 매긴다.
+- **크기.** 하나에 32 KiB, 작가마다 100개라 많아도 3.2 MiB 다(계산값). 화면이 목록을 글까지 통째로 구독하므로 한 트랜잭션의 읽기 한도(16 MiB)보다 훨씬 작게 잡았다. 하나를 고치면 목록이 다시 온다. 배포 전체의 쓰기 한도(1초에 4 MiB, §14 D25)에 견주면 저장 하나는 1% 가 안 된다.
+- **내보낸 책과 상관없다.** 원고에 넣은 글은 그 챕터의 글이 된다. 상용구를 고치거나 지워도 `projectVersion` 은 오르지 않는다.
 
 ---
 
@@ -1093,7 +1112,7 @@ ADR-0011 의 요약.
 | 코드별 가져오기 경고 | `import.warnings_by_code`. 드러낸 책마다 한 줄이고 일어난 횟수를 더한다. `omitted` 는 500건 상한을 넘어 코드를 잃은 경고의 건수라 횟수와 더할 수 없다. 0 이 아니면 코드별 수가 실제보다 적고, 뒤쪽 챕터에만 있는 코드는 빠질 수 있다 | Convex |
 | 코드별 epubcheck 오류 | `epubcheck.errors_by_code`. epubcheck 를 돌린 때만 남고 캐시를 쓰면 남지 않는다. 경고는 세지 않는다. `omitted` 는 잘려서 등급도 코드도 모르는 수 | Convex |
 | 검증 캐시의 적중률 | `epubcheck.requested` 의 `answer`. `cached` 와 `run` 의 비율. 건너뛴 것은 `skipped-by-user`, `skipped-rate-limited` | Convex |
-| 정리에서 지운 수 | `cleanup.deletions`. `task` 는 `convex/cleanup/` 의 파일 이름. 한 묶음마다 한 줄이고 지운 것이 없으면 남지 않는다. `abandoned`, `orphans` 는 지우기로 한 수, `files` 는 Blob 에서 지운 수, `chapters` 와 `autosaves` 는 챕터가 아니라 버전의 수, `trash` 는 영구 삭제를 시작한 프로젝트 수, `purge` 는 지운 행의 수다 | Convex |
+| 정리에서 지운 수 | `cleanup.deletions`. `task` 는 `convex/cleanup/` 의 파일 이름. 한 묶음마다 한 줄이고 지운 것이 없으면 남지 않는다. `abandoned`, `orphans` 는 지우기로 한 수, `files` 는 Blob 에서 지운 수, `chapters` 와 `autosaves` 는 챕터가 아니라 버전의 수, `clips` 는 계정과 함께 지운 상용구의 수, `trash` 는 영구 삭제를 시작한 프로젝트 수, `purge` 는 지운 행의 수다 | Convex |
 | 지우지 못한 파일 | `files.delete_retries`, `files.delete_stuck`(10번 넘게 실패) | Convex |
 | 어긋난 파일, 저장량 | 일주일에 한 번 `files.drift`, 종류마다 `files.stored`(파일 수와 바이트), `files.largest_project` | Convex |
 | 작업자 호출의 실패 | `jobs.worker_call_failed`(시도 번호와 HTTP 상태. 답이 없으면 0), `jobs.worker_call_lost`(몇 번째 호출이 사라졌는지) | Convex |
@@ -1141,7 +1160,7 @@ MVP 가 안고 가는 부채다. 어느 것도 MVP 를 막지 않지만 출시 �
 | D7 | 성능 예산. | 정량 목표가 없었다. | 성능이 조용히 회귀할 때. 해결됨. 세 p95 목표(`docs/REQUIREMENTS.md` §8)와 두 조건 게이트(이 문서 §12.1). |
 | D8 | 접근성 범위. | axe-core 는 붙였지만 통과 기준이 없었다. | 고객이 접근성 감사를 요구할 때. 해결됨. 편집기 WCAG 2.1 AA 게이트. |
 | D9 | Apple Books / Calibre / Google Play Books 에서 "깨끗이 열림" 수용 스크립트. | 목표에 있지만 통과·실패 스크립트가 없었다. | 해결됨. Calibre 는 `apps/editor/e2e/flows.spec.ts` 가 `ebook-convert` 로 CI 에서 보고, 세 앱의 화면은 `RELEASE_CHECKLIST.md` 6절을 사람이 따라 한다. |
-| D10 | 삭제 요청 권리 준수. | 버전 기록, 원본 `.epub`, 내보내기, 백업을 보관한다. "내 계정 삭제" 흐름은 설계되지 않았다. | 첫 개인정보 요청. 30일 소프트 삭제 정책은 해결됨(ADR-0023). 흐름 설계는 Auth 하위 프로젝트가 들어올 때. |
+| D10 | 삭제 요청 권리 준수. | 버전 기록, 원본 `.epub`, 내보내기, 백업을 보관한다. "내 계정 삭제" 흐름은 설계되지 않았다. 책에 딸리지 않는 상용구를 지우는 함수는 있으나(§5.7) 부르는 곳이 없다. | 첫 개인정보 요청. 30일 소프트 삭제 정책은 해결됨(ADR-0023). 흐름 설계는 Auth 하위 프로젝트가 들어올 때. |
 | D11 | 공급망 감시. | lockfile 고정과 Renovate 는 있다. | 우리에게 영향을 주는 첫 epubcheck CVE. 업그레이드 주기는 해결됨(분기 검토). JVM CVE 대응 런북은 아직 없음. |
 | D12 | epubcheck 를 돌릴 곳. | 해결됨. Vercel Sandbox 다(ADR-0025). 멈춘 검증의 처리도 해결됨(§10.2 5단계, ADR-0021 5번). | Sandbox 의 만들기 실패나 한도 때문에 `'failed-to-run'` 이 느는 경우. |
 | D13 | 순서 바꾸기와 저장의 경합. | 해결됨. 순서 바꾸기는 mutation 하나이고 트랜잭션이 경합을 다시 돌린다. 위치 간격이 다 차면 같은 mutation 이 가까운 1 001개까지만 다시 편다(§5.1). | 다시 편 자리에도 끼울 곳이 없다는 오류. 챕터 1 000개가 소수의 한계까지 몰려야 난다. |

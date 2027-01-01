@@ -18,6 +18,10 @@ export const PUBLIC_ERROR_CODES = [
   "invalid-cover",
   "too-many-images",
   "image-not-found",
+  // 상용구
+  "clip-limit-reached",
+  "clip-too-long",
+  "clip-has-image",
   // 파일
   "invalid-file-size",
   "file-type-not-allowed",

@@ -31,7 +31,7 @@ interface Seeded {
   importId: string;
 }
 
-/** 제목, 표지, 이미지, 초안이 있는 책과 끝난 가져오기, 휴지통의 책. */
+/** 제목, 표지, 이미지, 초안이 있는 책과 끝난 가져오기, 휴지통의 책, 상용구 하나. */
 async function seed(author: Author): Promise<Seeded> {
   const { convex } = author;
   const { projectId, chapterIds } = await seedBook(author, {
@@ -54,6 +54,10 @@ async function seed(author: Author): Promise<Seeded> {
   });
   await convex.mutation(api.projects.save, { projectId, coverAssetId });
   await convex.mutation(api.chapters.setDraft, { chapterId: draftId, isDraft: true });
+  await convex.mutation(api.clips.create, {
+    name: "작가의 말",
+    doc: JSON.stringify(paragraphs("오늘도 읽어 주셔서 고맙습니다.")),
+  });
   const { projectId: trashed } = await seedBook(author, { title: "버린 책" });
   await convex.mutation(api.trash.move, { projectId: trashed });
   return { projectId, chapterId, importId: await seedImport(author) };
@@ -293,6 +297,45 @@ const WINDOWS: Record<string, Surface[]> = {
         await page.getByRole("textbox", { name: "찾는 말" }).fill("화");
       },
       shown: (page) => page.getByRole("region", { name: "챕터 제목" }).getByRole("link").first(),
+    },
+    {
+      name: "상용구",
+      open: async (page) => await press(page, "상용구"),
+      shown: (page) => button(page, /^작가의 말 오늘도/u),
+    },
+    {
+      name: "상용구의 메뉴",
+      open: async (page) => {
+        await press(page, "상용구");
+        await press(page, "작가의 말 더 보기");
+      },
+      shown: (page) => menuWith(page, "고른 글로 바꾸기"),
+    },
+    {
+      name: "상용구로 저장",
+      open: async (page) => {
+        await selectText(page);
+        await press(page, "상용구");
+        await press(page, "고른 글을 상용구로 저장");
+      },
+      shown: (page) => dialog(page, "상용구로 저장"),
+    },
+    {
+      name: "상용구를 지울지 묻는 창",
+      open: async (page) => {
+        await press(page, "상용구");
+        await press(page, "작가의 말 더 보기");
+        await choose(page, "지우기");
+      },
+      shown: (page) => question(page, /지울까요/u),
+    },
+    {
+      name: "상용구를 저장하지 못한 까닭",
+      open: async (page) => {
+        await press(page, "상용구");
+        await press(page, "고른 글을 상용구로 저장");
+      },
+      shown: (page) => page.getByText("글을 먼저 골라 주세요"),
     },
     {
       name: "통계",

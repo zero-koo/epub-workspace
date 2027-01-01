@@ -67,6 +67,7 @@ type CleanupTask =
   | "abandoned"
   | "autosaves"
   | "chapters"
+  | "clips"
   | "exportParts"
   | "files"
   | "jobs"

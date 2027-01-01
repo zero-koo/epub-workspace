@@ -355,6 +355,15 @@ export default defineSchema({
     fileBytes: v.number(),
   }).index("by_owner", ["ownerId"]),
 
+  // 책이 아니라 작가의 것이다. 프로젝트를 지워도 남고, 계정을 지울 때 cleanup/clips.ts 가 지운다.
+  clips: defineTable({
+    ownerId: v.id("users"),
+    name: v.string(),
+    // 챕터 본문과 같은 문서. 이미지는 없다.
+    doc: v.string(),
+    docSchemaVersion: v.number(),
+  }).index("by_owner", ["ownerId"]),
+
   // 추가만 한다. 쓰는 곳은 audit.ts 하나다.
   auditLog: defineTable({
     actor: v.union(v.literal("user"), v.literal("operator"), v.literal("system")),

@@ -41,7 +41,10 @@ const lifecycles: readonly Lifecycle[] = [
 ];
 
 /** 프로젝트의 상태를 보지 않고 `ownerId` 로만 확인하는 테이블(docs/ARCHITECTURE.md §5.2). */
-const ignoresLifecycle: readonly string[] = ["imports"] satisfies (keyof typeof schema.tables)[];
+const ignoresLifecycle: readonly string[] = [
+  "imports",
+  "clips",
+] satisfies (keyof typeof schema.tables)[];
 
 interface Row {
   /** 같은 함수가 여러 줄이면 다른 점을 뒤에 적는다. */
@@ -181,6 +184,11 @@ const matrix: readonly Row[] = [
   row(api.imports.list, () => ({})),
   row(api.imports.ofProject, ({ projects }) => ({ projectId: projects })),
 
+  row(api.clips.list, () => ({})),
+  row(api.clips.create, () => ({ name: "작가의 말", doc })),
+  row(api.clips.save, ({ clip }) => ({ clipId: clip, name: "판권", doc })),
+  row(api.clips.remove, ({ clip }) => ({ clipId: clip })),
+
   row(
     api.editorEvents.record,
     () => ({ event: "editor.saves_delayed" as const, chapters: 1, oldestMs: 1 }),
@@ -215,7 +223,7 @@ async function setUp() {
   return { ...authors, seed };
 }
 
-/** 책 하나와 거기 딸린 표지, 폰트, 올렸지만 등록하지 않은 이미지, 끝난 내보내기. */
+/** 책 하나와 거기 딸린 표지, 폰트, 올렸지만 등록하지 않은 이미지, 끝난 내보내기와 작가의 상용구. */
 async function seedShelf(
   {
     t,
@@ -260,6 +268,7 @@ async function seedShelf(
           validation: { status: "pass", issues: [], omittedIssues: 0 },
         },
       }),
+      clip: await db.insert("clips", { ownerId, name: "판권", doc, docSchemaVersion: 1 }),
       nextChapter,
       toc: await db.insert("tocs", {
         projectId,

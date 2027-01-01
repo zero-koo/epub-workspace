@@ -12,4 +12,4 @@ export type WritingWindow =
   | { kind: "shortcuts" };
 
 /** 레일 옆의 창. 원고를 막지 않아 위의 창과 함께 떠 있을 수 있다. */
-export type SidePanel = "find" | "stats";
+export type SidePanel = "find" | "clips" | "stats";

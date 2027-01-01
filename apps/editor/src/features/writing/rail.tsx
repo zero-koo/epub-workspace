@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { BarChart3, Image, LibraryBig, type LucideIcon, Search } from "lucide-react";
+import { BarChart3, Bookmark, Image, LibraryBig, type LucideIcon, Search } from "lucide-react";
 import type { SidePanel } from "./windows.js";
 
 const ITEM =
@@ -15,6 +15,7 @@ interface RailProps {
 
 const SIDE_ITEMS = {
   find: { icon: Search, label: "검색" },
+  clips: { icon: Bookmark, label: "상용구" },
   stats: { icon: BarChart3, label: "통계" },
 } satisfies Record<SidePanel, { icon: LucideIcon; label: string }>;
 
@@ -44,6 +45,7 @@ export function Rail({ isHorizontal, side, onSide, onImages }: RailProps) {
       <button aria-haspopup="dialog" className={ITEM} onClick={onImages} type="button">
         <Face icon={Image} label="이미지" />
       </button>
+      {toggle("clips")}
       {toggle("stats")}
     </nav>
   );
