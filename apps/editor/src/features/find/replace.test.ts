@@ -48,6 +48,22 @@ describe("서식에 걸친 말 바꾸기", () => {
     ]);
   });
 
+  it("정렬한 문단과 제목의 정렬, 걸친 첨자가 남는다", () => {
+    const superscript = { type: "superscript" };
+    const subscript = { type: "subscript" };
+    const aligned = (block: string, attrs: object, ...content: object[]) => ({
+      ...{ type: block, attrs, content },
+    });
+    const editor = open(
+      aligned("paragraph", { align: "center" }, text("서"), text("윤", superscript), text("은")),
+      aligned("heading", { level: 2, align: "right" }, text("서윤", subscript)),
+    );
+    expect(replaceAll(editor, "서윤", "서연")).toEqual([
+      aligned("paragraph", { align: "center" }, text("서"), text("연", superscript), text("은")),
+      aligned("heading", { level: 2, align: "right" }, text("서연", subscript)),
+    ]);
+  });
+
   it("글자를 더하기만 하면 찾은 말의 이웃 글자를 따르고 링크도 이어진다", () => {
     const editor = open(paragraph(text("서윤", bold, link), text("은")));
     expect(replaceAll(editor, "서윤", "서윤이")).toEqual([
