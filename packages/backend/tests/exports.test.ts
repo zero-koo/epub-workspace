@@ -182,7 +182,9 @@ describe("시작한 시점의 책", () => {
       await addChapter("3화"),
     ];
     const [cover, font] = [await addAsset(world, "cover"), await addAsset(world, "font")];
-    await author.as.mutation(api.projects.save, { projectId, coverAssetId: cover });
+    await author.as.mutation(api.projects.save, {
+      ...{ projectId, coverAssetId: cover, coverColor: "teal" },
+    });
     await t.run(async ({ db }) => {
       await db.insert("tocs", {
         projectId,

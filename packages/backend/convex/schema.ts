@@ -6,6 +6,8 @@
 
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { literals } from "convex-helpers/validators";
+import { BOOK_COLORS } from "./lib/bookColors.js";
 
 export const projectMetadataValidator = v.object({
   author: v.optional(v.string()),
@@ -15,6 +17,8 @@ export const projectMetadataValidator = v.object({
   subjects: v.array(v.string()),
   contributors: v.array(v.object({ name: v.string(), role: v.string() })),
 });
+
+export const bookColorValidator = literals(...BOOK_COLORS);
 
 export const fileKindValidator = v.union(
   v.literal("cover"),
@@ -115,6 +119,8 @@ export default defineSchema({
     language: v.string(),
     metadata: projectMetadataValidator,
     coverAssetId: v.optional(v.id("assets")),
+    // 지금 표지에서 고른 색. 브라우저가 계산한다. 아직 계산하지 않았거나 표지가 없으면 없다(ADR-0028).
+    coverColor: v.optional(bookColorValidator),
     sourceAssetId: v.optional(v.id("assets")),
     lifecycle: v.union(
       v.object({ state: v.literal("importing") }),

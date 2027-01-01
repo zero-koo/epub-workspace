@@ -72,6 +72,10 @@ const matrix: readonly Row[] = [
   row(api.projects.list, () => ({})),
   row(api.projects.get, ({ projects }) => ({ projectId: projects })),
   row(api.projects.save, ({ projects, cover }) => ({ projectId: projects, coverAssetId: cover })),
+  row(api.projects.colorCover, ({ projects, cover }) => ({
+    ...{ projectId: projects, coverAssetId: cover },
+    coverColor: "indigo" as const,
+  })),
 
   row(api.chapters.create, ({ projects }) => ({ projectId: projects, title: "2화" })),
   row(

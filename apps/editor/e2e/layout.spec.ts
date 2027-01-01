@@ -33,18 +33,25 @@ async function box(target: ReturnType<typeof rail>) {
 const overflow = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
+/** 왼쪽 가장자리의 책등. 나머지는 그만큼 밀리고, 줄어드는 것은 원고뿐이다. */
+const SPINE = 10;
+const NARROW_SPINE = 4;
+
 const COLUMNS = [
-  { width: 1280, preview: { x: 860, width: 420 }, main: { off: 1004, on: 584 } },
-  { width: 1024, preview: { x: 604, width: 420 }, main: { off: 748, on: 748 } },
-  { width: 768, preview: { x: 348, width: 420 }, main: { off: 492, on: 492 } },
+  { width: 1280, preview: { x: 860, width: 420 }, main: { off: 994, on: 574 } },
+  { width: 1024, preview: { x: 604, width: 420 }, main: { off: 738, on: 738 } },
+  { width: 768, preview: { x: 348, width: 420 }, main: { off: 482, on: 482 } },
 ];
 
 for (const expected of COLUMNS) {
   test(`${expected.width}px: 레일, 챕터 목록, 원고가 나란히 있다`, async ({ page, openParts }) => {
     await open(page, openParts, expected.width);
-    expect(await box(rail(page))).toMatchObject({ x: 0, width: 56 });
-    expect(await box(chapters(page))).toMatchObject({ x: 56, width: 220 });
-    expect(await box(page.getByRole("main"))).toMatchObject({ x: 276, width: expected.main.off });
+    expect(await box(rail(page))).toMatchObject({ x: SPINE, width: 56 });
+    expect(await box(chapters(page))).toMatchObject({ x: SPINE + 56, width: 220 });
+    expect(await box(page.getByRole("main"))).toMatchObject({
+      x: SPINE + 276,
+      width: expected.main.off,
+    });
     expect(await box(page.getByRole("banner"))).toMatchObject({ y: 0, height: 52 });
     expect(await box(page.getByRole("contentinfo"))).toMatchObject({ height: 32 });
     expect(await overflow(page)).toBe(0);
@@ -106,7 +113,7 @@ test("검색은 챕터 목록을 가리지 않는다", async ({ page, openParts 
   await open(page, openParts, 768);
   await rail(page).getByRole("button", { name: "검색" }).click();
   await expect(page.getByLabel("찾는 말")).toBeVisible();
-  expect(await box(chapters(page))).toMatchObject({ x: 376, width: 220 });
+  expect(await box(chapters(page))).toMatchObject({ x: SPINE + 376, width: 220 });
   expect(await overflow(page)).toBe(0);
 });
 
@@ -165,7 +172,10 @@ test.describe("320px", () => {
     await open(page, openParts, 320);
     await expect(rail(page)).toHaveCount(0);
     await expect(chapters(page)).toHaveCount(0);
-    expect(await box(page.getByRole("main"))).toMatchObject({ x: 0, width: 320 });
+    expect(await box(page.getByRole("main"))).toMatchObject({
+      x: NARROW_SPINE,
+      width: 320 - NARROW_SPINE,
+    });
     expect(await overflow(page)).toBe(0);
 
     await page.getByRole("button", { name: "챕터", exact: true }).click();
@@ -191,7 +201,12 @@ test.describe("320px", () => {
   test("미리보기가 화면을 채우고 뒤의 원고는 쓸 수 없다", async ({ page, openParts }) => {
     await open(page, openParts, 320);
     await previewButton(page).click();
-    expect(await box(preview(page))).toMatchObject({ x: 0, y: 52, width: 320, height: 748 });
+    expect(await box(preview(page))).toMatchObject({
+      x: NARROW_SPINE,
+      y: 52,
+      width: 320 - NARROW_SPINE,
+      height: 748,
+    });
     await page.getByRole("main").focus();
     await expect(page.getByRole("main")).not.toBeFocused();
     expect(await overflow(page)).toBe(0);

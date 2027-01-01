@@ -86,7 +86,11 @@ export function WritingFrame(props: WritingFrameProps) {
   );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-fills-window="">
+    // 왼쪽 가장자리는 책등이다.
+    <div
+      className="flex min-h-0 flex-1 flex-col border-primary border-l-4 md:border-l-10"
+      data-fills-window=""
+    >
       <SkipLinks
         links={[
           isCovered
