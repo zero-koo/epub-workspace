@@ -1,5 +1,6 @@
 // biome-ignore-all lint/performance/noAwaitInLoops: 저장과 쪽마다 읽기는 앞의 답을 이어받는다
 
+import { CHAPTER_SCHEMA_VERSION } from "@epub/chapter";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api.js";
 import type { Id } from "../convex/_generated/dataModel.js";
@@ -56,7 +57,7 @@ describe("책 전체의 본문 읽기", () => {
     expect(pages.length).toBe(3);
     expect(bodies.map(({ chapterId }) => chapterId)).toEqual(chapterIds);
     expect(bodies[404]).toEqual({
-      ...{ chapterId: chapterIds[404], version: 1, docSchemaVersion: 1 },
+      ...{ chapterId: chapterIds[404], version: 1, docSchemaVersion: CHAPTER_SCHEMA_VERSION },
       doc: paragraphs("405화의 글"),
     });
   });
