@@ -11,8 +11,10 @@ import {
 import { checkChapterTitle } from "./lib/bookFields.js";
 import { checkBody, dropImages, EMPTY_BODY } from "./lib/chapterBody.js";
 import { lastPosition, moveChapter } from "./lib/chapterOrder.js";
+import type { Outline } from "./lib/outline.js";
+import { placeNew } from "./lib/parts.js";
 import { bumpProjectVersion } from "./lib/projectRevision.js";
-import { addToToc, removeFromToc } from "./lib/toc.js";
+import { removeFromToc } from "./lib/toc.js";
 import { record } from "./log.js";
 import {
   getOwned,
@@ -39,21 +41,29 @@ export interface SaveResult {
   version: number;
 }
 
-/** 챕터를 책의 맨 끝에 만든다. `doc` 은 첫 본문이고, 없으면 빈 챕터다. 저장할 수 없는 본문이면 챕터도 만들지 않는다. */
+/**
+ * 챕터를 책의 맨 끝에 만든다. `partId` 를 주면 그 부의 끝에, `null` 이면 부 밖에 만든다. 주지 않으면 책의 마지막 챕터가 있는
+ * 부에 들어간다. `doc` 은 첫 본문이고, 없으면 빈 챕터다. 저장할 수 없는 본문이면 챕터도 만들지 않는다.
+ */
 export const create = ownerMutation({
   args: {
     projectId: v.id("projects"),
     title: v.string(),
     isDraft: v.optional(v.boolean()),
     doc: v.optional(v.string()),
+    partId: v.optional(v.union(v.string(), v.null())),
   },
-  handler: async (ctx, { projectId, title, isDraft = false, doc }): Promise<Id<"chapters">> => {
+  handler: async (
+    ctx,
+    { projectId, title, isDraft = false, doc, partId },
+  ): Promise<Id<"chapters">> => {
     await getOwned(ctx, "projects", projectId);
     checkChapterTitle(title);
     const { chapterId } = await addChapter(
       ctx,
       { projectId, title, isDraft },
       doc === undefined ? { doc: EMPTY_BODY, source: "autosave" } : { doc, source: "manual" },
+      partId === undefined ? undefined : () => partId,
     );
     return chapterId;
   },
@@ -154,8 +164,8 @@ export const remove = ownerMutation({
   args: { chapterId: v.id("chapters") },
   handler: async (ctx, { chapterId }): Promise<null> => {
     const chapter = await getOwned(ctx, "chapters", chapterId);
-    await deleteChapter(ctx, chapter);
     await removeFromToc(ctx, chapter);
+    await deleteChapter(ctx, chapter);
     await bumpProjectVersion(ctx, chapter.projectId);
     return null;
   },
@@ -227,14 +237,15 @@ export async function insertVersion(
 type NewChapter = Pick<Doc<"chapters">, "projectId" | "title" | "isDraft">;
 type FirstBody = Pick<NewVersion, "doc" | "source" | "dropsMissingImages">;
 
-/** 책의 맨 끝에 챕터를 만들고 `projectVersion` 을 올린다. 제목은 부르는 쪽이 확인한다. */
+/** 챕터를 만들고 `projectVersion` 을 올린다. 만드는 자리는 `placeNew` 가 정한다. 제목은 부르는 쪽이 확인한다. */
 export async function addChapter(
   ctx: OwnerMutationCtx,
   chapter: NewChapter,
   body: FirstBody,
+  partIn?: (outline: Outline) => string | null,
 ): Promise<Inserted & { chapterId: Id<"chapters"> }> {
   const { added, omittedImages } = await insertChapter(ctx, chapter, body);
-  await addToToc(ctx, added);
+  await placeNew(ctx, added, partIn);
   await bumpProjectVersion(ctx, chapter.projectId);
   return { omittedImages, chapterId: added._id };
 }

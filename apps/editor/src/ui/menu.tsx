@@ -1,7 +1,7 @@
 import { ContextMenu as BaseContextMenu } from "@base-ui/react/context-menu";
 import { Menu as BaseMenu } from "@base-ui/react/menu";
 import { createLink } from "@tanstack/react-router";
-import { Check } from "lucide-react";
+import { Check, ChevronRight } from "lucide-react";
 import { type ComponentProps, type ReactElement, type ReactNode, useState } from "react";
 import { useReturnFocus } from "./returnFocus.js";
 
@@ -13,7 +13,7 @@ const ITEM =
 export interface MenuProps {
   /** 메뉴를 여는 버튼. */
   trigger: ReactElement;
-  /** `MenuItem`, `MenuLink`, `MenuChoices`, `MenuSeparator`. */
+  /** `MenuItem`, `MenuLink`, `Submenu`, `MenuChoices`, `MenuSeparator`. */
   children: ReactNode;
   align?: "start" | "end";
 }
@@ -87,6 +87,29 @@ export function MenuItem({
       <span className="flex-1">{children}</span>
       {shortcut !== undefined && <span className="text-muted text-status">{shortcut}</span>}
     </BaseMenu.Item>
+  );
+}
+
+export interface SubmenuProps {
+  label: string;
+  /** `MenuItem` 들. */
+  children: ReactNode;
+}
+
+/** 옆에 다시 열리는 메뉴. 고를 것이 여럿인 일 하나를 담는다. */
+export function Submenu({ label, children }: SubmenuProps) {
+  return (
+    <BaseMenu.SubmenuRoot>
+      <BaseMenu.SubmenuTrigger className={`${ITEM} data-popup-open:bg-selected`}>
+        <span className="flex-1">{label}</span>
+        <ChevronRight aria-hidden={true} className="text-muted" size={16} />
+      </BaseMenu.SubmenuTrigger>
+      <BaseMenu.Portal>
+        <BaseMenu.Positioner className="z-50 outline-none">
+          <BaseMenu.Popup className={POPUP}>{children}</BaseMenu.Popup>
+        </BaseMenu.Positioner>
+      </BaseMenu.Portal>
+    </BaseMenu.SubmenuRoot>
   );
 }
 

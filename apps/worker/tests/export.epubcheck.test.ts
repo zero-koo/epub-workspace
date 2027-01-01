@@ -80,4 +80,29 @@ describe("옵션", () => {
     expect(book.chapters.map(({ title }) => title)).toEqual(titles);
     expect(outline(book.toc)).toBe(toc);
   });
+
+  it("부로 묶은 책의 목차는 두 단계이고, 초안만 든 부와 빈 부는 빠진다", async () => {
+    const world = await setUp({ validate: validateLocally });
+    const chapterIds: Id<"chapters">[] = [];
+    for (const title of ["프롤로그", "1화", "2화", "3화"]) {
+      // biome-ignore lint/performance/noAwaitInLoops: 만든 순서가 챕터의 순서다
+      chapterIds.push(await world.addChapter(title, say(`${title}의 본문`)));
+    }
+    const [prologue, first, second, third] = chapterIds;
+    await world.setDraft(third!);
+    await world.setToc([
+      { depth: 0, chapterId: prologue! },
+      { depth: 0, partId: "1", title: "1부 돌아온 계절" },
+      { depth: 1, chapterId: first! },
+      { depth: 1, chapterId: second! },
+      { depth: 0, partId: "2", title: "2부 비의 도시" },
+      { depth: 1, chapterId: third! },
+      { depth: 0, partId: "3", title: "외전" },
+    ]);
+
+    const { exportId, progress } = await world.runExport({ includeDrafts: false, validate: true });
+    expect(progress).toMatchObject({ status: "done", validation: passed });
+    const { book } = await parseEpub(await world.download(exportId));
+    expect(outline(book.toc)).toBe("프롤로그@0 1부 돌아온 계절@-(1화@1 2화@2)");
+  });
 });
