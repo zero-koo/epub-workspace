@@ -9,6 +9,9 @@ export type Mark =
   | { type: "italic" }
   | { type: "underline" }
   | { type: "strikethrough" }
+  /** 위첨자와 아래첨자는 함께 붙지 않는다. 각주의 참조 표시에도 붙지 않는다. */
+  | { type: "superscript" }
+  | { type: "subscript" }
   /** `reading` 은 이 마크가 덮은 글자 전체의 읽기다. */
   | { type: "ruby"; attrs: { reading: string } }
   | { type: "link"; attrs: { href: string } }
@@ -28,14 +31,18 @@ export interface HardBreak {
 
 export type Inline = Text | HardBreak;
 
+/** 적지 않으면 리더 앱이 정한다. */
+export type Align = "left" | "center" | "right" | "justify";
+
 export interface Paragraph {
   type: "paragraph";
+  attrs?: { align?: Align };
   content?: readonly Inline[];
 }
 
 export interface Heading {
   type: "heading";
-  attrs: { level: 1 | 2 | 3 };
+  attrs: { level: 1 | 2 | 3; align?: Align };
   content?: readonly Inline[];
 }
 

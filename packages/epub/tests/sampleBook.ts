@@ -40,3 +40,32 @@ export const bookOf = (changes: Partial<Book> = {}): Book => ({
   assets: [],
   ...changes,
 });
+
+/** 정렬마다 문단 하나와 제목 하나, 첨자 둘, 첨자가 든 루비. */
+export const STYLED: readonly [Block, ...Block[]] = [
+  {
+    type: "heading",
+    attrs: { level: 1, align: "center" },
+    content: [{ type: "text", text: "장" }],
+  },
+  ...(["left", "center", "right", "justify"] as const).map(
+    (align): Block => ({
+      type: "paragraph",
+      attrs: { align },
+      content: [{ type: "text", text: `${align}  두 칸` }],
+    }),
+  ),
+  {
+    type: "paragraph",
+    content: [
+      { type: "text", text: "x" },
+      { type: "text", text: "2", marks: [{ type: "superscript" }] },
+      { type: "text", text: "2", marks: [{ type: "bold" }, { type: "subscript" }] },
+      {
+        type: "text",
+        text: "漢",
+        marks: [{ type: "ruby", attrs: { reading: "한" } }, { type: "superscript" }],
+      },
+    ],
+  },
+];

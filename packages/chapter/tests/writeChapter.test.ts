@@ -80,7 +80,37 @@ describe("노드", () => {
   });
 });
 
+describe("정렬", () => {
+  it("정한 문단과 제목에만 클래스를 적고 style 은 쓰지 않는다", () => {
+    const content = [{ type: "text", text: "가" }] as const;
+    expect(
+      write(
+        { type: "paragraph", attrs: { align: "center" }, content },
+        { type: "heading", attrs: { level: 1, align: "right" }, content },
+        { type: "paragraph", content },
+      ),
+    ).toBe('<p class="align-center">가</p><h1 class="align-right">가</h1><p>가</p>');
+  });
+});
+
 describe("마크", () => {
+  it("첨자는 sup 과 sub 이고 밑줄과 루비의 안쪽이다", () => {
+    const underline = { type: "underline" } as const;
+    expect(
+      write(
+        line(
+          { type: "text", text: "x", marks: [underline] },
+          { type: "text", text: "2", marks: [{ type: "superscript" }, underline] },
+          {
+            type: "text",
+            text: "漢",
+            marks: [{ type: "subscript" }, { type: "ruby", attrs: { reading: "한" } }],
+          },
+        ),
+      ),
+    ).toBe("<p><u>x<sup>2</sup></u><ruby><sub>漢</sub><rt>한</rt></ruby></p>");
+  });
+
   it("각주는 noteref 와 footnote 다", () => {
     const xhtml = writeChapter(
       doc(

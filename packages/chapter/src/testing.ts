@@ -18,6 +18,7 @@ import {
   webUrl,
 } from "fast-check";
 import type {
+  Align,
   Block,
   Blocks,
   ChapterDoc,
@@ -78,6 +79,7 @@ const marksWith = (ids: readonly string[]): Arbitrary<Mark[]> =>
       { type: "underline" },
       { type: "strikethrough" },
     ]),
+    option(constantFrom<Mark>({ type: "superscript" }, { type: "subscript" })),
     option(text.map((reading): Mark => ({ type: "ruby", attrs: { reading } }))),
     option(
       oneof(
@@ -88,8 +90,17 @@ const marksWith = (ids: readonly string[]): Arbitrary<Mark[]> =>
       ),
     ),
   )
-    .map(([plain, ruby, anchor]) => [...plain, ruby, anchor].filter((mark) => mark !== null))
+    .map(([plain, script, ruby, anchor]) =>
+      [...plain, anchor?.type === "footnote" ? null : script, ruby, anchor].filter(
+        (mark) => mark !== null,
+      ),
+    )
     .chain((marks) => shuffledSubarray(marks, { minLength: marks.length }));
+
+const aligned = option(
+  constantFrom<Align>("left", "center", "right", "justify").map((align) => ({ align })),
+  { nil: {}, freq: 1 },
+);
 
 function blocksWith(ids: readonly string[]): Arbitrary<Blocks> {
   const marks = marksWith(ids);
@@ -106,17 +117,21 @@ function blocksWith(ids: readonly string[]): Arbitrary<Blocks> {
     ),
     { maxLength: 5 },
   ).map((groups) => groups.flat());
-  const paragraph: Arbitrary<Paragraph> = record({
-    type: constant("paragraph"),
-    content: inlines,
-  });
+  const paragraph: Arbitrary<Paragraph> = tuple(aligned, inlines).map(([attrs, content]) => ({
+    type: "paragraph",
+    ...("align" in attrs && { attrs }),
+    content,
+  }));
   const leaf: Arbitrary<Block> = oneof(
     { weight: 3, arbitrary: paragraph },
     {
       weight: 1,
       arbitrary: record({
         type: constant("heading"),
-        attrs: record({ level: constantFrom(1, 2, 3) }),
+        attrs: tuple(constantFrom(1, 2, 3), aligned).map(([level, align]) => ({
+          level,
+          ...align,
+        })),
         content: inlines,
       }),
     },
