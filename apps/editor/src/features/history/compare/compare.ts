@@ -1,6 +1,6 @@
 /** 그때 글과 지금 글의 다른 곳을 한 본문에 적는다(docs/SCREENS.md §12). */
 
-import type { Block, ChapterDoc, FootnoteBlock, Inline, Mark } from "@epub/chapter";
+import type { Align, Block, ChapterDoc, FootnoteBlock, Inline, Mark } from "@epub/chapter";
 import { align, type Step } from "./align.js";
 import { type Box, type Boxed, type Leaf, leavesOf, rebuild } from "./leaves.js";
 import { type ChangeKind, compareWords, type Run } from "./words.js";
@@ -77,18 +77,19 @@ function renameFootnotes(before: ChapterDoc, now: readonly FootnoteBlock[]): Cha
   const old = partsOf(before).footnotes;
   const oldIds = new Set(old.map(({ attrs }) => attrs.id));
   const nowIds = new Set(now.map(({ attrs }) => attrs.id));
-  const moved = new Map(
-    now
-      .filter(({ attrs }) => !oldIds.has(attrs.id))
-      .map(({ attrs, content }) => [JSON.stringify(content), attrs.id]),
-  );
+  /** 내용마다 새 `id` 들. 「앞의 책」처럼 같은 내용이 여럿이면 차례로 맞춘다. */
+  const moved = new Map<string, string[]>();
+  for (const { attrs, content } of now) {
+    if (!oldIds.has(attrs.id)) {
+      const text = JSON.stringify(content);
+      moved.set(text, [...(moved.get(text) ?? []), attrs.id]);
+    }
+  }
   const names = new Map<string, string>();
   for (const { attrs, content } of old) {
-    const text = JSON.stringify(content);
-    const id = moved.get(text);
-    if (id !== undefined && !nowIds.has(attrs.id)) {
+    const id = nowIds.has(attrs.id) ? undefined : moved.get(JSON.stringify(content))?.shift();
+    if (id !== undefined) {
       names.set(attrs.id, id);
-      moved.delete(text);
     }
   }
   if (names.size === 0) {
@@ -129,9 +130,11 @@ function compareBlocks(before: readonly Block[], after: readonly Block[]): Compa
   let places = 0;
   let hasRestyled = false;
   let wasWhole = false;
+  let last: Pair | undefined;
   for (const step of steps) {
     if (step.kind === "pair") {
-      const pair = comparePair(step, boxes);
+      const pair = comparePair(step, [...startNotes(step, boxes), ...regroupNotes(last, step)]);
+      last = step;
       items.push(...pair.items.map((item) => ({ ...item, isRemoved: false })));
       places += pair.places;
       hasRestyled ||= pair.hasRestyled;
@@ -223,8 +226,7 @@ function keepBoxesWhole(items: readonly Item[]): Item[] {
       return item;
     }
     const following = nextNow[at]?.boxes ?? [];
-    const split = previous.findIndex((box, depth) => box !== following[depth]);
-    const shared = previous.slice(0, split === -1 ? previous.length : split);
+    const shared = previous.slice(0, sharedDepth(previous, following));
     if (shared.every((box, depth) => box === item.boxes[depth])) {
       return item;
     }
@@ -279,21 +281,36 @@ interface ComparedPair {
 const inlinesOf = ({ block }: Leaf): readonly Inline[] =>
   block.type === "horizontal_rule" ? [] : (block.content ?? []);
 
-function comparePair(pair: Pair, boxes: BoxPairs): ComparedPair {
+/** `boxNotes` 는 감싼 목록과 인용에서 바뀐 것이다. */
+function comparePair(pair: Pair, boxNotes: readonly string[]): ComparedPair {
   const runs = compareWords(pair.before.map(inlinesOf), pair.after.map(inlinesOf));
-  const note = noteOfBlock(pair, boxes);
-  const [first = [], ...rest] = paragraphsOf(runs);
-  const paragraphs = [note === "" ? first : [noteNode(note, "restyled"), ...first], ...rest];
+  const old = pair.before.filter(({ size }, at) => at === 0 || size > 0);
+  const notes = pair.after.map((after, at) =>
+    [
+      ...new Set([
+        ...old.flatMap((before) => blockNotes(before, after)),
+        ...(at === 0 ? boxNotes : []),
+      ]),
+    ].join(" · "),
+  );
+  const noted = notes.filter((note) => note !== "").length;
+  const paragraphs = paragraphsOf(runs).map((paragraph, at) => {
+    const note = notes[at] ?? "";
+    return note === "" ? paragraph : [noteNode(note, "restyled"), ...paragraph];
+  });
   const starts = runs.filter(
     ({ change }, at) => change !== null && (runs[at - 1]?.change ?? null) === null,
   );
   return {
-    items: pair.after.map(({ block, boxes: around }, at) => ({
-      node: block.type === "horizontal_rule" ? block : { ...block, content: paragraphs[at] ?? [] },
-      boxes: around,
-    })),
-    places: starts.length + (note === "" ? 0 : 1),
-    hasRestyled: note !== "" || runs.some(({ change }) => change === "restyled"),
+    items: pair.after.flatMap(({ block, boxes }, at) => {
+      const content = paragraphs[at] ?? [];
+      // 장면 전환에는 글을 넣을 데가 없어 설명을 앞에 둔다.
+      const nodes: ComparedNode[] =
+        block.type === "horizontal_rule" ? [...content, block] : [{ ...block, content }];
+      return nodes.map((node) => ({ node, boxes }));
+    }),
+    places: starts.length + noted,
+    hasRestyled: noted > 0 || runs.some(({ change }) => change === "restyled"),
   };
 }
 
@@ -334,20 +351,59 @@ const boxLabel = ({ boxes }: Leaf): string =>
   boxes.flatMap(({ type }) => (type === "list_item" ? [] : [BOX_LABELS[type]])).join(" 안 ") ||
   "본문";
 
-/** 블록의 종류와 속성에서 바뀐 것. 같으면 비어 있다. */
-function noteOfBlock(pair: Pair, boxes: BoxPairs): string {
-  const [[before], [after]] = [pair.before, pair.after];
-  const notes = [blockLabel, boxLabel].flatMap((labelOf) => {
+const ALIGN_LABELS: Record<Align | "auto", string> = {
+  auto: "읽는 앱에 맡기기",
+  left: "왼쪽",
+  center: "가운데",
+  right: "오른쪽",
+  justify: "양쪽",
+};
+
+const alignLabel = ({ block }: Leaf): string =>
+  block.type === "paragraph" || block.type === "heading"
+    ? `정렬 ${ALIGN_LABELS[block.attrs?.align ?? "auto"]}`
+    : "";
+
+/** 번호 목록의 시작 번호가 바뀐 것. 목록마다 처음 맞은 글에 한 번만 적는다. */
+function startNotes(pair: Pair, boxes: BoxPairs): string[] {
+  return pair.before[0].boxes.flatMap((box) => {
+    const paired = boxes.get(box);
+    const [old, now] = [box.attrs?.start, paired?.now.attrs?.start];
+    return paired?.from === pair && old !== now ? [`시작 번호 ${old} → ${now}`] : [];
+  });
+}
+
+const GROUP_LABELS: Record<Box["type"], string> = {
+  blockquote: "인용",
+  ordered_list: "목록",
+  bullet_list: "목록",
+  list_item: "항목",
+};
+
+/** 앞의 글과 함께 감싼 것이 둘로 나뉘거나 하나로 합쳐진 것. 감싼 종류가 바뀐 글은 그 설명이 알린다. */
+function regroupNotes(last: Pair | undefined, { before, after }: Pair): string[] {
+  const [lastOld, lastNow] = [last?.before.at(-1)?.boxes ?? [], last?.after.at(-1)?.boxes ?? []];
+  const [old, now] = [before[0].boxes, after[0].boxes];
+  const [wereShared, areShared] = [sharedDepth(lastOld, old), sharedDepth(lastNow, now)];
+  const depth = Math.min(wereShared, areShared);
+  const types = new Set([lastOld, lastNow, old, now].map((boxes) => boxes[depth]?.type));
+  const [type] = types;
+  return wereShared === areShared || types.size > 1 || type === undefined
+    ? []
+    : [`${GROUP_LABELS[type]} ${wereShared > areShared ? "나눔" : "합침"}`];
+}
+
+function sharedDepth(one: readonly Box[], other: readonly Box[]): number {
+  const split = one.findIndex((box, depth) => box !== other[depth]);
+  return split === -1 ? one.length : split;
+}
+
+/** 블록의 종류와 속성에서 바뀐 것. */
+function blockNotes(before: Leaf, after: Leaf): string[] {
+  const notes = [blockLabel, boxLabel, alignLabel].flatMap((labelOf) => {
     const [old, now] = [labelOf(before), labelOf(after)];
     return old === now ? [] : [`${old} → ${now}`];
   });
-  for (const box of before.boxes) {
-    const paired = boxes.get(box);
-    const [old, now] = [box.attrs?.start, paired?.now.attrs?.start];
-    if (paired?.from === pair && old !== now) {
-      notes.push(`시작 번호 ${old} → ${now}`);
-    }
-  }
   if (
     before.block.type === "image" &&
     after.block.type === "image" &&
@@ -355,5 +411,5 @@ function noteOfBlock(pair: Pair, boxes: BoxPairs): string {
   ) {
     notes.push("이미지 설명 바뀜");
   }
-  return notes.join(" · ");
+  return notes;
 }

@@ -23,6 +23,7 @@ const SIMILAR = 0.4;
 const CONTAINED = 0.6;
 /** 한 문단을 나눈 수의 상한. 사이의 빈 문단도 센다. */
 const MAX_PARTS = 15;
+const SPACES = /\s+/u;
 
 export function align(before: readonly Leaf[], after: readonly Leaf[]): Step[] {
   return stretchesOf(before, after).flatMap((stretch) =>
@@ -34,7 +35,9 @@ export function align(before: readonly Leaf[], after: readonly Leaf[]): Step[] {
             after: [itemAt(stretch.after, at)],
           }),
         )
-      : removedFirst(alignGap(stretch.before, stretch.after)),
+      : removedFirst(
+          sectionsOf(stretch.before, stretch.after).flatMap(([old, now]) => alignGap(old, now)),
+        ),
   );
 }
 
@@ -96,6 +99,87 @@ function dissolveWeak(stretches: readonly Stretch[]): Stretch[] {
 
 const isWeak = ({ isSame, before }: Stretch): boolean =>
   isSame && before.reduce((total, { size }) => total + size, 0) < WEAK_SIZE;
+
+type Section = [before: readonly Leaf[], after: readonly Leaf[]];
+
+/** 한 표로 보기에 큰 사이를 닻에서 자른다. 자른 것의 칸을 모두 더해도 한 표만큼이다. */
+function sectionsOf(before: readonly Leaf[], after: readonly Leaf[]): Section[] {
+  if (before.length * after.length <= MAX_CELLS) {
+    return [[before, after]];
+  }
+  const share = MAX_CELLS / (before.length + after.length);
+  const sections: Section[] = [];
+  let [top, left] = [0, 0];
+  let [row, column] = [0, 0];
+  for (const [nextRow, nextColumn] of [
+    ...anchorsOf(before, after),
+    [before.length, after.length],
+  ] as const) {
+    const [height, width] = [nextRow - top, nextColumn - left];
+    if (height * width > share * (height + width) && (row > top || column > left)) {
+      sections.push([before.slice(top, row), after.slice(left, column)]);
+      [top, left] = [row, column];
+    }
+    [row, column] = [nextRow, nextColumn];
+  }
+  return [...sections, [before.slice(top), after.slice(left)]];
+}
+
+type Anchor = readonly [row: number, column: number];
+
+/** 두 글에서 저마다 한 문단에만 있는 낱말을 함께 가진 비슷한 문단들. 서로 엇갈리지 않는다. */
+function anchorsOf(before: readonly Leaf[], after: readonly Leaf[]): Anchor[] {
+  const columns = homesOf(after);
+  const found = new Map<number, number>();
+  for (const [word, row] of homesOf(before)) {
+    const column = columns.get(word) ?? null;
+    if (row !== null && column !== null && column < (found.get(row) ?? Number.POSITIVE_INFINITY)) {
+      const [old, now] = [itemAt(before, row), itemAt(after, column)];
+      if (isSimilar(commonSize(old, now), old.size, now.size)) {
+        found.set(row, column);
+      }
+    }
+  }
+  return longestRising([...found].sort(([one], [other]) => one - other));
+}
+
+/** 낱말마다 그것이 든 문단의 자리. 여러 문단에 있으면 `null` 이다. */
+function homesOf(leaves: readonly Leaf[]): Map<string, number | null> {
+  const homes = new Map<string, number | null>();
+  for (const [at, { key }] of leaves.entries()) {
+    for (const word of new Set(key.split(SPACES))) {
+      homes.set(word, homes.has(word) ? null : at);
+    }
+  }
+  return homes;
+}
+
+/** 열도 차례로 커지는 가장 긴 줄. */
+function longestRising(anchors: readonly Anchor[]): Anchor[] {
+  interface Link {
+    anchor: Anchor;
+    previous: Link | undefined;
+  }
+  /** 길이마다 가장 작은 열로 끝나는 줄. */
+  const ends: Link[] = [];
+  for (const anchor of anchors) {
+    let [low, high] = [0, ends.length];
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2);
+      if (itemAt(ends, middle).anchor[1] < anchor[1]) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    ends[low] = { anchor, previous: ends[low - 1] };
+  }
+  const line: Anchor[] = [];
+  for (let link = ends.at(-1); link !== undefined; link = link.previous) {
+    line.push(link.anchor);
+  }
+  return line.reverse();
+}
 
 /** 같은 글이 가장 많이 남는 짝을 찾는다. 짝은 서로 엇갈리지 않는다. */
 function alignGap(before: readonly Leaf[], after: readonly Leaf[]): Step[] {
@@ -209,9 +293,22 @@ function matches(one: Leaf, many: readonly Leaf[], at: number): Match[] {
   }
   const shared = commonSize(one, first);
   const whole = isSimilar(shared, one.size, first.size) ? [{ parts: 1, gain: shared }] : [];
-  return shared > 0 && shared >= CONTAINED * first.size
+  return shared > 0 &&
+    shared >= CONTAINED * first.size &&
+    hasRoomForNext(one.size - shared, many, at)
     ? [...whole, ...splits(one, many.slice(at, at + MAX_PARTS))]
     : whole;
+}
+
+/** 나눈 것이라면 다음 조각이 `left` 안에 든다. 거의 모든 짝이 여기서 걸러져 조각을 세지 않아도 된다. */
+function hasRoomForNext(left: number, many: readonly Leaf[], at: number): boolean {
+  for (let next = at + 1; next < at + MAX_PARTS; next += 1) {
+    const size = many[next]?.size ?? Number.POSITIVE_INFINITY;
+    if (size > 0) {
+      return CONTAINED * size <= left;
+    }
+  }
+  return false;
 }
 
 /** `one` 을 나눈 글이 `parts` 의 앞에서부터 둘 이상인 경우. 사이의 빈 문단은 건너뛴다. */

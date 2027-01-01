@@ -15,7 +15,7 @@ export const compareAside = (
     });
     worker.addEventListener("error", () => {
       worker.terminate();
-      reject(new Error("비교하지 못했다"));
+      reject(new Error("견주지 못했다"));
     });
     signal.addEventListener("abort", () => worker.terminate());
     worker.postMessage([before, after]);

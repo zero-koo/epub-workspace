@@ -24,12 +24,15 @@ const LETTERS = /[\p{L}\p{N}]/gu;
 /** 띄어쓰기, 줄바꿈, 문단이 갈린 자리. */
 const SPACE = /^(?:\s+|\0.*)$/u;
 const PARAGRAPH = "\0paragraph";
+const FOOTNOTE = "\0footnote ";
 
 const MARK_LABELS: Record<Mark["type"], string> = {
   bold: "굵게",
   italic: "기울임",
   underline: "밑줄",
   strikethrough: "취소선",
+  superscript: "위첨자",
+  subscript: "아래첨자",
   ruby: "루비",
   link: "링크",
   footnote: "각주",
@@ -62,26 +65,76 @@ export function compareWords(
       runs.push(...restyled(token, itemAt(now, from + at)));
     }
   };
-  const put = (change: ChangeKind, tokens: readonly Token[]) =>
-    runs.push(
-      ...tokens.flatMap(({ pieces }) => pieces.map((inline) => ({ change, inline, note: "" }))),
-    );
+  const put = (change: ChangeKind, tokens: readonly Token[]) => {
+    for (const { pieces } of tokens) {
+      runs.push(...pieces.map((inline) => ({ change, inline, note: "" })));
+    }
+  };
   let [left, right] = [0, 0];
   for (const { before: lost, after: gained } of hunksOf(old, now)) {
     keep(old.slice(left, lost[0]), right);
-    put("removed", old.slice(...lost));
-    put("added", now.slice(...gained));
+    const [gone, come] = [old.slice(...lost), now.slice(...gained)];
+    if (withoutFootnotes(gone) === withoutFootnotes(come)) {
+      runs.push(...footnotesOnly(gone, come));
+    } else {
+      put("removed", gone);
+      put("added", come);
+    }
     [left, right] = [lost[1], gained[1]];
   }
   keep(old.slice(left), right);
-  return joinRuns(runs);
+  return joinRuns(keepRubiesWhole(runs));
+}
+
+const isFootnote = (token: Token | undefined): boolean => token?.key.startsWith(FOOTNOTE) === true;
+const withoutFootnotes = (tokens: readonly Token[]): string =>
+  tokens
+    .filter((token) => !isFootnote(token))
+    .map(({ key }) => key)
+    .join("");
+
+/** 각주를 낱말 가운데에 달거나 빼면 낱말이 갈린다. 글은 같으므로 글자마다 맞추고 각주만 바뀐 것으로 적는다. */
+function footnotesOnly(before: readonly Token[], after: readonly Token[]): Run[] {
+  const [old, now] = [before.flatMap(lettersOf), after.flatMap(lettersOf)];
+  const runs: Run[] = [];
+  const put = (change: ChangeKind, { pieces }: Token) =>
+    runs.push(...pieces.map((inline) => ({ change, inline, note: "" })));
+  let [left, right] = [0, 0];
+  while (left < old.length || right < now.length) {
+    const [lost, gained] = [old[left], now[right]];
+    if (lost !== undefined && lost.key === gained?.key) {
+      runs.push(...restyled(lost, gained));
+      left += 1;
+      right += 1;
+    } else if (lost !== undefined && isFootnote(lost)) {
+      put("removed", lost);
+      left += 1;
+    } else {
+      put("added", itemAt(now, right));
+      right += 1;
+    }
+  }
+  return runs;
+}
+
+function lettersOf(token: Token): Token[] {
+  return token.size === 0 || isFootnote(token)
+    ? [token]
+    : token.pieces.flatMap((piece) =>
+        piece.type === "text"
+          ? [...piece.text].map((text) => ({ key: text, pieces: [{ ...piece, text }], size: 1 }))
+          : [],
+      );
 }
 
 function tokensOf(paragraphs: readonly (readonly Inline[])[]): Token[] {
   const tokens: Token[] = [];
   let words: TextInline[] = [];
   const cut = () => {
-    tokens.push(...wordsIn(words));
+    // 낱말이 아주 많으면 `push(...)` 의 인자가 넘친다.
+    for (const word of wordsIn(words)) {
+      tokens.push(word);
+    }
     words = [];
   };
   for (const [at, inlines] of paragraphs.entries()) {
@@ -98,7 +151,7 @@ function tokensOf(paragraphs: readonly (readonly Inline[])[]): Token[] {
         words.push(inline);
       } else {
         cut();
-        tokens.push({ key: `\0${footnote}`, pieces: [inline], size: inline.text.length });
+        tokens.push({ key: `${FOOTNOTE}${footnote}`, pieces: [inline], size: inline.text.length });
       }
     }
   }
@@ -301,6 +354,34 @@ function markNote(before: readonly Mark[] = [], after: readonly Mark[] = []): st
       return [`${MARK_LABELS[type]} ${now === undefined ? "뺌" : "바뀜"}`];
     })
     .join(" · ");
+}
+
+const rubyOf = ({ inline }: Run): string | undefined =>
+  inline.type === "text"
+    ? inline.marks?.find((mark) => mark.type === "ruby")?.attrs.reading
+    : undefined;
+
+/** 루비의 일부만 서식이 바뀌어도 루비 전체를 표시한다. 표시가 루비를 가르면 읽기가 두 번 보인다. */
+function keepRubiesWhole(runs: readonly Run[]): Run[] {
+  const kept = [...runs];
+  const spread = (at: number, from: number) => {
+    const [run, next] = [kept[at], kept[from]];
+    if (
+      run?.change === null &&
+      next?.change === "restyled" &&
+      rubyOf(run) !== undefined &&
+      rubyOf(run) === rubyOf(next)
+    ) {
+      kept[at] = { ...run, change: next.change, note: next.note };
+    }
+  };
+  for (let at = 1; at < kept.length; at += 1) {
+    spread(at, at - 1);
+  }
+  for (let at = kept.length - 2; at >= 0; at -= 1) {
+    spread(at, at + 1);
+  }
+  return kept;
 }
 
 /** 이어진 같은 모양의 글을 한 조각으로 잇는다. */

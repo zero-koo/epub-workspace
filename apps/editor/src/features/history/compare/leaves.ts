@@ -59,8 +59,12 @@ function leafOf(block: Leaf["block"], boxes: readonly Box[]): Leaf {
       size: IMAGE_SIZE,
     };
   }
-  const key = (block.content ?? []).map(inlineKey).join("");
-  const grams = gramsOf(key);
+  const inlines = block.content ?? [];
+  const key = inlines.map(inlineKey).join("");
+  // 각주의 이름은 본문보다 길 수 있어 비슷한지 잴 때는 뺀다.
+  const grams = gramsOf(
+    inlines.map((inline) => (footnoteOf(inline) === undefined ? inlineKey(inline) : "")).join(""),
+  );
   return {
     block,
     boxes,
@@ -85,8 +89,8 @@ function inlineKey(inline: Inline): string {
 }
 
 /** 글자와 숫자만 본다. 「……」처럼 부호뿐인 글은 부호를 본다. */
-function gramsOf(key: string): Map<string, number> {
-  const words = key.replace(NOT_WORD, "") || key.replace(/\s+/gu, "");
+function gramsOf(text: string): Map<string, number> {
+  const words = text.replace(NOT_WORD, "") || text.replace(/\s+/gu, "");
   const grams = new Map<string, number>();
   if (words !== "") {
     const framed = `^${words}$`;

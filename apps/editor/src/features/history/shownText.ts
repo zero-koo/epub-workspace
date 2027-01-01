@@ -56,6 +56,7 @@ export function useShownText(
           return { kind: "ready", doc, changes: null };
         }
         const [before, after] = await Promise.all([load(selected), load(now)]);
+        leaving.signal.throwIfAborted();
         bodies.current = new Map([
           [selected._id, before],
           [now._id, after],

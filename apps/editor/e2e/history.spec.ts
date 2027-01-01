@@ -553,6 +553,19 @@ test("25만 자 챕터를 모두 고쳤어도 견주는 동안 창이 멈추지 
   expect(freeze).toBeLessThan(1000);
 });
 
+test("25만 자가 한 문단이어도 견주고 복원할 수 있다", async ({ page, author }) => {
+  const long = "비가 그친 골목에 가로등이 켜졌다. ".repeat(12_400);
+  const { projectId, chapterId } = await seedVersions(author);
+  await save(author, chapterId, paragraphs(long));
+  await save(author, chapterId, paragraphs(`${long}끝.`));
+  await openChapter(page, projectId, chapterId);
+  await openHistory(page);
+  await compareWithNow(page);
+  await expect(countOf(page)).toHaveText("1곳", { timeout: 30_000 });
+  await expect(oldTextOf(page).locator("ins")).toHaveText("끝.");
+  await expect(buttonOf(page, "현재로 복원")).toBeEnabled();
+});
+
 test("두 창이 두 화면색과 폭 세 가지에서 접근성 위반이 없고 가로로 밀리지 않는다", async ({
   page,
   author,
