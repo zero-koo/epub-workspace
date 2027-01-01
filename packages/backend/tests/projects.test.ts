@@ -86,6 +86,13 @@ const addAsset = async (t: Backend, projectId: Id<"projects">, kind: Doc<"assets
     });
   });
 
+async function setUp() {
+  const { t, author } = await twoAuthors();
+  const projectId = await author.as.mutation(api.projects.create, draft);
+  vi.setSystemTime(NOW + 1000);
+  return { t, author, projectId };
+}
+
 describe("projects.create", () => {
   it("활성 프로젝트와 projectRevisions 행 하나를 만든다", async () => {
     const { t, author } = await twoAuthors();
@@ -176,13 +183,6 @@ describe("projects.save", () => {
     contributors: [{ name: "가나", role: "ill" }],
   };
 
-  const setUp = async () => {
-    const { t, author, ...others } = await twoAuthors();
-    const projectId = await author.as.mutation(api.projects.create, draft);
-    vi.setSystemTime(NOW + 1000);
-    return { t, author, projectId, ...others };
-  };
-
   it.each([{ title: "고친 제목" }, { language: "ja" }, { metadata }])(
     "%o 를 고치면 그것만 바뀌고 projectVersion 이 1 오른다",
     async (edit) => {
@@ -268,6 +268,79 @@ describe("projects.save", () => {
       expect(await read()).toEqual(before);
     },
   );
+});
+
+describe("표지의 색", () => {
+  async function withCover() {
+    const world = await setUp();
+    const { t, author, projectId } = world;
+    const read = async () => await author.as.query(api.projects.get, { projectId });
+    const addCover = async () => await addAsset(t, projectId, "cover");
+    return { ...world, read, addCover };
+  }
+
+  it("표지와 함께 적히고, 표지를 바꾸거나 빼면 앞 표지의 색이 남지 않는다", async () => {
+    const { author, projectId, read, addCover } = await withCover();
+    const [first, second] = [await addCover(), await addCover()];
+    const save = async (edit: object) =>
+      await author.as.mutation(api.projects.save, { projectId, ...edit });
+
+    await save({ coverAssetId: first, coverColor: "teal" });
+    expect(await read()).toMatchObject({ coverAssetId: first, coverColor: "teal" });
+    await save({ title: "고친 제목" });
+    await save({ coverAssetId: first });
+    expect(await read()).toMatchObject({ title: "고친 제목", coverColor: "teal" });
+
+    await save({ coverAssetId: second });
+    expect(await read()).toMatchObject({ coverAssetId: second });
+    expect(await read()).not.toHaveProperty("coverColor");
+
+    await save({ coverAssetId: first, coverColor: "rose" });
+    await save({ coverAssetId: null, coverColor: "blue" });
+    expect(await read()).not.toHaveProperty("coverAssetId");
+    expect(await read()).not.toHaveProperty("coverColor");
+  });
+
+  it("색이 없던 표지에 나중에 적어도 projectVersion 이 오르지 않고, 적힌 색은 바뀌지 않는다", async () => {
+    const { t, author, projectId, read, addCover } = await withCover();
+    const coverAssetId = await addCover();
+    await author.as.mutation(api.projects.save, { projectId, coverAssetId });
+    const before = await revisionsOf(t, projectId);
+
+    for (const coverColor of ["moss", "plum"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: 두 기기가 차례로 적는다
+      await author.as.mutation(api.projects.colorCover, { projectId, coverAssetId, coverColor });
+    }
+
+    expect(await read()).toMatchObject({ coverAssetId, coverColor: "moss" });
+    expect(await revisionsOf(t, projectId)).toEqual(before);
+  });
+
+  it("계산하는 사이에 표지가 바뀌었으면 앞 표지의 색을 적지 않는다", async () => {
+    const { author, projectId, read, addCover } = await withCover();
+    const [old, current] = [await addCover(), await addCover()];
+    await author.as.mutation(api.projects.save, { projectId, coverAssetId: current });
+
+    await author.as.mutation(api.projects.colorCover, {
+      ...{ projectId, coverAssetId: old, coverColor: "moss" },
+    });
+
+    expect(await read()).not.toHaveProperty("coverColor");
+  });
+
+  it("정해진 이름이 아니면 거절한다", async () => {
+    const { author, projectId, read, addCover } = await withCover();
+    const coverAssetId = await addCover();
+    const coverColor = "#ff0000" as "rose";
+
+    await expect(
+      author.as.mutation(api.projects.save, { projectId, coverAssetId, coverColor }),
+    ).rejects.toMatchObject({ data: { code: "invalid-arguments" } });
+    await expect(
+      author.as.mutation(api.projects.colorCover, { projectId, coverAssetId, coverColor }),
+    ).rejects.toMatchObject({ data: { code: "invalid-arguments" } });
+    expect(await read()).not.toHaveProperty("coverAssetId");
+  });
 });
 
 describe("글자 상한", () => {

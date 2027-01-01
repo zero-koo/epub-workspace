@@ -204,7 +204,7 @@ const Row = memo(function PlaceRow({
       )}
       <button
         aria-current={isCurrent || undefined}
-        className={`${ROW} min-h-8 min-w-0 flex-1 px-2 py-1 text-left aria-[current=true]:bg-selected ${isReplacing ? "pl-1" : ""}`}
+        className={`${ROW} min-h-8 min-w-0 flex-1 px-2 py-1 text-left aria-[current=true]:bg-selected aria-[current=true]:text-book ${isReplacing ? "pl-1" : ""}`}
         onClick={() => onGo(index)}
         type="button"
       >
@@ -272,7 +272,7 @@ export function Titles({ projectId, chapters, isReplacing }: TitlesProps) {
           <li key={_id}>
             <Link
               aria-current={_id === openId ? "page" : undefined}
-              className={`${ROW} flex min-h-8 items-center px-2 py-1 aria-[current=page]:bg-selected aria-[current=page]:font-semibold`}
+              className={`${ROW} flex min-h-8 items-center px-2 py-1 aria-[current=page]:bg-selected aria-[current=page]:font-semibold aria-[current=page]:text-book`}
               params={{ projectId, chapterId: _id }}
               to="/books/$projectId/chapters/$chapterId"
             >
