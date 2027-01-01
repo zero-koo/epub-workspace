@@ -219,7 +219,8 @@ test("무채색 표지는 먹색이고, 열 수 없는 표지는 표지가 없�
   await seedCover(author, gray.projectId, GRAY);
   await page.goto(gray.address);
   await expect(root(page)).toHaveAttribute("data-book-color", "ink");
-  expect(await stored(author, gray.projectId)).toBe("ink");
+  // 읽은 색은 적히기 전에 칠해진다.
+  await expect.poll(async () => await stored(author, gray.projectId)).toBe("ink");
 
   const broken = await seedChapter(author, "깨진 표지");
   // 서버가 보는 형식과 크기는 멀쩡하고, 브라우저가 보는 머리말의 검사값(29번째 바이트부터)이 틀리다.
