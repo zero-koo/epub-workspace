@@ -372,6 +372,203 @@ test("이전 기록이 없으면 그렇게 적는다", async ({ page, author }) 
   await expect(buttonOf(page, "현재로 복원")).toBeDisabled();
 });
 
+const switchOf = (page: Page): Locator =>
+  page.getByRole("switch", { name: "지금 글과 달라진 곳 보기" });
+/** 본문을 받는 동안에는 본문 자리에도 상태가 있다. */
+const countOf = (page: Page): Locator => windowOf(page).getByRole("status").last();
+async function compareWithNow(page: Page) {
+  await switchOf(page).press("Enter");
+  await expect(switchOf(page)).toBeChecked();
+}
+
+/** 오너가 확인한 시안의 글. */
+const DRAFT = paragraphs(
+  "비가 그친 골목에 가로등이 모두 켜졌다.",
+  "서윤은 우산을 접고 오래된 문 앞에 섰다. 문패는 떨어지고 없었다.",
+  "“늦었네, 서윤아.”",
+  "문 너머에서 들려온 목소리는 그대로였다.",
+);
+const REVISED = paragraphs(
+  "비가 그친 골목에 가로등이 하나씩 켜졌다.",
+  "서윤은 우산을 접고 오래된 문 앞에 섰다. 문패의 글자는 반쯤 지워져 있었지만, 손끝으로 더듬으면 아직 읽을 수 있었다.",
+  "“늦었네, 서윤아.”",
+  "문 너머에서 들려온 목소리는 칠 년 전 그대로였다.",
+);
+
+test("스위치를 켜면 지금 글과 다른 곳과 그 수가 보이고, 기록을 바꿔도 켜져 있으며, 그 글로 되돌린다", async ({
+  page,
+  author,
+}) => {
+  const { projectId, chapterId } = await seedVersions(author);
+  await save(author, chapterId, DRAFT, { memo: "퇴고 전" });
+  await save(author, chapterId, REVISED);
+  await save(author, chapterId, REVISED, { memo: "퇴고 뒤" });
+  await openChapter(page, projectId, chapterId);
+  await openHistory(page);
+  await optionsOf(page).nth(2).dispatchEvent("click");
+  await expect(oldTextOf(page)).toContainText("모두 켜졌다");
+  await expect(oldTextOf(page).locator("del, ins")).toHaveCount(0);
+
+  await compareWithNow(page);
+  await expect(countOf(page)).toHaveText("3곳");
+  await expect(oldTextOf(page).locator("del")).toHaveText(["모두", "문패는 떨어지고 없었다"]);
+  await expect(oldTextOf(page).locator("ins")).toHaveText([
+    "하나씩",
+    "문패의 글자는 반쯤 지워져 있었지만, 손끝으로 더듬으면 아직 읽을 수 있었다",
+    "칠 년 전 ",
+  ]);
+  await expect(windowOf(page)).toContainText("빨간 줄 그때 있던 글");
+  await expect(windowOf(page)).toContainText("초록 지금 새로 생긴 글");
+  // 색을 못 보아도 줄로 구별한다.
+  await expect(oldTextOf(page).locator("del").first()).toHaveCSS(
+    "text-decoration-line",
+    "line-through",
+  );
+  await expect(oldTextOf(page).locator("ins").first()).toHaveCSS(
+    "text-decoration-line",
+    "underline",
+  );
+  // `<del>` 과 `<ins>` 를 읽지 않는 화면 낭독기도 앞뒤의 말로 구별한다.
+  await expect(oldTextOf(page)).toMatchAriaSnapshot(`
+    - paragraph:
+      - text: 비가 그친 골목에 가로등이
+      - deletion: "그때 글: 모두 그때 글 끝."
+      - insertion: "지금 새 글: 하나씩 지금 새 글 끝."
+      - text: 켜졌다.
+  `);
+
+  // 글이 지금과 같은 기록
+  await listOf(page).press("ArrowUp");
+  await expect(countOf(page)).toHaveText("지금 글과 다른 곳이 없습니다.");
+  await expect(oldTextOf(page).locator("del, ins")).toHaveCount(0);
+  await expect(oldTextOf(page)).toContainText("칠 년 전");
+  await listOf(page).press("ArrowUp");
+  await expect(countOf(page)).toHaveText("지금 글입니다. 앞의 기록을 고르면 달라진 곳이 보입니다.");
+  await expect(buttonOf(page, "현재로 복원")).toBeDisabled();
+  await expect(switchOf(page)).toBeChecked();
+
+  // 비어 있던 첫 기록
+  await listOf(page).press("End");
+  await expect(countOf(page)).toHaveText("1곳");
+  await listOf(page).press("ArrowUp");
+  await expect(countOf(page)).toHaveText("3곳");
+  await pressButton(page, "현재로 복원");
+  await expect(manuscriptOf(page).locator("p")).toHaveText([
+    "비가 그친 골목에 가로등이 모두 켜졌다.",
+    "서윤은 우산을 접고 오래된 문 앞에 섰다. 문패는 떨어지고 없었다.",
+    "“늦었네, 서윤아.”",
+    "문 너머에서 들려온 목소리는 그대로였다.",
+  ]);
+});
+
+test("서식, 이미지, 각주만 바뀐 곳도 보이고, 지워진 이미지는 자리에 적는다", async ({
+  page,
+  author,
+  stack,
+}) => {
+  const { projectId, chapterId } = await seedVersions(author);
+  const [gone, kept] = await Promise.all([
+    seedImage(author, projectId),
+    seedImage(author, projectId),
+  ]);
+  const written = (src: string, isBold: boolean, footnote: string): ChapterDoc => ({
+    type: "doc",
+    content: [
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "그는 " },
+          { type: "text", text: "오래된", ...(isBold ? { marks: [{ type: "bold" }] } : {}) },
+          { type: "text", text: " 문을 열었다." },
+          { type: "text", text: "1", marks: [{ type: "footnote", attrs: { id: "n" } }] },
+        ],
+      },
+      { type: "image", attrs: { src, alt: "문" }, content: [{ type: "text", text: "낡은 문" }] },
+      {
+        type: "footnote_block",
+        attrs: { id: "n" },
+        content: [{ type: "paragraph", content: [{ type: "text", text: footnote }] }],
+      },
+    ],
+  });
+  await save(author, chapterId, written(gone, false, "북쪽 문이다."));
+  await save(author, chapterId, written(kept, true, "남쪽 문이다."));
+  await patch(stack, "assets", gone, { orphanedAt: Date.now() - 31 * DAY });
+  await adminOf(stack).function(internal.cleanup.orphans.run, undefined, {});
+
+  await openChapter(page, projectId, chapterId);
+  await openHistory(page);
+  await compareWithNow(page);
+  await expect(countOf(page)).toHaveText("3곳");
+  await expect(oldTextOf(page).locator(".restyled")).toHaveText("오래된굵게 넣음");
+  await expect(windowOf(page)).toContainText("점선 서식이 바뀐 글");
+  await expect(oldTextOf(page).locator("del").first()).toContainText("뺀 이미지지워진 이미지");
+  await expect(oldTextOf(page).locator("ins").first()).toContainText("새 이미지");
+  await expect(oldTextOf(page).locator("ins").getByRole("img", { name: "문" })).toHaveJSProperty(
+    "naturalWidth",
+    7,
+  );
+  await expect(oldTextOf(page).locator("aside")).toHaveText("북쪽남쪽 문이다.");
+  await atEachWidth(page, async () => await expectAccessible(page));
+});
+
+/** 화면이 멈춘 가장 긴 시간. 견주는 동안과 다 그린 뒤까지 잰다. */
+async function longestFreeze(page: Page, act: () => Promise<void>): Promise<number> {
+  await page.evaluate(() => {
+    const seen = { last: performance.now(), longest: 0 };
+    Object.assign(globalThis, { seen });
+    const beat = () => {
+      const now = performance.now();
+      seen.longest = Math.max(seen.longest, now - seen.last);
+      seen.last = now;
+      setTimeout(beat);
+    };
+    beat();
+  });
+  await act();
+  return await page.evaluate(
+    () => (globalThis as unknown as { seen: { longest: number } }).seen.longest,
+  );
+}
+
+test("25만 자 챕터를 모두 고쳤어도 견주는 동안 창이 멈추지 않는다", async ({ page, author }) => {
+  test.setTimeout(90_000);
+  const sentence = "비가 그친 골목에 가로등이 하나씩 켜졌다. ";
+  const [first = "", ...rest] = Array.from(
+    { length: 4700 },
+    (_, at) => `${sentence.repeat(2)}${at}`,
+  );
+  const change = (line: string) => line.replaceAll("가로등", "네온등");
+  const { projectId, chapterId } = await seedVersions(author);
+  await save(author, chapterId, paragraphs(first, ...rest));
+  await save(author, chapterId, paragraphs(change(first), ...rest.map(change)));
+  await openChapter(page, projectId, chapterId);
+  await openHistory(page);
+  await expect(oldTextOf(page)).toContainText("4699");
+  const freeze = await longestFreeze(page, async () => {
+    await compareWithNow(page);
+    await expect(countOf(page)).toHaveText("9,400곳", { timeout: 30_000 });
+    await expect(oldTextOf(page).locator("ins").last()).toHaveText("네온등이");
+  });
+  expect(freeze).toBeLessThan(1000);
+});
+
+test("18만 자가 한 문단이어도 견주고 복원할 수 있다", async ({ page, author }) => {
+  test.setTimeout(90_000);
+  const long = "비가 그친 골목에 가로등이 켜졌다. ".repeat(9000);
+  const { projectId, chapterId } = await seedVersions(author);
+  await save(author, chapterId, paragraphs(long));
+  await save(author, chapterId, paragraphs(`${long}끝.`));
+  await page.goto(`/books/${projectId}/chapters/${chapterId}`);
+  // 이만큼 긴 문단은 편집기가 여는 데만 몇 초가 걸린다.
+  await expect(manuscriptOf(page)).toBeVisible({ timeout: 30_000 });
+  await openHistory(page);
+  await compareWithNow(page);
+  await expect(countOf(page)).toHaveText("1곳", { timeout: 30_000 });
+  await expect(oldTextOf(page).locator("ins")).toHaveText("끝.");
+  await expect(buttonOf(page, "현재로 복원")).toBeEnabled();
+});
+
 test("두 창이 두 화면색과 폭 세 가지에서 접근성 위반이 없고 가로로 밀리지 않는다", async ({
   page,
   author,
@@ -401,6 +598,11 @@ test("두 창이 두 화면색과 폭 세 가지에서 접근성 위반이 없�
       }),
     ).toEqual([true, 0]);
   };
+  await atEachWidth(page, look);
+  await compareWithNow(page);
+  await expect(countOf(page)).toHaveText("1곳");
+  await expect(buttonOf(page, "현재로 복원")).toBeEnabled();
+  await expect(buttonOf(page, "현재로 복원")).toHaveCSS("opacity", "1");
   await atEachWidth(page, look);
   await buttonOf(page, "기록 남기기…").press("Enter");
   await expect(page.getByRole("dialog", { name: "기록 남기기" })).toBeVisible();
