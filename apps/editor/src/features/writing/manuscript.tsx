@@ -131,7 +131,7 @@ function useSplitting(projectId: Id<"projects">, chapter: OpenChapter, title: st
     const outcome = await splitAtCursor(convex, chapter, title);
     if (outcome.kind === "failed") {
       setFailure(outcome.message);
-      editor.commands.focus();
+      editor.view.focus();
       return;
     }
     await navigate({
@@ -147,7 +147,7 @@ function useSplitting(projectId: Id<"projects">, chapter: OpenChapter, title: st
   };
   const dismiss = () => {
     setFailure(null);
-    editor.commands.focus();
+    editor.view.focus();
   };
   return { failure, dismiss, split: () => void split() };
 }
