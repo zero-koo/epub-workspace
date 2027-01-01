@@ -5,7 +5,7 @@ import { Transform } from "@tiptap/pm/transform";
 import { array, assert, constantFrom, property, record, subarray } from "fast-check";
 import { describe, expect, it } from "vitest";
 import { open, saved, type } from "../formatting/testEditor.js";
-import { blocksIn, contextOf, keysOf, type Place, placesIn, queryFrom } from "./places.js";
+import { blocksIn, contextOf, type Place, placesIn, queryFrom } from "./places.js";
 import { effectOf, replaceInEditor, replacePlaces } from "./replace.js";
 
 type Mark = NonNullable<JSONContent["marks"]>[number];
@@ -218,19 +218,7 @@ function flat({ state }: Editor): string {
   return whole.padEnd(state.doc.content.size, "|");
 }
 
-describe("자리의 이름과 앞뒤의 글", () => {
-  it("다른 데를 고쳐 자리가 밀려도 이름이 같고, 앞뒤가 같은 자리는 차례로 가린다", () => {
-    const editor = open(
-      paragraph(text("서윤아")),
-      paragraph(text("서윤아")),
-      paragraph(text("서윤이")),
-    );
-    const before = keysOf(placesOf(editor, "서윤"));
-    expect(new Set(before).size).toBe(3);
-    editor.commands.insertContentAt(0, { type: "paragraph", content: [text("새 문단")] });
-    expect(keysOf(placesOf(editor, "서윤"))).toEqual(before);
-  });
-
+describe("자리의 앞뒤의 글", () => {
   it("줄바꿈은 빈칸으로, 풀어 쓴 한글은 모아서 보인다", () => {
     const editor = open(
       paragraph(text("앞".normalize("NFD")), { type: "hard_break" }, text("서윤은 뒤")),

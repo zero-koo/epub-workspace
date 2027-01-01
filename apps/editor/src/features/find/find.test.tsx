@@ -23,6 +23,7 @@ import { Find } from "./index.js";
 const server = vi.hoisted(() => ({ latest: undefined as unknown }));
 vi.mock("convex/react", () => ({
   useConvex: () => ({}),
+  useConvexConnectionState: () => ({ isWebSocketConnected: true }),
   useQueries: (queries: object) =>
     Object.fromEntries(Object.keys(queries).map((key) => [key, server.latest])),
 }));

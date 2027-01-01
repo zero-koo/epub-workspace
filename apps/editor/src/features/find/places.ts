@@ -97,17 +97,3 @@ export function contextOf({ from, to, start, block: { text } }: Place): Context 
 
 const charactersIn = (text: string): string[] =>
   Array.from(text.normalize("NFC").replaceAll("\n", " "));
-
-/**
- * 자리마다 이름. 문서의 번호 대신 작가가 본 앞뒤의 글로 가린다. 다른 데를 고쳐 번호가 밀려도 체크를 뺀 자리가 그대로 남는다.
- */
-export function keysOf(places: readonly Place[]): string[] {
-  const seen = new Map<string, number>();
-  return places.map((place) => {
-    const { before, match, after } = contextOf(place);
-    const context = [before, match, after].join("\n");
-    const nth = seen.get(context) ?? 0;
-    seen.set(context, nth + 1);
-    return `${nth}\n${context}`;
-  });
-}

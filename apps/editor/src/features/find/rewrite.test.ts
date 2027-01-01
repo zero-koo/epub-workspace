@@ -3,6 +3,7 @@
 
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import { CHAPTER_SCHEMA_VERSION, type ChapterDoc } from "@epub/chapter";
+import type { Editor } from "@tiptap/core";
 import type { ConvexReactClient } from "convex/react";
 import { getFunctionName } from "convex/server";
 import { ConvexError } from "convex/values";
@@ -80,6 +81,7 @@ const wanted = ({ saved }: Server, query: string): Replacement[] =>
   }));
 const run = { onProgress: vi.fn(), isStopped: () => false };
 
+const editors: Editor[] = [];
 /** `chapterId` 가 편집기에 열린 책. */
 function openBook(server: Server, chapterId: string, flushed: FlushResult = "saved") {
   const body = server.saved.get(chapterId) ?? bodyWith("");
@@ -87,6 +89,7 @@ function openBook(server: Server, chapterId: string, flushed: FlushResult = "sav
     JSON.parse(body.doc),
     createImageUrls(() => Promise.resolve([])),
   );
+  editors.push(editor);
   const replaceBody = vi.fn();
   const current = {
     ...{ chapterId: id(chapterId), editor, baseVersion: body.version, replaceBody },
@@ -99,6 +102,9 @@ function openBook(server: Server, chapterId: string, flushed: FlushResult = "sav
 }
 
 afterEach(() => {
+  for (const editor of editors.splice(0)) {
+    editor.destroy();
+  }
   vi.clearAllMocks();
 });
 
@@ -191,6 +197,25 @@ it.each([
   expect(skipped).toMatchObject([{ reason }]);
   expect(server.calls).toEqual([]);
   expect(editor.isEditable).toBe(true);
+});
+
+it("찾은 뒤에 챕터를 열어도 글이 그대로면 바꾸고, 바뀌었으면 원고를 멈추지 않고 둔다", async () => {
+  const server = createServer({ a: "서윤" });
+  const replacements = wanted(server, "서윤");
+  const same = openBook(server, "a");
+  const { done } = await replaceInBook(targetOf(server, same.book), replacements, {
+    ...{ ...run, replacement: "서연" },
+  });
+  expect(done).toHaveLength(1);
+  expect(same.replaceBody).toHaveBeenCalledWith(docWith("서연"), 2);
+
+  const changed = openBook(server, "a");
+  const setEditable = vi.spyOn(changed.editor, "setEditable");
+  const { skipped } = await replaceInBook(targetOf(server, changed.book), replacements, {
+    ...{ ...run, replacement: "서연" },
+  });
+  expect(skipped).toMatchObject([{ reason: "stale" }]);
+  expect(setEditable).not.toHaveBeenCalled();
 });
 
 it("복구를 묻느라 읽기만 하는 원고는 풀지도 바꾸지도 않는다", async () => {

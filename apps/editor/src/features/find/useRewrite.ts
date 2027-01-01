@@ -21,12 +21,14 @@ export type Rewrite =
 
 export interface Rewriter {
   state: Rewrite;
+  /** 아직 되돌릴 수 있는 챕터. 결과를 치워도 다음에 바꿀 때까지 남는다. */
+  undoable: readonly Changed[];
   replace: (replacements: readonly Replacement[], replacement: string) => void;
-  /** 방금 바꾼 것을 되돌린다. */
+  /** `undoable` 을 되돌린다. */
   undo: () => void;
   /** 하던 챕터까지만 한다. */
   stop: () => void;
-  /** 끝난 일의 결과를 치운다. */
+  /** 끝난 일의 결과를 접는다. */
   dismiss: () => void;
 }
 
@@ -41,6 +43,7 @@ export function useRewrite(
 ): Rewriter {
   const convex = useConvex();
   const [state, setState] = useState<Rewrite>(IDLE);
+  const [undoable, setUndoable] = useState<readonly Changed[]>([]);
   const latest = useRef({ book, onEnd });
   const stopping = useRef({ isStopped: false });
   useLayoutEffect(() => {
@@ -83,22 +86,38 @@ export function useRewrite(
     setState(ended);
     latest.current.onEnd(ended);
     void bodies.refresh();
+    return result;
+  };
+
+  const replace = async (replacements: readonly Replacement[], replacement: string) => {
+    const { done } = await run(
+      "replace",
+      replacements.length,
+      async (target, how) => await replaceInBook(target, replacements, { ...how, replacement }),
+    );
+    if (done.length > 0) {
+      setUndoable(done);
+    }
+  };
+  const undo = async () => {
+    const { skipped } = await run(
+      "undo",
+      undoable.length,
+      async (target, how) => await undoInBook(target, undoable, how),
+    );
+    // 그 뒤에 고쳤거나 지운 챕터는 다시 해도 되돌릴 수 없다.
+    const again = new Set(
+      skipped
+        .filter(({ reason }) => reason !== "stale" && reason !== "gone")
+        .map(({ chapterId }) => chapterId),
+    );
+    setUndoable(undoable.filter(({ chapterId }) => again.has(chapterId)));
   };
 
   return {
-    state,
-    replace: (replacements, replacement) =>
-      void run(
-        "replace",
-        replacements.length,
-        async (target, how) => await replaceInBook(target, replacements, { ...how, replacement }),
-      ),
-    undo: () => {
-      if (state.kind === "ended") {
-        const { done } = state.result;
-        void run("undo", done.length, async (target, how) => await undoInBook(target, done, how));
-      }
-    },
+    ...{ state, undoable },
+    replace: (replacements, replacement) => void replace(replacements, replacement),
+    undo: () => void undo(),
     stop: () => {
       stopping.current.isStopped = true;
       setState((now) => (now.kind === "running" ? { ...now, isStopping: true } : now));

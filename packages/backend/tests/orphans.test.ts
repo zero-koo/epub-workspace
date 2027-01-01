@@ -390,7 +390,7 @@ describe("고아 이미지 정리", () => {
 });
 
 describe("버전에 든 이미지", () => {
-  it.each(["manual", "import", "pre-import-overwrite"] as const)(
+  it.each(["manual", "import", "pre-import-overwrite", "pre-replace"] as const)(
     "%s 버전에 든 이미지는 본문에서 빠져도 남고, 챕터를 지우면 1시간 뒤 참조가 없어진다",
     async (source) => {
       const { t, author, chapterId, projectId, save, addAsset, ...book } = await setUp();

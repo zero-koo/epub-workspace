@@ -7,8 +7,8 @@ import { formatCount } from "../../lib/format.js";
 import { Button } from "../../ui/button.js";
 import { Checkbox } from "../../ui/checkbox.js";
 import type { FoundChapter } from "./bookSearch.js";
-import type { Excluded } from "./choice.js";
-import { type Context, contextOf, keysOf, type Place } from "./places.js";
+import { type Excluded, excludedIn } from "./choice.js";
+import { type Context, contextOf, type Place } from "./places.js";
 import { type Effect, effectOf } from "./replace.js";
 
 type ChapterId = Id<"chapters">;
@@ -48,7 +48,7 @@ export interface PlacesProps {
   /** 바꿀 말. `null` 이면 찾기만 한다. */
   replacement: string | null;
   excluded: Excluded;
-  onToggle: (chapterId: ChapterId, key: string) => void;
+  onToggle: (chapterId: ChapterId, toggle: { places: readonly Place[]; index: number }) => void;
   onGo: (chapterId: ChapterId, place: Place) => void;
   /** 원고에서 지금 보는 자리. */
   current: Place | undefined;
@@ -63,17 +63,25 @@ export function Places({ chapters, isGrouped, ...rows }: PlacesProps) {
   const shown = chapters.flatMap((chapter) => {
     const places = chapter.places.slice(0, left);
     left -= places.length;
-    return places.length === 0 ? [] : [{ ...chapter, places, count: chapter.places.length }];
+    return places.length === 0 ? [] : [{ ...chapter, shown: places }];
   });
   return (
     <>
-      {shown.map(({ chapterId, title, places, count }) => {
-        const list = <Rows {...rows} chapterId={chapterId} key={chapterId} places={places} />;
+      {shown.map(({ chapterId, title, places, shown: rowsShown }) => {
+        const list = (
+          <Rows
+            {...rows}
+            chapterId={chapterId}
+            count={rowsShown.length}
+            key={chapterId}
+            places={places}
+          />
+        );
         return isGrouped ? (
           <Group
             aside={
               <span className="text-muted">
-                {formatCount(count)}
+                {formatCount(places.length)}
                 <span className="sr-only">곳</span>
               </span>
             }
@@ -104,25 +112,35 @@ function More({ left, unit, onMore }: { left: number; unit: string; onMore: () =
 type RowsProps = Omit<PlacesProps, "chapters" | "isGrouped"> & {
   chapterId: ChapterId;
   places: readonly Place[];
+  /** 앞에서부터 보이는 수. */
+  count: number;
 };
 
-function Rows({ chapterId, places, replacement, excluded, onToggle, onGo, current }: RowsProps) {
-  const keys = keysOf(places);
+function Rows({
+  chapterId,
+  places,
+  count,
+  replacement,
+  excluded,
+  onToggle,
+  onGo,
+  current,
+}: RowsProps) {
+  const left = excludedIn(excluded, chapterId, places);
   return (
     <ul className="-mx-2 flex flex-col">
-      {places.map((place, at) => {
-        const key = keys[at] ?? "";
+      {places.slice(0, count).map((place, index) => {
         const context = contextOf(place);
         const effect = replacement === null ? null : effectOf(place, replacement);
         return (
-          <li className="flex items-start gap-1" key={key}>
+          <li className="flex items-start gap-1" key={place.from}>
             {effect !== null && (
               <span className="flex h-8 w-7 shrink-0 items-center justify-center">
                 <Checkbox
                   disabled={effect.kind !== "change"}
-                  isOn={effect.kind === "change" && excluded.get(chapterId)?.has(key) !== true}
+                  isOn={effect.kind === "change" && !left.has(index)}
                   label={`${context.before}${context.match}${context.after} 바꾸기`}
-                  onChange={() => onToggle(chapterId, key)}
+                  onChange={() => onToggle(chapterId, { places, index })}
                 />
               </span>
             )}

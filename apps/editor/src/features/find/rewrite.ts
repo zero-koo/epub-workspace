@@ -95,11 +95,12 @@ export async function replaceInBook(
   return await eachChapter(target, replacements, {
     ...run,
     countOf: ({ places }) => places.length,
+    versionOf: ({ body }) => body?.version,
     rewrite: async ({ chapterId, places, body }, opened) => {
       const before = opened?.doc ?? (body && docOf(body));
       const baseVersion = opened?.version ?? body?.version;
-      // 열려 있던 챕터가 그 사이 닫혔거나, 닫혀 있던 챕터가 열렸다. 본 글이 지금 글인지 알 수 없다.
-      if (!before || baseVersion === undefined || (opened === null) !== (body !== null)) {
+      // 열려 있던 챕터가 그 사이 닫혔거나, 닫혀 있던 챕터가 열려 글이 바뀌었다.
+      if (!before || baseVersion === undefined || (body && body.version !== baseVersion)) {
         return "stale";
       }
       const tr = new Transform(before);
@@ -124,6 +125,7 @@ export async function undoInBook(
   return await eachChapter(target, changed, {
     ...run,
     countOf: ({ count }) => count,
+    versionOf: ({ version }) => version,
     rewrite: async (change, opened) => {
       const { chapterId, before, version: baseVersion } = change;
       if (opened !== null && opened.version !== baseVersion) {
@@ -150,6 +152,8 @@ interface Opened {
 
 interface Rewriting<Job, Done> extends RewriteRun {
   countOf: (job: Job) => number;
+  /** 이 버전이 아니면 할 수 없다. 편집기의 글에서 찾았으면 없다. */
+  versionOf: (job: Job) => number | undefined;
   rewrite: (job: Job, opened: Opened | null) => Promise<Done | SkipReason>;
 }
 
@@ -157,7 +161,7 @@ interface Rewriting<Job, Done> extends RewriteRun {
 async function eachChapter<Job extends { chapterId: ChapterId }, Done extends object>(
   target: RewriteTarget,
   jobs: readonly Job[],
-  { onProgress, isStopped, countOf, rewrite }: Rewriting<Job, Done>,
+  { onProgress, isStopped, countOf, versionOf, rewrite }: Rewriting<Job, Done>,
 ): Promise<RewriteResult<Done>> {
   const openId = target.latestBook().current?.chapterId;
   const waiting = jobs.toSorted(
@@ -170,7 +174,8 @@ async function eachChapter<Job extends { chapterId: ChapterId }, Done extends ob
       return "stopped";
     }
     try {
-      return await onChapter(target, job.chapterId, async (opened) => await rewrite(job, opened));
+      const wanted = { chapterId: job.chapterId, version: versionOf(job) };
+      return await onChapter(target, wanted, async (opened) => await rewrite(job, opened));
     } catch (error) {
       return reasonOf(error);
     }
@@ -205,7 +210,7 @@ async function eachChapter<Job extends { chapterId: ChapterId }, Done extends ob
 /** 저장하지 못한 글을 먼저 보내고, 열려 있는 원고는 끝날 때까지 멈춰 둔다. */
 async function onChapter<Done>(
   { convex, latestBook }: RewriteTarget,
-  chapterId: ChapterId,
+  { chapterId, version: wanted }: { chapterId: ChapterId; version: number | undefined },
   rewrite: (opened: Opened | null) => Promise<Done | SkipReason>,
 ): Promise<Done | SkipReason> {
   const { current, statuses, flushAll } = latestBook();
@@ -218,6 +223,10 @@ async function onChapter<Done>(
   }
   if (!editor.isEditable) {
     return "locked";
+  }
+  if (wanted !== undefined && current?.baseVersion !== wanted) {
+    // 할 수 없는 것이 분명하면 쓰고 있는 원고를 멈추지 않는다.
+    return "stale";
   }
   const hold = holdChapter(latestBook, chapterId);
   try {

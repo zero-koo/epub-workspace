@@ -33,7 +33,7 @@ import {
   showCurrent,
   stepTo,
 } from "./extensions.js";
-import { Outcome, summaryOf } from "./outcome.js";
+import { noticeOf, Outcome } from "./outcome.js";
 import { type Place, queryFrom } from "./places.js";
 import { replaceInEditor } from "./replace.js";
 import { Places, type PlacesProps, Titles } from "./results.js";
@@ -73,9 +73,9 @@ export function Find({ open, book, bodies, onClose, onOpen }: FindProps) {
   }, []);
   const rewriter = useRewrite(book, bodies, (ended) => {
     if (!isHere.current) {
-      notify(summaryOf(ended));
+      notify(noticeOf(ended));
     } else if (!open) {
-      notify(summaryOf(ended), { label: "보기", run: onOpen });
+      notify(noticeOf(ended), { label: "보기", run: onOpen });
     }
   });
   const editor = book.current?.editor ?? null;
@@ -162,6 +162,13 @@ function Search({ book, bodies, editor, rewriter }: SearchProps) {
       outcomeRef.current?.focus();
     }
   }, [isRunning, replaced]);
+  // 「멈추기」에 초점을 둔 채 끝나면 버튼과 함께 초점도 사라진다.
+  const hasEnded = rewriter.state.kind === "ended";
+  useLayoutEffect(() => {
+    if (hasEnded && document.activeElement === document.body) {
+      outcomeRef.current?.focus();
+    }
+  }, [hasEnded]);
 
   const step = (by: 1 | -1) => {
     if (editor !== null) {
@@ -196,11 +203,10 @@ function Search({ book, bodies, editor, rewriter }: SearchProps) {
       // 읽기만 하는 원고는 누르는 사이에도 생긴다.
       if (editor.isEditable) {
         replaceInEditor(editor, picked[0]?.places ?? [], replacement ?? "");
+        setReplaced({ kind: "changed", count: countIn(picked), doc: editor.state.doc });
+      } else {
+        setReplaced({ kind: "locked" });
       }
-      setReplaced({
-        count: editor.isEditable ? countIn(picked) : 0,
-        doc: editor.state.doc,
-      });
     }
   };
 
@@ -279,7 +285,7 @@ function Search({ book, bodies, editor, rewriter }: SearchProps) {
           onGo={go}
           onReplace={replace}
           onStep={step}
-          onToggle={(chapterId, key) => setExcluded(toggled(excluded, chapterId, key))}
+          onToggle={(chapterId, toggle) => setExcluded(toggled(excluded, chapterId, toggle))}
           replacement={replacement}
           shown={shown}
           titles={
@@ -371,28 +377,27 @@ function Results({
   );
 }
 
-interface Replaced {
-  /** 0 이면 원고가 읽기만 하는 중이라 바꾸지 못했다. */
-  count: number;
-  /** 바꾼 직후의 글. */
-  doc: Node;
-}
+/** 열린 챕터에서 바꾼 것. `doc` 은 바꾼 직후의 글이다. */
+type Replaced =
+  | { kind: "changed"; count: number; doc: Node }
+  /** 원고가 읽기만 하는 중이라 바꾸지 못했다. */
+  | { kind: "locked" };
 
-function ReplacedHere({
-  editor,
-  replaced: { count, doc },
-}: {
-  editor: Editor;
-  replaced: Replaced;
-}) {
+function ReplacedHere({ editor, replaced }: { editor: Editor; replaced: Replaced }) {
   // 그 뒤에 글을 고쳤으면 되돌리기가 그것부터 되돌린다.
-  const isLatest = useEditorState({ editor, selector: () => editor.state.doc === doc });
-  if (count === 0) {
+  const isLatest = useEditorState({
+    editor,
+    selector: () => replaced.kind === "changed" && editor.state.doc === replaced.doc,
+  });
+  if (replaced.kind === "locked") {
     return <p role="status">원고 위의 물음에 먼저 답해 주세요. 바꾼 곳이 없습니다.</p>;
   }
   return (
     <>
-      <p className="font-medium" role="status">{`${formatCount(count)}곳을 바꿨습니다.`}</p>
+      <p
+        className="font-medium"
+        role="status"
+      >{`${formatCount(replaced.count)}곳을 바꿨습니다.`}</p>
       {isLatest && (
         <>
           <p className="text-muted text-status">{`원고에서 ${shortcutLabel("Z")}를 눌러도 한 번에 돌아옵니다.`}</p>

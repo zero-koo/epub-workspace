@@ -2,6 +2,7 @@
 
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import { Link } from "@tanstack/react-router";
+import { useConvexConnectionState } from "convex/react";
 import { formatCount } from "../../lib/format.js";
 import { Button } from "../../ui/button.js";
 import { ProgressBar } from "../../ui/progressBar.js";
@@ -29,8 +30,15 @@ const STALE = {
 
 type Ended = Extract<Rewrite, { kind: "ended" }>;
 
+/** 창 밖에서 알리는 말. 그대로 둔 챕터가 있으면 함께 적는다. */
+export const noticeOf = (ended: Ended): string =>
+  [summaryOf(ended), skippedOf(ended)].filter((line) => line !== null).join(" ");
+
+const skippedOf = ({ result: { skipped } }: Ended): string | null =>
+  skipped.length === 0 ? null : `${formatCount(skipped.length)}개 챕터는 그대로 두었습니다.`;
+
 /** 무엇을 했는지 한 줄. */
-export function summaryOf({ task, result: { done } }: Ended): string {
+function summaryOf({ task, result: { done } }: Ended): string {
   const chapters = `${formatCount(done.length)}개 챕터`;
   if (task === "undo") {
     return done.length === 0
@@ -50,9 +58,18 @@ interface OutcomeProps {
   titles: ReadonlyMap<Id<"chapters">, string>;
 }
 
-export function Outcome({ rewriter: { state, stop, undo }, projectId, titles }: OutcomeProps) {
+export function Outcome({ rewriter, projectId, titles }: OutcomeProps) {
+  const { state, undoable, stop, undo } = rewriter;
+  const { isWebSocketConnected } = useConvexConnectionState();
   if (state.kind === "idle") {
-    return null;
+    return (
+      undoable.length > 0 && (
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-muted text-status">{`앞에서 ${formatCount(undoable.length)}개 챕터를 바꿨습니다`}</p>
+          <Button onClick={undo}>되돌리기</Button>
+        </div>
+      )
+    );
   }
   if (state.kind === "running") {
     const { task, finished, total, isStopping } = state;
@@ -61,6 +78,9 @@ export function Outcome({ rewriter: { state, stop, undo }, projectId, titles }: 
       <>
         <p>{`${label} · 챕터 ${formatCount(finished)} / ${formatCount(total)}`}</p>
         <ProgressBar label={label} ratio={finished / total} />
+        {isWebSocketConnected ? null : (
+          <p className="text-muted text-status">서버와 이어지면 보내던 챕터를 마저 저장합니다.</p>
+        )}
         <div>
           <Button isPending={isStopping} onClick={stop}>
             {isStopping ? "멈추는 중" : "멈추기"}
@@ -71,24 +91,28 @@ export function Outcome({ rewriter: { state, stop, undo }, projectId, titles }: 
   }
   const { task, result } = state;
   const { done, skipped } = result;
+  const note = skippedOf(state);
+  /** 이번에 바꾼 것이 없으면 남아 있는 것은 그 앞에 바꾼 것이다. */
+  const replacedLabel = done.length > 0 ? "되돌리기" : "앞에서 바꾼 것 되돌리기";
+  const undoLabel = task === "undo" ? "나머지 되돌리기" : replacedLabel;
   return (
     <>
       <p className="font-medium" role="status">
         {summaryOf(state)}
       </p>
       {task === "replace" && done.length > 0 && (
-        <>
-          <p className="text-muted text-status">
-            바꾸기 전의 글은 챕터마다 버전 기록에 남아 있습니다.
-          </p>
-          <div>
-            <Button onClick={undo}>되돌리기</Button>
-          </div>
-        </>
+        <p className="text-muted text-status">
+          바꾸기 전의 글은 챕터마다 버전 기록에 남아 있습니다.
+        </p>
       )}
-      {skipped.length > 0 && (
+      {undoable.length > 0 && (
+        <div>
+          <Button onClick={undo}>{undoLabel}</Button>
+        </div>
+      )}
+      {note !== null && (
         <>
-          <p>{`${formatCount(skipped.length)}개 챕터는 그대로 두었습니다.`}</p>
+          <p>{note}</p>
           <ul className="flex flex-col gap-2">
             {skipped.slice(0, MAX_SKIPPED).map(({ chapterId, reason }) => {
               const title = titles.get(chapterId);

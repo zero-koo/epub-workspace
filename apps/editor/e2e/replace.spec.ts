@@ -143,7 +143,7 @@ test("바뀔 모습을 보고 고른 곳만 바꾼다. 원고는 새 글에서 �
   await button(page, "6곳 바꾸기").click();
   await expect(outcome(page)).toContainText("3개 챕터에서 6곳을 바꿨습니다.");
   await expect(outcome(page)).toBeFocused();
-  await expect(panel(page)).toContainText("1곳");
+  await expect(button(page, "0곳 바꾸기")).toBeDisabled();
   await expect(manuscript(page)).toContainText("서연은 우산을 접고 섰다.");
   expect(await savedTexts(author, chapterIds)).toEqual([
     "비가 그쳤다.\n서연은 우산을 접고 섰다.\n“늦었네, 서연아.”",
@@ -208,6 +208,29 @@ test("책 전체에서 바꾼 것을 되돌리고, 그 뒤에 고친 챕터는 �
     before[3],
   ]);
   await expect(manuscript(page)).toContainText("서윤은 우산을 접고 섰다.");
+});
+
+test("다음 말을 찾아도 되돌릴 수 있고, 되돌리다 실패한 챕터는 다시 되돌린다", async ({
+  page,
+  author,
+}) => {
+  const failure = await failFunction(page, "chapters:save");
+  const { chapterIds } = await openBook(page, author, SEOYUN);
+  const before = await savedTexts(author, chapterIds);
+  await searchBook(page, "서윤");
+  await replacement(page).fill("서연");
+  await button(page, "7곳 바꾸기").click();
+  await expect(outcome(page)).toContainText("7곳을 바꿨습니다.");
+  await query(page).fill("서연");
+  await expect(panel(page)).toContainText("7곳");
+  await expect(outcome(page)).toContainText("앞에서 3개 챕터를 바꿨습니다");
+  await outcome(page).getByRole("button", { name: "되돌리기" }).click();
+  await expect(outcome(page)).toContainText("되돌린 챕터가 없습니다.");
+  failure.repair();
+  await outcome(page).getByRole("button", { name: "나머지 되돌리기" }).click();
+  await expect(outcome(page)).toContainText("3개 챕터를 바꾸기 전의 글로 되돌렸습니다.");
+  await expect(outcome(page).getByRole("button")).toHaveCount(0);
+  expect(await savedTexts(author, chapterIds)).toEqual(before);
 });
 
 test("바꾸기 전의 글이 버전 기록에 남아 거기서도 되돌린다", async ({ page, author }) => {
@@ -388,6 +411,7 @@ test("챕터 1,000개에서 진행을 보이며 바꾸고, 멈추거나 창을 �
   await expect(outcome(page).getByRole("progressbar")).toBeVisible();
   await button(page, "멈추기").click();
   await expect(outcome(page)).toContainText("그 전에 멈췄습니다.");
+  await expect(outcome(page)).toBeFocused();
   await expect(outcome(page)).toContainText(/개 챕터에서 [\d,]+곳을 바꿨습니다/u);
 
   // 남은 것을 마저 바꾸는 동안 창을 닫는다.
