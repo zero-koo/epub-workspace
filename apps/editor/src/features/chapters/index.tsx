@@ -5,7 +5,8 @@ import type { BookSession } from "../../contracts.js";
 import type { Live } from "../../lib/liveQuery.js";
 import { IconButton } from "../../ui/button.js";
 import { Empty, Failure, Loading, Skeleton } from "../../ui/states.js";
-import { type Chapter, type ChapterActions, useChapterActions } from "./actions.js";
+import { type ChapterActions, useChapterActions } from "./actions.js";
+import type { Chapter } from "./chapter.js";
 import { Rows } from "./rows.js";
 
 declare module "@tanstack/react-router" {

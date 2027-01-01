@@ -36,7 +36,7 @@ export interface Recorder {
   /** 이 기기에 남길 수 있는지. */
   backup: () => Backup;
   subscribe: (listener: () => void) => () => void;
-  /** 저장할 곳이 없어진 챕터의 글에 작가가 답했다. 다시 고치기 전에는 남기지 않는다. */
+  /** 저장할 곳이 없어진 챕터의 글에 작가가 답했거나, 작가가 그 챕터를 지웠다. 다시 고치기 전에는 남기지 않는다. */
   release: (chapterId: ChapterId) => void;
   /** 로그아웃한다. 이 페이지에서는 더 남기지 않는다. */
   stop: () => void;
@@ -190,10 +190,15 @@ export function createRecorder({ store, tabs, onDelayed }: RecorderOptions): Rec
         void write(mirror);
       }
     });
-    // 숨은 챕터의 편집기는 서버가 글을 모두 받은 뒤에만 닫힌다(`features/writing/book.ts`).
     editor.on("destroy", () => {
+      // 저장할 챕터가 없어진 글이다(`features/writing/book.ts`). 답할 때까지 이 기기의 기록이 하나뿐인 사본이다.
+      const isLeftBehind =
+        isUnsaved(mirror) && mirror.session.isUnsaved() && !(isStopped || mirror.hasFailed);
       mirror.status = { kind: "saved", savedAt: null };
       followDelay(mirror);
+      if (isLeftBehind) {
+        return;
+      }
       forgetUnsaved(mirror);
       if (mirrors.get(chapterId) === mirror) {
         mirrors.delete(chapterId);

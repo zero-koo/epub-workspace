@@ -56,6 +56,10 @@ function createDevice(convex: ConvexReactClient): Device {
   return { store, tabs, recorder };
 }
 
+/** 작가가 이 탭에서 챕터를 지웠다. 저장하지 못한 글을 되살릴지 묻지 않는다. */
+export const forgetChapterDraft = (chapterId: Id<"chapters">): void =>
+  device?.recorder.release(chapterId);
+
 /** 누구의 글인지 모르면 던진다. 함께 쓰는 컴퓨터에서 다른 작가의 글을 지우거나 이 작가의 글을 두고 가지 않는다. */
 async function mine(): Promise<Device & { userId: Id<"users"> }> {
   if (author === null) {

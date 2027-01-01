@@ -6,7 +6,7 @@ import {
 import { autoScrollForElements } from "@atlaskit/pragmatic-drag-and-drop-auto-scroll/element";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import { type RefObject, useEffect, useEffectEvent, useState } from "react";
-import type { Chapter } from "./actions.js";
+import type { Chapter } from "./chapter.js";
 import { indexAtGap } from "./order.js";
 import { scrollerOf } from "./scroller.js";
 
