@@ -138,8 +138,12 @@ for (const name of ["heavy-footnotes", "with-images", "multi-chapter-korean"]) {
     const split = await exportBook(page);
     await expectValid(`split/${name}`, split);
     const original = await linksIn(source.bytes);
-    const added = `${before[0]!.title} (2)`;
-    expect(await linksIn(split)).toEqual(original.toSpliced(1, 0, [added, added]));
+    const { title } = before[0]!;
+    const added = `${title} (2)`;
+    // 나눈 챕터의 항목 바로 뒤에 새 항목이 있고 나머지는 그대로다.
+    expect(await linksIn(split)).toEqual(
+      original.flatMap((link) => (link[1] === title ? [link, [added, added]] : [link])),
+    );
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);
 
