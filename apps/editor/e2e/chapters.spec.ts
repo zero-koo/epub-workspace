@@ -335,6 +335,25 @@ test("고치던 챕터를 지워도 저장 실패가 남지 않는다", async ({
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
+test("저장할 수 없는 글이 있는 챕터를 스스로 지우면 그 글을 되살릴지 묻지 않는다", async ({
+  page,
+  author,
+}) => {
+  await openBook(page, author);
+  await page.getByRole("main").locator("[contenteditable=true]").focus();
+  await page.keyboard.insertText("가".repeat(250_001));
+  await expect(page.getByText("저장할 수 없습니다.", { exact: true })).toBeVisible();
+  // 다른 챕터로 옮긴 뒤에 지워도 같다.
+  await linkOf(page, "2화").press("Enter");
+  await expect(page.getByRole("textbox", { name: "챕터 제목" })).toHaveValue("2화");
+  await chooseFromMenu(page, "1화 저장 안 됨", "지우기");
+  await page.getByRole("button", { name: "챕터 지우기" }).press("Enter");
+  await expect(linksOf(page)).toHaveText(["2화", "3화"]);
+  await page.goto("/");
+  await expect(page.getByText("시험용 책").first()).toBeVisible();
+  await expect(page.getByText("저장하지 못한 글이")).toHaveCount(0);
+});
+
 test("다른 탭에서 바꾼 순서가 저절로 보인다", async ({ page, author, context }) => {
   const book = await openBook(page, author);
   const other = await context.newPage();

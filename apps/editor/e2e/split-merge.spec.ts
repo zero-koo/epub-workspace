@@ -60,6 +60,24 @@ async function merge(page: Page, title: string): Promise<void> {
   await page.getByRole("menuitem", { name: "앞 챕터에 합치기" }).press("Enter");
 }
 
+/** 키보드로 버전 기록을 열어 메모가 `memo` 인 글을 현재로 복원한다. */
+async function restore(page: Page, title: string, memo: string | RegExp): Promise<void> {
+  await list(page).getByRole("link", { name: title, exact: true }).press("Shift+F10");
+  await page.getByRole("menuitem", { name: "버전 기록" }).press("Enter");
+  const history = page.getByRole("dialog", { name: `버전 기록 · ${title}` });
+  await expectAccessible(page);
+  const option = history.getByRole("option", { name: memo });
+  await history.getByRole("listbox", { name: "버전 기록" }).focus();
+  await expect(async () => {
+    await page.keyboard.press("ArrowDown");
+    await expect(option).toHaveAttribute("aria-selected", "true", { timeout: 200 });
+  }).toPass();
+  const button = history.getByRole("button", { name: "현재로 복원" });
+  await expect(button).toBeEnabled();
+  await button.press("Enter");
+  await expect(history).toBeHidden();
+}
+
 test("마우스 없이 커서 자리에서 나누고, 다시 합치고, 나누기 전의 글로 되돌린다", async ({
   page,
   author,
@@ -96,20 +114,7 @@ test("마우스 없이 커서 자리에서 나누고, 다시 합치고, 나누�
     ["2화", "다섯"],
   ]);
 
-  await list(page).getByRole("link", { name: "1화", exact: true }).press("Shift+F10");
-  await page.getByRole("menuitem", { name: "버전 기록" }).press("Enter");
-  const history = page.getByRole("dialog", { name: "버전 기록 · 1화" });
-  await expectAccessible(page);
-  const option = history.getByRole("option", { name: "나누기 전의 글" });
-  await history.getByRole("listbox", { name: "버전 기록" }).focus();
-  await expect(async () => {
-    await page.keyboard.press("ArrowDown");
-    await expect(option).toHaveAttribute("aria-selected", "true", { timeout: 200 });
-  }).toPass();
-  const restore = history.getByRole("button", { name: "현재로 복원" });
-  await expect(restore).toBeEnabled();
-  await restore.press("Enter");
-  await expect(history).toBeHidden();
+  await restore(page, "1화", "나누기 전의 글");
   await expect(manuscript(page)).toHaveText("하나둘과 셋넷");
 });
 
@@ -314,5 +319,57 @@ test("다음 챕터를 지금 챕터에 합치면 쓰던 글까지 이어지고 
   await expect.poll(saved).toEqual([
     ["1화", "하나!", "둘?"],
     ["3화", "셋"],
+  ]);
+
+  await restore(page, "1화", "『2화』 합치기 전의 글");
+  await expect(manuscript(page)).toHaveText("둘");
+  await restore(page, "1화", /(?<!』 )합치기 전의 글/u);
+  await expect(manuscript(page)).toHaveText("하나!");
+});
+
+test("저장하지 못한 글이 남은 챕터를 다른 곳에서 합쳐도 그 글을 서재에서 되살린다", async ({
+  page,
+  author,
+  context,
+}) => {
+  const network = await controlNetwork(context);
+  const { chapterIds, saved } = await openBook(
+    page,
+    author,
+    [
+      { title: "1화", doc: paragraphs("하나") },
+      { title: "2화", doc: paragraphs("둘") },
+    ],
+    1,
+  );
+  const [into, chapterId] = [chapterIds[0]!, chapterIds[1]!];
+  await placeCaret(page, 0, 0);
+  await network.cut();
+  await page.keyboard.type("못 간 글 ");
+  const doc = JSON.stringify(paragraphs("다른 탭의 글"));
+  await author.convex.mutation(api.chapters.save, { chapterId, baseVersion: 2, doc });
+  await network.restore();
+  await expect(page.getByText("이 챕터가 다른 탭이나 기기에서 먼저 저장되었습니다.")).toBeVisible({
+    timeout: 20_000,
+  });
+  await links(page).first().press("Enter");
+  await expect(titleField(page)).toHaveValue("1화");
+  await expect(manuscript(page)).toBeVisible();
+
+  await author.convex.mutation(api.chapterOps.merge, { chapterId, into });
+  await expect(links(page)).toHaveText(["1화"]);
+  await expect(manuscript(page)).toHaveText("하나다른 탭의 글");
+
+  await page.goto("/");
+  await expect(page.getByText("저장하지 못한 글이 1개 있습니다")).toBeVisible();
+  await page.getByRole("button", { name: "보기", exact: true }).press("Enter");
+  await page
+    .getByRole("dialog", { name: "저장하지 못한 글" })
+    .getByRole("button", { name: "새 챕터로 되살리기" })
+    .press("Enter");
+  await expect(manuscript(page)).toHaveText("못 간 글 둘");
+  await expect.poll(saved).toEqual([
+    ["1화", "하나", "다른 탭의 글"],
+    ["2화", "못 간 글 둘"],
   ]);
 });

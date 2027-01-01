@@ -8,6 +8,7 @@ import type { BookSession } from "../../contracts.js";
 import { formatCount } from "../../lib/format.js";
 import { errorMessage } from "../../lib/messages.js";
 import { notify } from "../../ui/notices.js";
+import { forgetChapterDraft } from "../recovery/device.js";
 import { type Chapter, titleOf } from "./chapter.js";
 import { mergeIntoPrevious } from "./merging.js";
 import { placeAfter, previousAt } from "./order.js";
@@ -160,6 +161,7 @@ export function useChapterActions(
         session?.resume();
         throw error;
       }
+      forgetChapterDraft(_id);
       if (!isCurrent) {
         return;
       }

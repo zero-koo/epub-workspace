@@ -1,3 +1,4 @@
+import { childrenOf } from "./childrenOf.js";
 import type {
   Block,
   Blocks,
@@ -10,14 +11,7 @@ import type {
   Mark,
   Paragraph,
 } from "./document.js";
-import {
-  childrenOf,
-  isNumbered,
-  mapReferences,
-  numbersOf,
-  partsOf,
-  referencesIn,
-} from "./footnoteReferences.js";
+import { countsFromOne, partsOf, referencesIn, renumber } from "./footnoteReferences.js";
 import { MAX_LIST_START } from "./validateShape.js";
 
 /** 나눈 것의 앞과 뒤. 한쪽에 남는 것이 없으면 `undefined` 다. */
@@ -215,24 +209,4 @@ function reachedFrom(
   };
   follow(nodes);
   return reached;
-}
-
-/** 번호가 1 부터 빠짐없이 이어진다. 책 전체에 번호를 매긴 원본이나 섞인 번호면 거짓이고, 그런 번호는 고치지 않는다. */
-function countsFromOne({ content }: ChapterDoc): boolean {
-  const references = referencesIn(content).filter(isNumbered);
-  const numbers = numbersOf(references);
-  return (
-    [...numbers.values()].every((number, index) => number === index + 1) &&
-    references.every(({ id, text }) => Number(text) === numbers.get(id))
-  );
-}
-
-function renumber(content: readonly (Block | FootnoteBlock)[]): (Block | FootnoteBlock)[] {
-  const ids = [...numbersOf(referencesIn(content)).keys()];
-  const numbers = new Map(ids.map((id, index) => [id, String(index + 1)]));
-  return mapReferences(content, (reference) =>
-    isNumbered(reference)
-      ? { ...reference, text: numbers.get(reference.id) ?? reference.text }
-      : reference,
-  );
 }

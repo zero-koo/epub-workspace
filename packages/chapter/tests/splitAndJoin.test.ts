@@ -223,6 +223,9 @@ describe("joinChapters", () => {
     const [empty, written] = [docOf(paragraph()), docOf(paragraph("가"))];
     expect(join(empty, written)).toEqual(written);
     expect(join(written, empty)).toEqual(written);
+    // 이을 글이 없으면 각주가 아니라 본문의 마지막 블록이다.
+    const noted = docOf(paragraph("가"), paragraph("나", ref("a", "1")), note("a", "주"));
+    expect(joinChapters(noted, empty).at).toBe(1);
     expect(join(empty, empty)).toEqual(empty);
   });
 
@@ -241,6 +244,35 @@ describe("joinChapters", () => {
         paragraph("나", ref("n2", "3"), ref("star", "*"), ref("fn2", "4")),
         ...[note("fn1", "앞 하나"), note("n1", "앞 둘")],
         ...[note("n2", "뒤 하나", ref("fn2", "4")), note("star", "별"), note("fn2", "뒤 둘")],
+      ),
+    );
+  });
+
+  it("양쪽에 둔 각주가 뒤 챕터의 가운데에 있어도 번호가 빠지지 않는다", () => {
+    const doc = docOf(
+      paragraph("가", ref("a", "1"), ref("b", "2")),
+      paragraph("나", ref("c", "3"), ref("a", "1"), ref("d", "4")),
+      ...[note("a", "하나"), note("b", "둘"), note("c", "셋"), note("d", "넷")],
+    );
+    const [head, tail] = splitChapter(doc, [1])!;
+    expect(join(head, tail)).toEqual(doc);
+  });
+
+  it("양쪽에 둔 각주가 앞 챕터에서 번호가 아니면 뒤의 번호를 겹치지 않게 매긴다", () => {
+    const shared = note("s", "같은 주");
+    const first = docOf(
+      paragraph("가", ref("s", "*"), ref("a", "5")),
+      ...[shared, note("a", "앞")],
+    );
+    const second = docOf(
+      paragraph("나", ref("s", "5"), ref("b", "6")),
+      ...[shared, note("b", "뒤")],
+    );
+    expect(join(first, second)).toEqual(
+      docOf(
+        ...[paragraph("가", ref("s", "*"), ref("a", "5"))],
+        ...[paragraph("나", ref("s", "6"), ref("b", "7"))],
+        ...[shared, note("a", "앞"), note("b", "뒤")],
       ),
     );
   });
@@ -268,14 +300,18 @@ describe("joinChapters", () => {
   });
 });
 
-it("headingsOf 는 인용 안의 것까지 나오는 순서로 준다", () => {
+it("headingsOf 는 인용 안의 것까지 나오는 순서로 주고 각주 표시는 뺀다", () => {
   const heading = (...content: object[]) => ({ type: "heading", attrs: { level: 1 }, content });
   expect(
     headingsOf(
-      docOf(heading(text("제1장"), { type: "hard_break" }, text("봄")), paragraph("글"), {
-        type: "blockquote",
-        content: [heading(text("안쪽"))],
-      }),
+      docOf(
+        heading(text("제1장"), ref("a", "1"), { type: "hard_break" }, text("봄")),
+        paragraph("글"),
+        {
+          type: "blockquote",
+          content: [heading(text("안쪽"))],
+        },
+      ),
     ),
   ).toEqual(["제1장 봄", "안쪽"]);
 });

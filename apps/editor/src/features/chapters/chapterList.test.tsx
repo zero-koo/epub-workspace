@@ -252,3 +252,17 @@ it("첫 챕터는 합칠 앞 챕터가 없다", async () => {
   await choose(0, "앞 챕터에 합치기");
   expect(server.merge).not.toHaveBeenCalled();
 });
+
+it.each([
+  ["text-too-long", "합치면 챕터가 너무 깁니다."],
+  ["too-many-images", "합치면 이미지가 너무 많습니다. 한 챕터는 500장까지입니다."],
+])("서버가 %s 로 거절하면 합친 글의 상한이라고 알리고 챕터를 옮기지 않는다", async (code, text) => {
+  server.merge.mockRejectedValue(new ConvexError({ code }));
+  const flushAll = vi.fn().mockResolvedValue({ unsaved: [] });
+  const router = await open([chapter("1화"), chapter("2화")], { flushAll }, idOf("2화"));
+  await choose(1, "앞 챕터에 합치기");
+  const alert = document.querySelector("[role=alert]")?.textContent;
+  expect(alert).toContain(text);
+  expect(alert).toContain("아무것도 바꾸지 않았습니다.");
+  expect(router.state.location.pathname).toBe("/");
+});

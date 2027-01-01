@@ -111,11 +111,15 @@ export const saveManual = ownerMutation({
     memo: v.optional(v.string()),
     keepsReplaced: v.optional(v.boolean()),
   },
-  handler: async (ctx, edit): Promise<SaveResult> => {
+  handler: async (ctx, { keepsReplaced = false, ...edit }): Promise<SaveResult> => {
     if (Array.from(edit.memo ?? "").length > MAX_MEMO_CHARACTERS) {
       throw new ConvexError({ code: "memo-too-long" });
     }
-    const { stale, version } = await saveBody(ctx, { ...edit, source: "manual" });
+    const { stale, version } = await saveBody(ctx, {
+      ...edit,
+      source: "manual",
+      ...(keepsReplaced && { keep: {} }),
+    });
     return { stale, version };
   },
 });
@@ -254,17 +258,20 @@ export async function insertChapter(
   return { omittedImages, added: moved ?? last };
 }
 
+/** 밀려나는 본문을 지워지지 않는 기록으로 남긴다. `memo` 는 메모가 없을 때만 단다. */
+interface Keep {
+  memo?: string;
+}
+
 type Edit = Omit<NewVersion, "projectId" | "version" | "savedAt"> & {
   baseVersion: number;
-  /** 켜면 밀려나는 자동 저장을 수동 저장으로 바꾼다. 그대로 두면 한 시간 뒤부터 정리 작업이 지울 수 있다. */
-  keepsReplaced?: boolean | undefined;
-  /** 밀려나는 본문에 메모가 없으면 단다. */
-  replacedMemo?: string;
+  /** 주지 않으면 밀려나는 자동 저장을 한 시간 뒤부터 정리 작업이 지울 수 있다. */
+  keep?: Keep;
 };
 
 export async function saveBody(
   ctx: OwnerMutationCtx,
-  { baseVersion, keepsReplaced = false, replacedMemo, ...edit }: Edit,
+  { baseVersion, keep, ...edit }: Edit,
 ): Promise<SaveResult & Inserted> {
   const { projectId } = await getOwned(ctx, "chapters", edit.chapterId);
   const current = await currentVersionOf(ctx, edit.chapterId);
@@ -275,25 +282,25 @@ export async function saveBody(
   const version = current.version + 1;
   const savedAt = Date.now();
   // 새 본문이 챕터의 참조를 바꾸기 전에 한다.
-  await supersede(ctx, current, { savedAt, keeps: keepsReplaced, memo: replacedMemo });
+  await supersede(ctx, current, { savedAt, ...(keep && { keep }) });
   const { omittedImages } = await insertVersion(ctx, { ...edit, projectId, version, savedAt });
   await bumpProjectVersion(ctx, projectId);
   return { omittedImages, stale: false, version };
 }
 
-/** 현재 버전을 밀려난 것으로 적는다. `keeps` 를 켜면 정리 작업이 지우지 않는 기록으로 남긴다. */
+/** 현재 버전을 밀려난 것으로 적는다. */
 export async function supersede(
   ctx: Pick<OwnerMutationCtx, "db">,
   current: Doc<"chapterVersions">,
-  { savedAt, keeps, memo }: { savedAt: number; keeps: boolean; memo?: string | undefined },
+  { savedAt, keep }: { savedAt: number; keep?: Keep },
 ): Promise<void> {
-  const isPromoted = keeps && current.source === "autosave";
+  const isPromoted = keep !== undefined && current.source === "autosave";
   if (isPromoted) {
     await keepBodyRefs(ctx, current);
   }
   await ctx.db.patch("chapterVersions", current._id, {
     supersededAt: savedAt,
     ...(isPromoted && { source: "manual" }),
-    ...(memo !== undefined && current.memo === undefined && { memo }),
+    ...(keep?.memo !== undefined && current.memo === undefined && { memo: keep.memo }),
   });
 }

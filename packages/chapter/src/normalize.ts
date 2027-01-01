@@ -1,3 +1,4 @@
+import { childrenOf } from "./childrenOf.js";
 import type { ChapterDoc, ChapterNode, Mark, Text } from "./document.js";
 
 /** 마크의 순서에는 뜻이 없다. 편집기의 스키마도 이 순서로 등록하면 저장된 문서와 순서가 같다. */
@@ -22,8 +23,7 @@ function normalizeNode(node: ChapterNode): ChapterNode {
   if (node.type === "text") {
     return normalizeText(node);
   }
-  const children = "content" in node ? (node.content ?? []) : [];
-  const content = mergeTexts(children.map(normalizeNode));
+  const content = mergeTexts(childrenOf(node).map(normalizeNode));
   return {
     type: node.type,
     ...("attrs" in node ? { attrs: sortKeys(node.attrs) } : {}),

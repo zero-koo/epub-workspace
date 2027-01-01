@@ -1,5 +1,6 @@
 /** 챕터를 나누고 합칠 때 각주의 참조를 읽고 고치는 일(docs/ARCHITECTURE.md §5.4). */
 
+import { childrenOf } from "./childrenOf.js";
 import type { Block, ChapterDoc, ChapterNode, FootnoteBlock, Mark, Text } from "./document.js";
 
 /** 편집기가 매기는 번호. 원본에서 온 `*` 나 `[1]` 은 작가의 글이라 고치지 않는다. */
@@ -25,9 +26,6 @@ export function partsOf({ content }: ChapterDoc): { blocks: Block[]; notes: Foot
   }
   return { blocks, notes };
 }
-
-export const childrenOf = (node: ChapterNode): readonly ChapterNode[] =>
-  "content" in node ? (node.content ?? []) : [];
 
 const footnoteOf = (node: ChapterNode): string | undefined =>
   node.type === "text" ? node.marks?.find((mark) => mark.type === "footnote")?.attrs.id : undefined;
@@ -100,4 +98,25 @@ export function numbersOf(references: readonly Reference[]): Map<string, number>
     }
   }
   return numbers;
+}
+
+/** 번호가 1 부터 빠짐없이 이어진다. 책 전체에 번호를 매긴 원본이나 섞인 번호면 거짓이고, 그런 번호는 고치지 않는다. */
+export function countsFromOne({ content }: ChapterDoc): boolean {
+  const references = referencesIn(content).filter(isNumbered);
+  const numbers = numbersOf(references);
+  return (
+    [...numbers.values()].every((number, index) => number === index + 1) &&
+    references.every(({ id, text }) => Number(text) === numbers.get(id))
+  );
+}
+
+/** 표시가 번호인 각주에 나오는 순서로 1 부터 매긴다. */
+export function renumber(content: readonly (Block | FootnoteBlock)[]): (Block | FootnoteBlock)[] {
+  const ids = [...numbersOf(referencesIn(content)).keys()];
+  const numbers = new Map(ids.map((id, index) => [id, String(index + 1)]));
+  return mapReferences(content, (reference) =>
+    isNumbered(reference)
+      ? { ...reference, text: numbers.get(reference.id) ?? reference.text }
+      : reference,
+  );
 }

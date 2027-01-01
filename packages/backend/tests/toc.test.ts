@@ -356,6 +356,27 @@ describe("챕터를 고친 뒤의 목차", () => {
     ]);
   });
 
+  it("본문과 차례가 다른 절도 본문에 하나뿐인 제목이면 그 챕터를 가리킨다", async () => {
+    const { ids, split, bookToc } = await setUp(
+      ["1화"],
+      [link("1화", 0), link("뒤", 0), link("앞", 0), link("다음", 0)],
+    );
+
+    await split(ids[0]!, "뒤", { head: ["1화", "앞", "다음"], tail: ["뒤"] });
+
+    expect(await bookToc()).toEqual([
+      ...[link("1화", 0), link("뒤", 1), link("앞", 0), link("다음", 0)],
+    ]);
+  });
+
+  it("공백만 다른 항목이 있으면 새 챕터의 항목을 또 넣지 않는다", async () => {
+    const { ids, split, bookToc } = await setUp(["1화"], [link("1화", 0), link("둘째  밤", 0)]);
+
+    await split(ids[0]!, "둘째 밤", { head: [], tail: ["둘째 밤"] });
+
+    expect(await bookToc()).toEqual([link("1화", 0), link("둘째  밤", 1)]);
+  });
+
   it("합치면 절의 항목은 앞 챕터를 가리키고, 챕터 이름만 적힌 항목은 빠진다", async () => {
     const { ids, merge, bookToc } = await setUp(partTitles, parts);
 

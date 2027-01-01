@@ -70,7 +70,7 @@ export const split = ownerMutation({
     checkChapterTitle(title);
     const { stale, version } = await saveBody(ctx, {
       ...{ chapterId, baseVersion, doc: head, source: "autosave" },
-      ...{ keepsReplaced: true, replacedMemo: "나누기 전의 글" },
+      ...{ keep: { memo: "나누기 전의 글" } },
     });
     if (stale) {
       return { stale, version };
@@ -79,8 +79,8 @@ export const split = ownerMutation({
     const body = { doc: tail, source: "manual" } as const;
     const { added } = await insertChapter(ctx, { projectId, title, isDraft }, body, chapter);
     await splitInToc(ctx, chapter, added, {
-      head: headingsOf(JSON.parse(head)),
-      tail: headingsOf(JSON.parse(tail)),
+      head: headingsOf(readChapter(head)),
+      tail: headingsOf(readChapter(tail)),
     });
     return { stale, version, chapterId: added._id };
   },
@@ -107,8 +107,8 @@ export const merge = ownerMutation({
 
     const savedAt = Date.now();
     const name = `『${chapter.title || "제목 없음"}』`;
-    await supersede(ctx, current, { savedAt, keeps: true, memo: "합치기 전의 글" });
-    await supersede(ctx, merged, { savedAt, keeps: true, memo: `${name} 합치기 전의 글` });
+    await supersede(ctx, current, { savedAt, keep: { memo: "합치기 전의 글" } });
+    await supersede(ctx, merged, { savedAt, keep: { memo: `${name} 합치기 전의 글` } });
     const version = await adoptVersions(ctx, chapterId, {
       ...{ into, from: current.version, memo: `${name}의 기록` },
     });
@@ -135,6 +135,17 @@ async function readCurrent(
   return readChapter(migrateBody({ doc, docSchemaVersion }));
 }
 
+/** 정리 작업이 지우지 않는 기록인지(`cleanup/autosaves.ts`). */
+const IS_KEPT: Record<Doc<"chapterVersions">["source"], boolean> = {
+  autosave: false,
+  manual: true,
+  import: true,
+  "pre-import-overwrite": true,
+};
+const KEPT_SOURCES = (Object.keys(IS_KEPT) as (keyof typeof IS_KEPT)[]).filter(
+  (source) => IS_KEPT[source],
+);
+
 /**
  * 챕터의 지워지지 않는 기록을 `into` 로 옮겨 `from` 다음 번호부터 매기고, 그다음 번호를 준다. 이미지 참조는 버전의 것이라
  * 그대로다. 너무 많으면 트랜잭션 한도에 걸려 아무것도 바뀌지 않는다.
@@ -145,7 +156,7 @@ async function adoptVersions(
   { into, from, memo }: { into: Id<"chapters">; from: number; memo: string },
 ): Promise<number> {
   const bySource = await Promise.all(
-    (["manual", "import", "pre-import-overwrite"] as const).map(
+    KEPT_SOURCES.map(
       async (source) =>
         await db
           .query("chapterVersions")
@@ -201,7 +212,7 @@ export const restore = ownerMutation({
     const { chapter, ...body } = await readVersion(ctx, versionId);
     return await saveBody(ctx, {
       ...{ chapterId: chapter._id, baseVersion, source: "manual" },
-      ...{ doc: migrateBody(body), dropsMissingImages: true, keepsReplaced: true },
+      ...{ doc: migrateBody(body), dropsMissingImages: true, keep: {} },
     });
   },
 });

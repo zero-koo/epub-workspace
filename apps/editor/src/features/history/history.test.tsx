@@ -134,6 +134,7 @@ function createSession(result: FlushResult = "saved", isEditable = true) {
     pause: vi.fn(),
     resume: vi.fn(),
     titleDraft: null,
+    isUnsaved: () => result !== "saved",
   };
   return session;
 }

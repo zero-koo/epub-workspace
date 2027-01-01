@@ -1,11 +1,13 @@
 import type { Block, ChapterDoc, FootnoteBlock } from "./document.js";
 import {
+  countsFromOne,
   isNumbered,
   mapReferences,
   numbersOf,
   partsOf,
   type Reference,
   referencesIn,
+  renumber,
 } from "./footnoteReferences.js";
 
 /** 챕터 하나가 통째로 빈 문단 하나다. 새 챕터가 이렇다. */
@@ -13,11 +15,11 @@ const isUnwritten = ([only, ...rest]: readonly Block[]): boolean =>
   only?.type === "paragraph" && (only.content ?? []).length === 0 && rest.length === 0;
 
 /**
- * `second` 의 글을 `first` 뒤에 잇는다. `at` 은 이어진 글이 시작하는 블록의 번호다. 상한은 보지 않으므로 저장하기 전에
+ * `second` 의 글을 `first` 뒤에 잇는다. `at` 은 이어진 글이 시작하는 블록의 번호이고, 이을 글이 없으면 마지막 블록이다. 상한은 보지 않으므로 저장하기 전에
  * `validateShape` 를 지나야 한다.
  *
- * 각주의 `id` 가 겹치면 뒤의 것을 바꾸고, 번호가 겹치면 뒤의 번호를 앞의 마지막 번호에 이어 붙인다. 나눌 때 양쪽에 둔 같은
- * 각주는 다시 하나가 된다.
+ * 각주의 `id` 가 겹치면 뒤의 것을 바꾸고, 번호가 겹치면 뒤의 번호를 앞의 마지막 번호에 이어 붙인다. 두 챕터의 번호가
+ * 모두 1 부터 차례로 매긴 것이면 이은 글에도 차례로 매긴다. 나눌 때 양쪽에 둔 같은 각주는 다시 하나가 된다.
  */
 export function joinChapters(
   first: ChapterDoc,
@@ -33,15 +35,15 @@ export function joinChapters(
   const shift = shiftOf(
     [...headNumbers.values()],
     [...numbersOf(referencesIn(second.content))].flatMap(([id, number]) =>
-      shared.has(id) ? [] : number,
+      shared.has(id) && headNumbers.has(id) ? [] : number,
     ),
   );
   const change = (reference: Reference): Reference => {
     const { id, text } = reference;
-    const number = shared.has(id) ? headNumbers.get(id) : Number(text) + shift;
+    const number = (shared.has(id) ? headNumbers.get(id) : undefined) ?? Number(text) + shift;
     return {
       id: shared.has(id) ? id : (ids.get(id) ?? id),
-      text: isNumbered(reference) && number !== undefined ? String(number) : text,
+      text: isNumbered(reference) ? String(number) : text,
     };
   };
   const notes = mapReferences(
@@ -52,8 +54,12 @@ export function joinChapters(
   const headBlocks = isUnwritten(head.blocks) ? [] : head.blocks;
   const tailBlocks =
     isUnwritten(tail.blocks) && headBlocks.length > 0 ? [] : mapReferences(tail.blocks, change);
-  const content = [...headBlocks, ...tailBlocks, ...head.notes, ...notes];
-  return { doc: { type: "doc", content } as unknown as ChapterDoc, at: headBlocks.length };
+  const joined = [...headBlocks, ...tailBlocks, ...head.notes, ...notes];
+  const content = countsFromOne(first) && countsFromOne(second) ? renumber(joined) : joined;
+  return {
+    doc: { type: "doc", content } as unknown as ChapterDoc,
+    at: tailBlocks.length > 0 ? headBlocks.length : headBlocks.length - 1,
+  };
 }
 
 const idOf = ({ attrs }: FootnoteBlock): string => attrs.id;
