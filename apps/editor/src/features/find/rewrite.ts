@@ -1,4 +1,4 @@
-/** 책 전체에서 바꾸기와 그 되돌리기(docs/ARCHITECTURE.md §9.6). 챕터마다 따로 저장해 하나가 막혀도 나머지는 바뀐다. */
+/** 책 전체에서 바꾸기와 그 되돌리기(docs/ARCHITECTURE.md §9.7). 챕터마다 따로 저장해 하나가 막혀도 나머지는 바뀐다. */
 
 import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";

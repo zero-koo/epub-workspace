@@ -15,10 +15,11 @@ import { BLOCKED_MESSAGES, copyVersion, restoreVersion } from "./actions.js";
 import { useHold } from "./hold.js";
 import { KeepDialog } from "./keepDialog.js";
 import { createOldImages } from "./oldImages.js";
-import { OldText } from "./oldText.js";
 import { useOpenings } from "./openings.js";
+import { useShownText } from "./shownText.js";
 import { VersionList } from "./versionList.js";
-import { sourceLabel, useVersions, type Version } from "./versions.js";
+import { VersionPane } from "./versionPane.js";
+import { useVersions, type Version } from "./versions.js";
 
 interface HistoryWindowProps extends PanelProps {
   book: BookSession;
@@ -49,17 +50,19 @@ export function HistoryWindow({ book, chapterId: opened, open, onClose }: Histor
   const [working, setWorking] = useState<"restore" | "copy" | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [retries, setRetries] = useState(0);
-  const [shownId, setShownId] = useState<Version["_id"] | null>(null);
+  const [isComparing, setIsComparing] = useState(false);
   const [isKeeping, setIsKeeping] = useState(false);
   const keepings = useOpenings(isKeeping);
 
   const [current, previous] = pages.versions;
   const selected = picked ?? previous ?? current;
-  const canRestore =
-    hold !== null &&
-    current !== undefined &&
-    selected?._id !== current._id &&
-    selected?._id === shownId;
+  const isCurrent = selected?._id === current?._id;
+  const shown = useShownText(
+    selected,
+    isComparing && !isCurrent ? (current ?? null) : null,
+    retries,
+  );
+  const canRestore = hold !== null && !isCurrent && shown.kind === "ready";
   const title = chapters?.find(({ _id }) => _id === chapterId)?.title || "제목 없음";
 
   /** 새 목록에서도 보던 기록이 골라져 있다. */
@@ -177,26 +180,19 @@ export function HistoryWindow({ book, chapterId: opened, open, onClose }: Histor
         {notice !== null && <Banner title={notice.text} tone={notice.tone} />}
         <div className="flex min-h-0 flex-1 flex-col gap-4 md:flex-row-reverse">
           <VersionList onSelect={setPicked} pages={pages} selected={selected} />
-          <section
-            aria-label="고른 기록의 글"
-            className="h-72 shrink-0 overflow-y-auto rounded-control border border-line bg-bg md:h-auto md:min-w-0 md:flex-1 md:shrink"
-            // biome-ignore lint/a11y/noNoninteractiveTabindex: 긴 글을 키보드로 밀려면 초점을 받아야 한다
-            tabIndex={0}
-          >
-            {selected !== undefined && (
-              <div className="mx-auto flex max-w-140 flex-col gap-6 px-6 py-6">
-                <Heading isCurrent={selected._id === current?._id} version={selected} />
-                <OldText
-                  images={images}
-                  key={`${selected._id}${retries}`}
-                  language={project?.language}
-                  onShown={() => setShownId(selected._id)}
-                  onRetry={() => setRetries(retries + 1)}
-                  version={selected}
-                />
-              </div>
-            )}
-          </section>
+          {selected !== undefined && (
+            <VersionPane
+              images={images}
+              isComparing={isComparing}
+              isCurrent={isCurrent}
+              isOnly={previous === undefined}
+              language={project?.language}
+              onCompare={setIsComparing}
+              onRetry={() => setRetries(retries + 1)}
+              shown={shown}
+              version={selected}
+            />
+          )}
         </div>
       </div>
       {hold !== null && current !== undefined && keepings > 0 && (
@@ -215,22 +211,5 @@ export function HistoryWindow({ book, chapterId: opened, open, onClose }: Histor
         />
       )}
     </Dialog>
-  );
-}
-
-/** 목록에서 두 줄로 줄인 메모를 여기서 모두 보인다. */
-function Heading({ version, isCurrent }: { version: Version; isCurrent: boolean }) {
-  const moment = formatMoment(version.savedAt, Date.now());
-  return (
-    <div className="flex flex-col gap-1 text-muted text-status">
-      <p>
-        {isCurrent
-          ? `현재 · ${moment} · ${sourceLabel(version)}`
-          : `${moment} · ${sourceLabel(version)}`}
-      </p>
-      {version.memo !== undefined && (
-        <p className="wrap-anywhere whitespace-pre-line text-text">{version.memo}</p>
-      )}
-    </div>
   );
 }
