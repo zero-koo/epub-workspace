@@ -1,14 +1,12 @@
-import { draggable } from "@atlaskit/pragmatic-drag-and-drop/element/adapter";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
+import type { Part } from "@epub/backend/convex/lib/outline.js";
 import { Link } from "@tanstack/react-router";
-import { Ellipsis } from "lucide-react";
-import { type FocusEvent, type KeyboardEvent, type ReactNode, useEffect, useRef } from "react";
+import type { ReactNode } from "react";
 import type { SaveStatus } from "../../contracts.js";
-import { isComposing } from "../../lib/shortcuts.js";
-import { IconButton } from "../../ui/button.js";
-import { ContextMenu, Menu, MenuItem, MenuSeparator } from "../../ui/menu.js";
-import { type Chapter, titleOf } from "./chapter.js";
-import { dragDataOf } from "./dragging.js";
+import { MenuItem, MenuSeparator, Submenu } from "../../ui/menu.js";
+import { titleOf } from "./chapter.js";
+import { LineFrame, type LineKeys, type LinePlace } from "./lineFrame.js";
+import type { ChapterLine } from "./lines.js";
 import type { Step } from "./order.js";
 
 /** 서버에 아직 없는 글이 있는 상태. 오프라인도 그렇다. */
@@ -21,100 +19,52 @@ const IS_UNSAVED: Record<SaveStatus["kind"], boolean> = {
   rejected: true,
 };
 
-const FOCUS_KEYS: Record<string, Step> = {
-  ArrowUp: "up",
-  ArrowDown: "down",
-  Home: "top",
-  End: "bottom",
-};
-const MOVE_KEYS: Record<string, Step> = { ArrowUp: "up", ArrowDown: "down" };
-
-/** 줄에서 고를 수 있는 일. */
-export interface RowActions {
-  onFocusStep: (step: Step) => void;
+/** 챕터의 줄에서 고를 수 있는 일. */
+export interface RowActions extends LineKeys {
   onMove: (step: Step) => void;
-  onRename: () => void;
+  /** 그 부의 끝으로, `null` 이면 지금 부의 바로 뒤로 옮긴다. */
+  onMoveTo: (part: Part | null) => void;
+  onStartPart: () => void;
   onDraft: () => void;
   onMerge: () => void;
   onHistory: () => void;
   onRemove: () => void;
 }
 
-export interface RowProps extends RowActions {
-  onFocus: () => void;
-  onBlur: (event: FocusEvent) => void;
+export interface RowProps extends RowActions, LinePlace {
   projectId: Id<"projects">;
-  chapter: Chapter;
-  index: number;
-  count: number;
-  /** 목록의 맨 위에서 줄까지. */
-  top: number;
-  height: number;
+  line: ChapterLine;
+  /** 책에 있는 부. */
+  parts: readonly Part[];
   /** 줄을 가릴 수 있는 붙박이 머리의 높이. */
   headerHeight: number;
+  /** 책의 첫 챕터라 합칠 앞 챕터가 없다. */
+  isFirst: boolean;
   isCurrent: boolean;
-  /** `Tab` 으로 들어오면 초점을 받는 줄. 목록에 하나다. */
-  isTabStop: boolean;
-  isDragged: boolean;
   status: SaveStatus | undefined;
 }
 
-export function Row({
-  projectId,
-  chapter,
-  index,
-  count,
-  top,
-  height,
-  headerHeight,
-  isCurrent,
-  isTabStop,
-  isDragged,
-  status,
-  onFocus,
-  onBlur,
-  ...actions
-}: RowProps) {
-  const rowRef = useRef<HTMLLIElement>(null);
-  const moreRef = useRef<HTMLButtonElement>(null);
-  const tabIndex = isTabStop ? 0 : -1;
-
-  useEffect(() => {
-    const element = rowRef.current;
-    return element === null
-      ? undefined
-      : draggable({ element, getInitialData: () => dragDataOf(chapter._id) });
-  }, [chapter._id]);
-
-  const onKeyDown = (event: KeyboardEvent) => {
-    const run = keyAction(event, actions, () => moreRef.current?.click());
-    if (run !== undefined && !isComposing(event)) {
-      event.preventDefault();
-      run();
-    }
-  };
-
-  const items = <Items actions={actions} chapter={chapter} count={count} index={index} />;
+export function Row(props: RowProps) {
+  const { projectId, line, parts, headerHeight, isCurrent, status } = props;
+  const { chapter, within } = line;
+  const level = within === null ? 1 : 2;
   return (
-    <ContextMenu items={items}>
-      <li
-        aria-posinset={index + 1}
-        aria-setsize={count}
-        className={`group absolute inset-x-2 top-0 flex items-center rounded-row focus-within:z-1 hover:bg-selected ${isCurrent ? "bg-selected" : ""} ${isDragged ? "opacity-50" : ""}`}
-        ref={rowRef}
-        // biome-ignore lint/style/noInlineStyles: 보이는 줄만 그려 자리를 셈한다
-        style={{ height, transform: `translateY(${top}px)` }}
-      >
+    <LineFrame
+      anchor={{ chapterId: chapter._id }}
+      className={isCurrent ? "bg-selected" : ""}
+      items={<Items {...props} />}
+      keys={props}
+      level={parts.length === 0 ? undefined : level}
+      place={props}
+    >
+      {(focusable) => (
         <Link
+          {...focusable}
           aria-current={isCurrent ? "page" : undefined}
           className={`flex h-full min-w-0 flex-1 items-center gap-2 rounded-row px-2 ${isCurrent ? "font-semibold" : ""}`}
           draggable={false}
-          onBlur={onBlur}
-          onFocus={onFocus}
-          onKeyDown={onKeyDown}
           params={{ projectId, chapterId: chapter._id }}
           style={{ scrollMarginTop: headerHeight }}
-          tabIndex={tabIndex}
           to="/books/$projectId/chapters/$chapterId"
         >
           <span className={`min-w-0 flex-1 truncate ${chapter.title === "" ? "text-muted" : ""}`}>
@@ -125,25 +75,8 @@ export function Row({
             <Mark className="text-danger">저장 안 됨</Mark>
           ) : null}
         </Link>
-        <span className="shrink-0 opacity-0 focus-within:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 has-data-popup-open:opacity-100 pointer-coarse:opacity-100">
-          <Menu
-            align="end"
-            trigger={
-              <IconButton
-                icon={Ellipsis}
-                label="더 보기"
-                onBlur={onBlur}
-                onFocus={onFocus}
-                ref={moreRef}
-                tabIndex={tabIndex}
-              />
-            }
-          >
-            {items}
-          </Menu>
-        </span>
-      </li>
-    </ContextMenu>
+      )}
+    </LineFrame>
   );
 }
 
@@ -151,37 +84,12 @@ function Mark({ className, children }: { className: string; children: ReactNode 
   return <span className={`shrink-0 font-normal text-label ${className}`}>{children}</span>;
 }
 
-/** 줄에 초점이 있을 때의 키(docs/SCREENS.md §10). `Enter` 는 링크가 한다. */
-function keyAction(
-  { key, altKey, ctrlKey, metaKey, shiftKey }: KeyboardEvent,
-  { onFocusStep, onMove, onRename }: RowActions,
-  openMenu: () => void,
-): (() => void) | undefined {
-  if (ctrlKey || metaKey) {
-    return;
-  }
-  if (shiftKey) {
-    return key === "F10" && !altKey ? openMenu : undefined;
-  }
-  if (altKey) {
-    const step = MOVE_KEYS[key];
-    return step && (() => onMove(step));
-  }
-  const step = FOCUS_KEYS[key];
-  return key === "F2" ? onRename : step && (() => onFocusStep(step));
-}
-
-interface ItemsProps {
-  chapter: Chapter;
-  index: number;
-  count: number;
-  actions: RowActions;
-}
-
-function Items({ chapter, index, count, actions }: ItemsProps) {
-  const { onMove, onRename, onDraft, onMerge, onHistory, onRemove } = actions;
-  const isFirst = index === 0;
-  const isLast = index === count - 1;
+function Items({ line, parts, isFirst, ...actions }: RowProps) {
+  const { onMove, onMoveTo, onStartPart, onRename, onDraft, onMerge, onHistory, onRemove } =
+    actions;
+  const { chapter, within, position, count } = line;
+  const isTop = position === 0;
+  const isBottom = position === count - 1;
   return (
     <>
       <MenuItem onSelect={onRename} shortcut="F2">
@@ -191,17 +99,40 @@ function Items({ chapter, index, count, actions }: ItemsProps) {
         {chapter.isDraft ? "초안 표시 지우기" : "초안으로 표시"}
       </MenuItem>
       <MenuSeparator />
-      <MenuItem isDisabled={isFirst} onSelect={() => onMove("up")} shortcut="Alt+↑">
+      <MenuItem
+        isDisabled={isTop && within === null}
+        onSelect={() => onMove("up")}
+        shortcut="Alt+↑"
+      >
         위로 옮기기
       </MenuItem>
-      <MenuItem isDisabled={isLast} onSelect={() => onMove("down")} shortcut="Alt+↓">
+      <MenuItem
+        isDisabled={isBottom && within === null}
+        onSelect={() => onMove("down")}
+        shortcut="Alt+↓"
+      >
         아래로 옮기기
       </MenuItem>
-      <MenuItem isDisabled={isFirst} onSelect={() => onMove("top")}>
+      <MenuItem isDisabled={isTop} onSelect={() => onMove("top")}>
         맨 위로
       </MenuItem>
-      <MenuItem isDisabled={isLast} onSelect={() => onMove("bottom")}>
+      <MenuItem isDisabled={isBottom} onSelect={() => onMove("bottom")}>
         맨 아래로
+      </MenuItem>
+      {parts.length > 0 && (
+        <Submenu label="다른 부로 옮기기">
+          {parts
+            .filter(({ partId }) => partId !== within?.partId)
+            .map((part) => (
+              <MenuItem key={part.partId} onSelect={() => onMoveTo(part)}>
+                {titleOf(part)}
+              </MenuItem>
+            ))}
+          {within !== null && <MenuItem onSelect={() => onMoveTo(null)}>부 밖으로</MenuItem>}
+        </Submenu>
+      )}
+      <MenuItem isDisabled={isTop && within !== null} onSelect={onStartPart}>
+        여기부터 새 부
       </MenuItem>
       <MenuItem isDisabled={isFirst} onSelect={onMerge}>
         앞 챕터에 합치기

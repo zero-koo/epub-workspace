@@ -1,11 +1,13 @@
 import { type RefObject, useLayoutEffect, useState } from "react";
+import type { Heights } from "./lines.js";
 
 /** Tailwind 의 간격 1 은 0.25rem 이다. 줄은 `h-9` 와 같다. */
 const ROW_REM = 2.25;
+const GAP_REM = 0.5;
 const SCROLLS = /auto|scroll/u;
 
 export interface Geometry {
-  rowHeight: number;
+  heights: Heights;
   /** 미는 상자의 맨 위에서 목록까지. 좁은 창의 서랍에서는 앞에 레일이 있다. */
   listTop: number;
   /** 위에 붙박이로 있는 머리의 높이. */
@@ -26,11 +28,10 @@ export function useGeometry(
   listRef: RefObject<HTMLElement | null>,
   headerRef: RefObject<HTMLElement | null>,
 ): Geometry {
-  const [geometry, setGeometry] = useState<Geometry>(() => ({
-    rowHeight: ROW_REM * Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
-    listTop: 0,
-    headerHeight: 0,
-  }));
+  const [geometry, setGeometry] = useState<Geometry>(() => {
+    const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+    return { heights: { row: ROW_REM * rem, gap: GAP_REM * rem }, listTop: 0, headerHeight: 0 };
+  });
   useLayoutEffect(() => {
     const [list, scroller] = [listRef.current, scrollerOf(listRef.current)];
     if (list === null || scroller === null) {

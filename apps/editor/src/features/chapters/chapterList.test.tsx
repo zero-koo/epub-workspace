@@ -22,6 +22,7 @@ import { ChapterList } from "./index.js";
 
 const server = vi.hoisted(() => ({
   list: undefined as unknown,
+  parts: undefined as unknown,
   create: vi.fn(),
   remove: vi.fn(),
   merge: vi.fn(),
@@ -31,8 +32,13 @@ vi.mock("convex/react", () => ({
     mutation: (_: unknown, args: unknown) => server.merge(args),
     connectionState: () => ({ isWebSocketConnected: true }),
   }),
-  useQueries: (queries: object) =>
-    Object.fromEntries(Object.keys(queries).map((key) => [key, server.list])),
+  useQueries: (queries: Record<string, { query: FunctionReference<"query"> }>) =>
+    Object.fromEntries(
+      Object.entries(queries).map(([key, { query }]) => [
+        key,
+        getFunctionName(query) === "parts:list" ? server.parts : server.list,
+      ]),
+    ),
   useMutation: (mutation: FunctionReference<"mutation">) => {
     const { create, remove } = server;
     const send = { "chapters:create": create, "chapters:remove": remove }[
@@ -57,6 +63,8 @@ let root: Root;
 const settle = async (step: () => void) => await Promise.resolve(act(async () => step()));
 
 beforeEach(() => {
+  server.parts = [];
+  localStorage.clear();
   server.create.mockReset();
   server.remove.mockReset();
   server.merge.mockReset();
@@ -139,6 +147,11 @@ async function choose(index: number, name: string) {
   await press("[role=menuitem]", name);
 }
 
+async function chooseNew(name: string) {
+  await settle(() => document.querySelector<HTMLElement>("[aria-label='새로 만들기']")?.click());
+  await press("[role=menuitem]", name);
+}
+
 const press = async (selector: string, name: string) =>
   await settle(() =>
     [...document.querySelectorAll<HTMLElement>(selector)]
@@ -182,13 +195,15 @@ it("지금 챕터는 저장하고 멈춘 뒤에 지우고, 지우지 못하면 �
 it("챕터가 없으면 그렇게 적고, 새 챕터를 만들 수 있다", async () => {
   await open([], {}, null);
   expect(document.body.textContent).toContain("챕터가 없습니다.");
-  expect(document.querySelector<HTMLButtonElement>("[aria-label='새 챕터']")?.disabled).toBe(false);
+  expect(document.querySelector<HTMLButtonElement>("[aria-label='새로 만들기']")?.disabled).toBe(
+    false,
+  );
 });
 
 it("새 챕터는 하나 큰 번호로 만들고, 원고에 제목 칸으로 가라고 알리며 연다", async () => {
   server.create.mockResolvedValue("새것");
   const router = await open([chapter("1화"), chapter("2화")]);
-  await settle(() => document.querySelector<HTMLElement>("[aria-label='새 챕터']")?.click());
+  await chooseNew("새 챕터");
   expect(server.create).toHaveBeenCalledExactlyOnceWith({ projectId, title: "3화" });
   expect(router.state.location.pathname).toBe("/books/book/chapters/새것");
   expect(router.state.location.state.focusTitle).toBe(true);
@@ -203,7 +218,7 @@ it("쓰는 도중 로그인이 풀려도 목록이 남는다", async () => {
   await open([chapter("1화"), chapter("2화")]);
   server.list = new ConvexError({ code: "unauthenticated" });
   server.create.mockRejectedValue(server.list);
-  await settle(() => document.querySelector<HTMLElement>("[aria-label='새 챕터']")?.click());
+  await chooseNew("새 챕터");
   expect(document.querySelector("[role=alert]")?.textContent).toBe(codeMessage("unauthenticated"));
   expect([textOf(0), textOf(1)]).toEqual(["1화", "2화"]);
 });
@@ -265,4 +280,77 @@ it.each([
   expect(alert).toContain(text);
   expect(alert).toContain("아무것도 바꾸지 않았습니다.");
   expect(router.state.location.pathname).toBe("/");
+});
+
+const partOf = (title: string, names: string[]) => ({
+  partId: title,
+  title,
+  chapterIds: names.map(idOf),
+});
+const lineNames = () =>
+  [...document.querySelectorAll("li :is(a, button[aria-expanded]:not([aria-haspopup]))")].map(
+    ({ textContent }) => textContent,
+  );
+
+it.each([
+  ["부 안", "2화", "1부"],
+  ["부 밖", "1화", null],
+])("지금 챕터가 %s이면 새 챕터도 거기에 만든다", async (_, current, partId) => {
+  server.create.mockResolvedValue("새것");
+  server.parts = [{ chapterId: idOf("1화") }, partOf("1부", ["2화"])];
+  await open([chapter("1화"), chapter("2화")], {}, idOf(current));
+  await chooseNew("새 챕터");
+  expect(server.create).toHaveBeenCalledExactlyOnceWith({ projectId, title: "3화", partId });
+});
+
+it("부가 있으면 깊이를 알리고, 없으면 지금과 같은 목록이다", async () => {
+  const levels = () =>
+    [...document.querySelectorAll("li")].map((line) => line.getAttribute("aria-level"));
+  await open([chapter("1화"), chapter("2화")]);
+  expect(levels()).toEqual([null, null]);
+  await settle(() => root.unmount());
+  root = createRoot(document.querySelector("div")!);
+  server.parts = [partOf("1부", ["1화"]), { chapterId: idOf("2화") }];
+  await open([chapter("1화"), chapter("2화")]);
+  expect(levels()).toEqual(["1", "2", "1"]);
+});
+
+it("챕터가 없어도 부가 있으면 부를 보인다", async () => {
+  server.parts = [partOf("1부", [])];
+  await open([], {}, null);
+  expect(lineNames()).toEqual(["1부챕터 0개"]);
+  expect(document.body.textContent).not.toContain("챕터가 없습니다.");
+});
+
+it("접은 부는 이 기기에 책마다 남는다", async () => {
+  server.parts = [partOf("1부", ["1화", "2화"])];
+  await open([chapter("1화"), chapter("2화")], {}, null);
+  await press("button[aria-expanded]", "1부챕터 2개");
+  expect(lineNames()).toEqual(["1부챕터 2개"]);
+  await settle(() => root.unmount());
+  root = createRoot(document.querySelector("div")!);
+  await open([chapter("1화"), chapter("2화")], {}, null);
+  expect(lineNames()).toEqual(["1부챕터 2개"]);
+  expect(Object.keys(localStorage)).toEqual([`collapsedParts:${projectId}`]);
+});
+
+it("부를 불러오지 못하면 목록 대신 알린다", async () => {
+  server.parts = new Error("서버");
+  await open([chapter("1화")]);
+  expect(document.body.textContent).toContain("챕터 목록을 불러오지 못했습니다.");
+  expect(document.querySelectorAll("li")).toHaveLength(0);
+});
+
+it("챕터와 부를 더해 8,192줄이어도 보이는 줄만 그린다", async () => {
+  const chapters = Array.from({ length: 8092 }, (_, index) => chapter(`${index}`));
+  server.parts = Array.from({ length: 100 }, (_, index) =>
+    partOf(
+      `부 ${index}`,
+      chapters.slice(index * 81, index === 99 ? undefined : (index + 1) * 81).map(({ _id }) => _id),
+    ),
+  );
+  await open(chapters, {}, idOf("0"));
+  const count = document.querySelectorAll("li").length;
+  expect(count).toBeGreaterThan(10);
+  expect(count).toBeLessThan(60);
 });

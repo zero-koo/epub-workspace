@@ -1,8 +1,17 @@
-/** 챕터의 순서를 바꾸는 셈. 끌기, 메뉴, 키보드가 모두 「몇 번째로」 하나로 모인다. */
+/** 목록에서 챕터와 부가 갈 자리를 고르는 셈. 끌기, 메뉴, 키보드가 모두 `Place` 하나로 모인다. */
 
-interface Identified<Id> {
-  _id: Id;
-}
+import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
+import {
+  type Anchor,
+  anchorOf,
+  chaptersIn,
+  endOfBook,
+  endOfPart,
+  isPart,
+  type Outline,
+  type Part,
+  type Place,
+} from "@epub/backend/convex/lib/outline.js";
 
 export type Step = "up" | "down" | "top" | "bottom";
 
@@ -20,29 +29,77 @@ export function stepFrom(index: number, step: Step, count: number): number {
   }
 }
 
-/** 줄 사이의 틈에 놓았을 때의 자리. 맨 위의 틈이 0 이고, 자기 위와 아래의 틈은 제자리다. */
-export const indexAtGap = (from: number, gap: number): number => (gap > from ? gap - 1 : gap);
-
-/** `to` 번째로 옮기면 바로 앞에 오는 것. 맨 앞이면 `null` 이다. 서버는 자리를 이것으로 받는다. */
-export function previousAt<Id>(
-  items: readonly Identified<Id>[],
-  from: number,
-  to: number,
-): Id | null {
-  return items[to > from ? to : to - 1]?._id ?? null;
+/**
+ * 한 걸음 옮긴 챕터의 자리. 더 갈 곳이 없으면 `null` 이다. 부의 끝에서는 부 밖으로 나오고, 부 옆에서는 그 부로 들어간다.
+ * 맨 위와 맨 아래는 지금 있는 부 안에서, 부 밖이면 책에서다.
+ */
+export function chapterStep(outline: Outline, chapterId: Id<"chapters">, step: Step): Place | null {
+  const index = outline.findIndex((each) => chaptersIn(each).includes(chapterId));
+  const item = outline[index];
+  if (item === undefined) {
+    return null;
+  }
+  return isPart(item)
+    ? stepInPart(outline, { part: item, index, chapterId }, step)
+    : stepOutside(outline, index, step);
 }
 
-/** 서버의 `chapterOps.move` 와 같은 순서를 만든다. 둘 가운데 하나라도 없으면 그대로 둔다. */
-export function placeAfter<Id, Item extends Identified<Id>>(
-  items: Item[],
-  id: Id,
-  after: Id | null,
-): Item[] {
-  const moving = items.find(({ _id }) => _id === id);
-  const others = items.filter((item) => item !== moving);
-  const previous = others.findIndex(({ _id }) => _id === after);
-  if (moving === undefined || (after !== null && previous === -1)) {
-    return items;
+function stepInPart(
+  outline: Outline,
+  { part, index, chapterId }: { part: Part; index: number; chapterId: Id<"chapters"> },
+  step: Step,
+): Place | null {
+  const { partId, chapterIds } = part;
+  const at = chapterIds.indexOf(chapterId);
+  const to = stepFrom(at, step, chapterIds.length);
+  if (to !== at) {
+    const previous = chapterIds[to > at ? to : to - 1];
+    return { partId, after: previous === undefined ? null : { chapterId: previous } };
   }
-  return others.toSpliced(previous + 1, 0, moving);
+  switch (step) {
+    case "up":
+      return { partId: null, after: anchorAt(outline, index - 1) };
+    case "down":
+      return { partId: null, after: { partId } };
+    default:
+      return null;
+  }
+}
+
+function stepOutside(outline: Outline, index: number, step: Step): Place | null {
+  const to = stepFrom(index, step, outline.length);
+  const beside = outline[to];
+  if (to === index || beside === undefined) {
+    return null;
+  }
+  switch (step) {
+    case "up":
+      return isPart(beside)
+        ? endOfPart(beside)
+        : { partId: null, after: anchorAt(outline, to - 1) };
+    case "down":
+      return isPart(beside)
+        ? { partId: beside.partId, after: null }
+        : { partId: null, after: anchorOf(beside) };
+    case "top":
+      return { partId: null, after: null };
+    case "bottom":
+      return endOfBook(outline);
+  }
+}
+
+const anchorAt = (outline: Outline, index: number): Anchor | null => {
+  const item = index < 0 ? undefined : outline[index];
+  return item === undefined ? null : anchorOf(item);
+};
+
+/** 한 걸음 옮긴 부의 앞에 올 것. 더 갈 곳이 없으면 `undefined` 다. */
+export function partStep(
+  outline: Outline,
+  partId: string,
+  step: "up" | "down",
+): Anchor | null | undefined {
+  const index = outline.findIndex((item) => isPart(item) && item.partId === partId);
+  const to = stepFrom(index, step, outline.length);
+  return to === index ? undefined : anchorAt(outline, step === "up" ? to - 1 : to);
 }

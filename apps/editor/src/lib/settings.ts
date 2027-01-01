@@ -1,6 +1,6 @@
 /** 이 기기에만 남는 설정(docs/SCREENS.md §17). 화면색은 첫 그림보다 먼저 정해야 해서 `src/theme.ts` 에 있다. */
 
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 
 interface Setting<Value extends string> {
   key: string;
@@ -71,3 +71,19 @@ export const lastChapterOf = (projectId: string): string | null => read(lastChap
 
 export const rememberChapter = (projectId: string, chapterId: string): void =>
   write(lastChapterKey(projectId), chapterId);
+
+const collapsedPartsKey = (projectId: string): string => `collapsedParts:${projectId}`;
+
+/** 이 기기에서 접어 둔 부. 없어진 부의 id 도 남아 있을 수 있다. */
+export function useCollapsedParts(
+  projectId: string,
+): [ReadonlySet<string>, (partIds: Iterable<string>) => void] {
+  const key = collapsedPartsKey(projectId);
+  const stored = useSyncExternalStore(
+    subscribe,
+    () => read(key) ?? "",
+    () => "",
+  );
+  const partIds = useMemo(() => new Set(stored.split(" ").filter(Boolean)), [stored]);
+  return [partIds, (next) => write(key, [...next].join(" "))];
+}

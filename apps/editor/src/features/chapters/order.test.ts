@@ -1,32 +1,32 @@
+import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
+import { isPart, type Outline, placeChapter, placePart } from "@epub/backend/convex/lib/outline.js";
 import { expect, it } from "vitest";
-import { indexAtGap, placeAfter, previousAt, type Step, stepFrom } from "./order.js";
+import { chapterStep, partStep, type Step, stepFrom } from "./order.js";
 
-const book = ["가", "나", "다", "라"].map((_id) => ({ _id }));
-const idsOf = (items: { _id: string }[]) => items.map(({ _id }) => _id).join("");
-const moveTo = (from: number, to: number) =>
-  idsOf(placeAfter(book, book[from]!._id, previousAt(book, from, to)));
+const idOf = (name: string) => name as Id<"chapters">;
 
-it.each([
-  [1, 0, "나가다라"],
-  [0, 1, "나가다라"],
-  [0, 3, "나다라가"],
-  [3, 0, "라가나다"],
-  [1, 2, "가다나라"],
-  [2, 2, "가나다라"],
-])("%i 번째를 %i 번째로 옮긴다", (from, to, expected) => {
-  expect(moveTo(from, to)).toBe(expected);
-});
+/** `가[나다]라` 는 챕터 가, 나와 다가 든 부, 챕터 라다. 부의 id 는 왼쪽부터 0, 1 이다. */
+function outlineOf(text: string): Outline {
+  const blocks = text.match(/\[[^\]]*\]|[^[\]]/gu) ?? [];
+  const parts = blocks.filter((block) => block.startsWith("["));
+  return blocks.map((block) =>
+    block.startsWith("[")
+      ? {
+          partId: String(parts.indexOf(block)),
+          title: "",
+          chapterIds: [...block.slice(1, -1)].map(idOf),
+        }
+      : { chapterId: idOf(block) },
+  );
+}
+const textOf = (outline: Outline) =>
+  outline.map((item) => (isPart(item) ? `[${item.chapterIds.join("")}]` : item.chapterId)).join("");
 
-it("끌어 놓은 틈의 자리에 온다", () => {
-  const gaps = [0, 1, 2, 3, 4];
-  expect(gaps.map((gap) => moveTo(1, indexAtGap(1, gap)))).toEqual([
-    "나가다라",
-    "가나다라",
-    "가나다라",
-    "가다나라",
-    "가다라나",
-  ]);
-});
+function afterStep(outline: Outline, name: string, step: Step) {
+  const place = chapterStep(outline, idOf(name), step);
+  const next = place && placeChapter(outline, idOf(name), place);
+  return next && textOf(next);
+}
 
 it.each<[Step, number[]]>([
   ["up", [0, 0, 1]],
@@ -37,7 +37,42 @@ it.each<[Step, number[]]>([
   expect([0, 1, 2].map((index) => stepFrom(index, step, 3))).toEqual(expected);
 });
 
-it("그 사이에 지워진 챕터가 끼면 순서를 그대로 둔다", () => {
-  expect(placeAfter(book, "마", null)).toEqual(book);
-  expect(placeAfter(book, "가", "마")).toEqual(book);
+it.each<[string, string, Step, string | null]>([
+  ["가나다", "나", "up", "나가다"],
+  ["가나다", "나", "down", "가다나"],
+  ["가나다", "다", "top", "다가나"],
+  ["가나다", "가", "bottom", "나다가"],
+  ["가나다", "가", "up", null],
+  ["가나다", "다", "bottom", null],
+  // 부 안에서는 부의 끝까지 가고, 그다음에 밖으로 나온다.
+  ["가[나다]라", "다", "up", "가[다나]라"],
+  ["가[나다]라", "나", "up", "가나[다]라"],
+  ["가[나다]라", "다", "down", "가[나]다라"],
+  ["[나다]", "나", "up", "나[다]"],
+  ["가[나다라]", "라", "top", "가[라나다]"],
+  ["가[나다라]", "나", "bottom", "가[다라나]"],
+  ["가[나다]", "나", "top", null],
+  // 부 옆에서는 그 부로 들어간다.
+  ["가[나다]라", "가", "down", "[가나다]라"],
+  ["가[나다]라", "라", "up", "가[나다라]"],
+  ["가[]", "가", "down", "[가]"],
+  ["가[나다]라", "가", "bottom", "[나다]라가"],
+  ["가[나다]라", "라", "top", "라가[나다]"],
+])("『%s』에서 %s 를 %s 로 옮기면 『%s』다", (text, name, step, expected) => {
+  expect(afterStep(outlineOf(text), name, step)).toBe(expected);
+});
+
+it.each<["up" | "down", string | null]>([
+  ["up", "[나다]가[라]"],
+  ["down", "가[라][나다]"],
+])("부는 %s 로 한 칸씩 챕터째 옮긴다", (step, expected) => {
+  const outline = outlineOf("가[나다][라]");
+  const after = partStep(outline, "0", step);
+  const next = after === undefined ? null : placePart(outline, "0", after);
+  expect(next && textOf(next)).toBe(expected);
+});
+
+it("끝에 있는 부는 더 가지 않는다", () => {
+  expect(partStep(outlineOf("[가]나"), "0", "up")).toBeUndefined();
+  expect(partStep(outlineOf("가[나]"), "0", "down")).toBeUndefined();
 });
