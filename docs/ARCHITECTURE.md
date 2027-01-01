@@ -136,6 +136,7 @@ projects                                       -- 책 한 권
   title, language                              -- 예: 'ko'
   metadata        { author?, publisher?, isbn?, description?, subjects[], contributors[] }
   coverAssetId?   → assets
+  coverColor?                                  -- 지금 표지에서 고른 색의 이름. 브라우저가 계산한다(ADR-0028)
   sourceAssetId?  → assets                     -- 가져온 원본 EPUB
   lifecycle       { state: 'importing' }
                   | { state: 'active' }
@@ -283,7 +284,7 @@ auditLog                                       -- 추가만 하는 운영 감사
   - **이름 바꾸기**: 챕터 제목과 같던 항목만 따라간다. 제목을 다르게 적은 항목은 그대로다.
   - **지우기**: 항목을 뺀다. 다른 챕터를 묶던 항목은 묶는 제목으로 남는다. 챕터를 가리키는 항목이 하나도 없으면 목차를 지운다.
   - **초안**: 목차는 그대로 두고 내보낼 때 뺀다. `toFlatToc` 가 책에 드는 챕터만 세어 번호를 매기고, 하위 항목이 남지 않은 묶는 제목을 뺀다. 다른 챕터를 묶는 초안은 묶는 제목으로 남는다.
-- **`projectVersion`** 은 챕터, 목차, 메타데이터를 고치거나 폰트를 등록하고 지우는 모든 mutation 이 도우미 하나를 거쳐 올린다. 폰트는 결과물에 파일로 들어가므로 올리지 않으면 폰트를 바꾼 뒤의 내보내기가 앞의 것과 같은 요청이 된다. 이미지는 본문이나 표지에 넣어 저장할 때 오른다. 트리거는 없다. `projects` 가 아니라 `projectRevisions` 에 두는 이유는 `getOwned` 가 프로젝트 행을 읽기 때문이다. 같은 행에 있으면 저장할 때마다 그 프로젝트의 모든 구독이 다시 돈다.
+- **`projectVersion`** 은 챕터, 목차, 메타데이터를 고치거나 폰트를 등록하고 지우는 모든 mutation 이 도우미 하나를 거쳐 올린다. 폰트는 결과물에 파일로 들어가므로 올리지 않으면 폰트를 바꾼 뒤의 내보내기가 앞의 것과 같은 요청이 된다. 이미지는 본문이나 표지에 넣어 저장할 때 오른다. 표지의 색만 적는 `projects.colorCover` 는 내보낸 책을 바꾸지 않으므로 올리지 않는다. 트리거는 없다. `projects` 가 아니라 `projectRevisions` 에 두는 이유는 `getOwned` 가 프로젝트 행을 읽기 때문이다. 같은 행에 있으면 저장할 때마다 그 프로젝트의 모든 구독이 다시 돈다.
 
 ### 5.2 소유자 확인
 
@@ -454,6 +455,7 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 - 메타데이터와 내보내기는 모달이나 드로어로 열고 자기 라우트를 갖지 않는다. 챕터 맥락이 사라지지 않는다.
 - 미리보기 창은 현재 챕터를 `chapter-codec` + `browser-xml-adapter` 로 XHTML 로 만들어 `postMessage` 로 iframe 에 보낸다. iframe 은 다른 사이트인 별도 Vercel 프로젝트(`apps/preview`)이고, 받은 XHTML 의 노드를 본문에 바꿔 넣는 우리 스크립트 하나만 있다. `sandbox="allow-scripts"` 라 출처가 `null` 이고, CSP 는 우리 파일 말고 모든 스크립트와 요청을 막는다. 편집기의 CSP 는 `frame-src` 로 프레임이 다른 사이트로 옮겨 가지 못하게 한다(ADR-0013, §11).
 - 기본 스타일(`@epub/epub/default-style`)과 리더 앱을 흉내 내는 스타일은 `apps/preview` 가 빌드할 때 담는다. 두 프로젝트는 같은 커밋에서 함께 배포한다. 순서가 어긋난 잠깐 동안은 스타일만 옛것이다.
+- 집필 화면은 `<html>` 에 `data-book-color` 를 적어 색 토큰의 값을 그 책의 것으로 바꾼다. 색을 고르고 읽는 곳은 `features/bookColor` 하나다(ADR-0028).
 - 편집기의 TipTap 스키마는 §5.4 의 이름을 그대로 쓴다. 저장하는 문서가 `validateShape` 를 통과하는지 속성 테스트로 본다.
 
 ---
@@ -707,7 +709,7 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 
 - 편집기와 미리보기는 서명된 Blob 주소(15분)로 에셋을 읽는다(§5.3).
 - 에셋 출처는 `<store-id>.private.blob.vercel-storage.com` 이다. 편집기와 다른 사이트라 폴리글롯 파일이 편집기 출처에서 스크립트로 해석되지 않는다(ADR-0013). 응답 헤더는 Blob 이 정한다.
-- 서명된 비공개 주소는 `X-Content-Type-Options: nosniff`, 스크립트를 막는 `Content-Security-Policy`, `Access-Control-Allow-Origin: *` 를 준다. 다른 출처의 `sandbox` iframe 에서 폰트와 이미지가 열리는 것까지 확인했다(ADR-0020 「실제 저장소에서 확인한 것」). 셋 가운데 하나라도 없어지면 파일을 내주는 Vercel 프로젝트를 따로 두고 헤더를 직접 붙인다. 헤더는 `packages/backend/scripts/verify-live.ts` 가 다시 확인한다.
+- 서명된 비공개 주소는 `X-Content-Type-Options: nosniff`, 스크립트를 막는 `Content-Security-Policy`, `Access-Control-Allow-Origin: *` 를 준다. 다른 출처의 `sandbox` iframe 에서 폰트와 이미지가 열리는 것까지 확인했다(ADR-0020 「실제 저장소에서 확인한 것」). 셋 가운데 하나라도 없어지면 파일을 내주는 Vercel 프로젝트를 따로 두고 헤더를 직접 붙인다. 헤더는 `packages/backend/scripts/verify-live.ts` 가 다시 확인한다. 서재는 표지를 `crossorigin="anonymous"` 로 열어 책의 색을 읽으므로 `Access-Control-Allow-Origin` 이 없으면 표지가 보이지 않는다(ADR-0028).
 - 주소를 바로 열면 `Content-Disposition: attachment` 때문에 화면에 뜨지 않고 내려받는다. `<img>` 와 `@font-face` 에는 영향이 없다.
 - `Cross-Origin-Resource-Policy` 는 오지 않는다. 편집기나 미리보기에 `Cross-Origin-Embedder-Policy: require-corp` 를 붙이면 `<img>` 에 `crossorigin` 이 있어야 한다.
 - 파일의 형식은 Blob 이 경로의 확장자로 정한다. 올리는 쪽이 `Content-Type` 을 다르게 말해도 바뀌지 않는다. 바이트가 그 형식인지는 등록할 때 우리가 본다(§8.1).
