@@ -13,8 +13,12 @@ const codeOf = (run: () => unknown) => {
 };
 
 describe("지금의 사슬", () => {
-  it("백엔드가 저장하는 버전 1 이다", () => {
-    expect(CHAPTER_SCHEMA_VERSION).toBe(1);
+  it("백엔드가 저장하는 버전 2 다", () => {
+    expect(CHAPTER_SCHEMA_VERSION).toBe(2);
+  });
+
+  it("v1 의 문서는 그대로 v2 의 문서다", () => {
+    expect(migrateChapter(doc, 1)).toBe(doc);
   });
 
   it("지금 버전은 그대로 돌려준다", () => {

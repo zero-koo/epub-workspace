@@ -23,7 +23,10 @@ export function chapterMigrations(steps: readonly Migration[]): {
   };
 }
 
-const chain = chapterMigrations([]);
+const chain = chapterMigrations([
+  // v2 는 정렬과 첨자를 더했다. v1 의 문서는 그대로 v2 의 문서다. 버전을 올려야 먼저 열어 둔 옛 화면이 새로고침을 안내한다.
+  (doc) => doc,
+]);
 
 export const CHAPTER_SCHEMA_VERSION = chain.version;
 

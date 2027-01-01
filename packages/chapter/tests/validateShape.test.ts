@@ -87,6 +87,16 @@ describe("받는 문서", () => {
     expect(JSON.parse(JSON.stringify(validateShape(given)))).toEqual(withoutEmpty(given));
   });
 
+  it("정하지 않은 정렬은 null 이어도 뺀다", () => {
+    const given = (attrs: object) =>
+      doc({ type: "paragraph", attrs }, { type: "heading", attrs: { level: 1, ...attrs } });
+    const none = doc({ type: "paragraph" }, { type: "heading", attrs: { level: 1 } });
+    expect(JSON.stringify(validateShape(given({ align: null })))).toBe(JSON.stringify(none));
+    expect(JSON.parse(JSON.stringify(validateShape(given({ align: "right" }))))).toEqual(
+      given({ align: "right" }),
+    );
+  });
+
   it("속성이 없는 노드의 빈 attrs 는 뺀다", () => {
     const given = doc({ type: "paragraph", attrs: {} });
     expect(JSON.stringify(validateShape(given))).toBe(JSON.stringify(doc({ type: "paragraph" })));
@@ -195,6 +205,30 @@ describe("스키마", () => {
     [
       "링크이면서 각주",
       doc(paragraph(text("1", link("https://a.example"), footnote("n1"))), footnoteBlock("n1")),
+      "conflicting-marks",
+      [0, 0],
+    ],
+    [
+      "모르는 정렬",
+      doc({ type: "paragraph", attrs: { align: "start" } }),
+      "invalid-attribute",
+      [0],
+    ],
+    [
+      "정렬한 인용",
+      doc({ type: "blockquote", attrs: { align: "left" }, content: [paragraph()] }),
+      "unknown-attribute",
+      [0],
+    ],
+    [
+      "위첨자이면서 아래첨자",
+      doc(paragraph(text("2", { type: "superscript" }, { type: "subscript" }))),
+      "conflicting-marks",
+      [0, 0],
+    ],
+    [
+      "위첨자가 붙은 각주 표시",
+      doc(paragraph(text("1", { type: "superscript" }, footnote("n1"))), footnoteBlock("n1")),
       "conflicting-marks",
       [0, 0],
     ],

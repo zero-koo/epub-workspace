@@ -1,5 +1,7 @@
 import { NS, type XmlAdapter, type XmlElement, type XmlNode } from "@epub/xml";
+import { ALIGN_CLASSES } from "./align.js";
 import type {
+  Align,
   Block,
   ChapterDoc,
   FootnoteBlock,
@@ -40,6 +42,8 @@ const MARK_LAYERS = [
   "italic",
   "underline",
   "strikethrough",
+  "superscript",
+  "subscript",
 ] as const satisfies readonly Mark["type"][];
 
 /** 챕터를 EPUB 3 의 XHTML 파일로 쓴다. 미리보기와 내보내기가 함께 쓴다(ADR-0004). `validateShape` 를 통과한 문서를 받는다. */
@@ -72,9 +76,9 @@ const writeBlocks = (blocks: readonly (Block | FootnoteBlock)[], imageSrc: Image
 function writeBlock(block: Block | FootnoteBlock, imageSrc: ImageSrc): XmlElement {
   switch (block.type) {
     case "paragraph":
-      return writeLine("p", block.content);
+      return writeLine("p", block.content, block.attrs?.align);
     case "heading":
-      return writeLine(`h${block.attrs.level}`, block.content);
+      return writeLine(`h${block.attrs.level}`, block.content, block.attrs.align);
     case "horizontal_rule":
       return element("hr");
     case "blockquote":
@@ -109,9 +113,14 @@ function writeImage({ attrs, content = [] }: Image, imageSrc: ImageSrc): XmlElem
 }
 
 /** 인라인을 담는 요소. 줄 끝의 `<br/>` 하나는 보이지 않으므로 빈 줄과 줄바꿈으로 끝나는 줄에는 하나를 더 적는다. */
-function writeLine(name: string, content: readonly Inline[] = []): XmlElement {
+function writeLine(name: string, content: readonly Inline[] = [], align?: Align): XmlElement {
   const isOpenEnded = content.at(-1)?.type !== "text";
-  return element(name, hasFragileSpace(content) ? { style: PRESERVE } : {}, [
+  const attributes = {
+    // 미리보기가 주는 편집기의 문서에는 정하지 않은 정렬이 `null` 로 있다.
+    ...(align ? { class: ALIGN_CLASSES[align] } : {}),
+    ...(hasFragileSpace(content) ? { style: PRESERVE } : {}),
+  };
+  return element(name, attributes, [
     ...writeInlines(content, MARK_LAYERS),
     ...(isOpenEnded ? [element("br")] : []),
   ]);
@@ -154,6 +163,10 @@ function writeMark(mark: Mark, children: XmlNode[]): XmlNode[] {
       return [element("u", {}, children)];
     case "strikethrough":
       return [element("s", {}, children)];
+    case "superscript":
+      return [element("sup", {}, children)];
+    case "subscript":
+      return [element("sub", {}, children)];
     case "ruby":
       return [element("ruby", {}, [...children, element("rt", {}, [text(mark.attrs.reading)])])];
     case "link": {
