@@ -17,10 +17,18 @@ const NAMES = [
   ..."div section p span h1 h4 ul ol li blockquote figure figcaption table tr td dl dt dd pre".split(
     " ",
   ),
-  ..."b i u s sub q ruby rb rt rtc rbc code small video object widget o:custom svg text".split(" "),
+  ..."b i u s sub sup q ruby rb rt rtc rbc code small video object widget o:custom svg text".split(
+    " ",
+  ),
 ];
 
-const STYLES = ["font-weight: bold", "white-space: pre-wrap", "color: red; font-style: italic"];
+const STYLES = [
+  "text-align: center",
+  "vertical-align: super",
+  "font-weight: bold",
+  "white-space: pre-wrap",
+  "color: red; font-style: italic",
+];
 const IDS = ["n1", "n2", "1", "각주"];
 
 const tag = oneof(

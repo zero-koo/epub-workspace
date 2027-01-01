@@ -94,6 +94,22 @@ it("나누면 원고에 앞쪽 글만 남기고 새 챕터를 알린다", async 
   );
 });
 
+it("문단의 가운데에서 나눠도 정렬과 첨자가 양쪽에 남는다", async () => {
+  const styled = (...content: object[]) =>
+    docOf({ type: "paragraph", attrs: { align: "center" }, content });
+  const sup = { type: "text", text: "2", marks: [{ type: "superscript" }] };
+  const sub = { type: "text", text: "3", marks: [{ type: "subscript" }] };
+  const [before, after] = [
+    { type: "text", text: "x" },
+    { type: "text", text: "y" },
+  ];
+  const { mutation, replaceBody } = await splitOpen(styled(before, sup, after, sub), 3, {
+    answer: { stale: false, version: 4, chapterId: "새것" },
+  });
+  expect(mutation.mock.calls[0]?.[1]).toMatchObject({ tail: JSON.stringify(styled(after, sub)) });
+  expect(replaceBody).toHaveBeenCalledExactlyOnceWith(styled(before, sup), 4);
+});
+
 it("보내기 전이나 보낸 뒤에 다른 곳의 글이 앞선 것을 알면 원고를 그대로 둔다", async () => {
   const before = await splitOpen(two, 5, { flushed: "stale" });
   expect(before.mutation).not.toHaveBeenCalled();

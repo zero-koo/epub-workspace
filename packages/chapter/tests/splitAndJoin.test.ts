@@ -219,6 +219,17 @@ describe("joinChapters", () => {
     });
   });
 
+  it("나누고 이어도 정렬과 첨자가 그대로다", () => {
+    const align = { align: "right" } as const;
+    const doc = docOf(
+      { ...paragraph("x", text("2", { type: "superscript" })), attrs: align },
+      { type: "heading", attrs: { level: 2, ...align }, content: [text("장")] },
+      { ...paragraph("H", text("2", { type: "subscript" })), attrs: align },
+    );
+    const [head, tail] = splitChapter(doc, [1])!;
+    expect(join(head, tail)).toEqual(plain(doc));
+  });
+
   it("쓰지 않은 챕터의 빈 문단은 잇지 않는다", () => {
     const [empty, written] = [docOf(paragraph()), docOf(paragraph("가"))];
     expect(join(empty, written)).toEqual(written);

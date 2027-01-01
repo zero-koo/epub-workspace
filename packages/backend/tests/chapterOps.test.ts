@@ -517,7 +517,7 @@ describe("버전 기록", () => {
       await author.as.query(api.chapterOps.getVersionBody, {
         versionId: await versionId(chapterId, 2),
       }),
-    ).toEqual({ doc: docOf(paragraph("둘")), docSchemaVersion: 1 });
+    ).toEqual({ doc: docOf(paragraph("둘")), docSchemaVersion: 2 });
   });
 
   it("지운 챕터의 버전은 남아 있어도 보거나 되살릴 수 없다", async () => {
@@ -687,7 +687,7 @@ describe("복원한 본문의 검사", () => {
   it.each(
     both.flatMap((name) => [
       { name, code: "unknown-node", doc: docOf({ type: "비밀 원고" }), version: 1 },
-      { name, code: "newer-schema-version", doc: docOf(paragraph("비밀 원고")), version: 2 },
+      { name, code: "newer-schema-version", doc: docOf(paragraph("비밀 원고")), version: 3 },
     ]),
   )(
     "$name 은 $code 인 본문을 거절하고 아무것도 쓰지 않는다",

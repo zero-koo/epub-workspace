@@ -4,6 +4,7 @@ import { Buffer } from "node:buffer";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { api } from "@epub/backend/convex/_generated/api.js";
+import type { ChapterDoc } from "@epub/chapter";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { FIXTURES, toEpub } from "../../../fixtures/src/synthetic.js";
 import type { Author } from "./support/authors.js";
@@ -192,6 +193,49 @@ test("각주의 id 와 번호가 같은 두 챕터를 합친 책이 epubcheck �
   const shown = await textInReader(merged);
   expect(shown).toContain("하나의 주");
   expect(shown).toContain("둘의 주");
+});
+
+test("정렬과 첨자가 든 책을 내보내고 다시 가져와도 그대로다", async ({ page, author }) => {
+  test.setTimeout(FLOW_MS);
+  const aligns = ["left", "center", "right", "justify"] as const;
+  const styled: ChapterDoc = {
+    type: "doc",
+    content: [
+      {
+        type: "heading",
+        attrs: { level: 1, align: "center" },
+        content: [{ type: "text", text: "장" }],
+      },
+      ...aligns.map((align) => ({
+        type: "paragraph" as const,
+        attrs: { align },
+        content: [{ type: "text" as const, text: align }],
+      })),
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "x" },
+          { type: "text", marks: [{ type: "superscript" }], text: "2" },
+          { type: "text", marks: [{ type: "subscript" }], text: "3" },
+        ],
+      },
+    ],
+  };
+  const { projectId, chapterIds } = await seedBook(author, {
+    title: "봄밤",
+    chapters: [{ title: "1화", doc: styled }],
+  });
+  await page.goto(`/books/${projectId}/chapters/${chapterIds[0]}`);
+  await expect(manuscript(page)).toBeVisible();
+  const exported = await exportBook(page);
+  await expectValid("aligned.epub", exported);
+
+  await dropIntoLibrary(page, { name: "aligned.epub", bytes: Buffer.from(exported) });
+  const books = await author.convex.query(api.projects.list, {});
+  const again = books.find(({ _id }) => _id !== projectId)!;
+  const [chapter] = await author.convex.query(api.chapters.list, { projectId: again._id });
+  const { doc } = await author.convex.query(api.chapters.getBody, { chapterId: chapter!._id });
+  expect(JSON.parse(doc).content).toEqual(styled.content);
 });
 
 test("쓰던 탭이 닫히면 서재에서 찾아 되살리고, 그 글이 내보낸 책에 있다", async ({

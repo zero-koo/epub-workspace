@@ -10,6 +10,8 @@ const SHORTCUTS: readonly { key: string; does: string }[] = [
   { key: "I", does: "기울임" },
   { key: "U", does: "밑줄" },
   { key: "⇧X", does: "취소선" },
+  { key: ".", does: "위첨자" },
+  { key: ",", does: "아래첨자" },
   { key: "K", does: "링크" },
   { key: "Enter", does: "커서 자리에서 챕터 나누기" },
   { key: "Z", does: "되돌리기" },

@@ -119,6 +119,29 @@ test("원고를 틀 안에 그리고, 고치면 자리를 지키며 다시 그�
   expect(await html.evaluate(() => scrollY)).toBe(2000);
 });
 
+test("정렬과 첨자를 내보낸 책의 모습으로 그린다", async ({ page }) => {
+  await connectSite(page);
+  await openEditor(page);
+  const aligns = ["left", "center", "right", "justify"] as const;
+  await show(
+    page,
+    doc(...(aligns.map((align) => ({ ...paragraph(align), attrs: { align } })) as [Block]), {
+      type: "paragraph",
+      content: [
+        { type: "text", text: "x" },
+        { type: "text", marks: [{ type: "superscript" }], text: "2" },
+        { type: "text", marks: [{ type: "subscript" }], text: "3" },
+      ],
+    }),
+  );
+  for (const align of aligns) {
+    // biome-ignore lint/performance/noAwaitInLoops: 한 화면을 차례로 본다
+    await expect(inFrame(page).getByText(align)).toHaveCSS("text-align", align);
+  }
+  await expect(inFrame(page).locator("sup")).toHaveCSS("vertical-align", "super");
+  await expect(inFrame(page).locator("sub")).toHaveCSS("vertical-align", "sub");
+});
+
 test("붙여넣은 글의 제어 문자가 미리보기를 막지 않는다", async ({ page }) => {
   await connectSite(page);
   await openEditor(page);
