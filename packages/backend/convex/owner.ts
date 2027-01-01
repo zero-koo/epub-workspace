@@ -85,7 +85,8 @@ type OwnedTable =
   | "assets"
   | "exports"
   | "files"
-  | "imports";
+  | "imports"
+  | "clips";
 
 /** 테이블마다 이 문서가 `ctx.owner` 의 것인지 확인하는 법. */
 const isOwned: {
@@ -103,6 +104,7 @@ const isOwned: {
     (projectId === undefined || (await inActiveProject(ctx, { projectId }))),
   // 프로젝트가 없거나 `importing` 인 동안에도 진행과 실패 이유를 보여야 한다.
   imports: (ctx, { ownerId }) => ownerId === ctx.owner._id,
+  clips: (ctx, { ownerId }) => ownerId === ctx.owner._id,
 };
 
 // 없음, 남의 것, 활성이 아님을 구별하면 그 id 가 있는지 새어 나간다.

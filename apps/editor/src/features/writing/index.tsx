@@ -10,6 +10,7 @@ import { ShortcutsDialog } from "../../ui/shortcutsDialog.js";
 import { useBookColor } from "../bookColor/index.js";
 import { BookInfo } from "../bookInfo/index.js";
 import { ChapterList } from "../chapters/index.js";
+import { Clips } from "../clips/index.js";
 import { Exporting } from "../exporting/index.js";
 import { ExportingMark } from "../exporting/mark.js";
 import { Find } from "../find/index.js";
@@ -123,6 +124,7 @@ export function Writing({ projectId, chapterId, at }: WritingProps) {
               open={side === "find"}
               projectId={projectId}
             />
+            <Clips editor={editor} onClose={closeSide} open={side === "clips"} />
             <Stats
               editor={editor}
               onClose={closeSide}

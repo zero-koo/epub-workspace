@@ -13,7 +13,7 @@ export interface SidePanelProps extends PanelProps {
 }
 
 /**
- * 레일 옆의 창(docs/SCREENS.md §9.8, §9.9). 원고를 막지 않아 초점을 가두지 않는다.
+ * 레일 옆의 창(docs/SCREENS.md §9.8~§9.10). 원고를 막지 않아 초점을 가두지 않는다.
  *
  * 열면 첫 입력 칸이나 제목으로 초점이 가고, 창 안에서 닫으면 연 곳으로 돌아간다.
  */
@@ -52,7 +52,9 @@ export function SidePanel({ title, open, onClose, onFocusManuscript, children }:
       aria-labelledby={titleId}
       className="flex flex-col gap-4 p-4"
       onKeyDown={(event) => {
-        if (event.key === "Escape" && !event.defaultPrevented && !isComposing(event)) {
+        // 안에서 연 메뉴의 키도 React 를 따라 올라온다. 그 `Esc` 는 메뉴만 닫는다.
+        const isInside = event.target instanceof Node && event.currentTarget.contains(event.target);
+        if (event.key === "Escape" && isInside && !isComposing(event)) {
           event.preventDefault();
           close();
         }

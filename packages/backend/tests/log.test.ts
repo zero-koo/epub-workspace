@@ -120,9 +120,10 @@ describe("정리 작업", () => {
   type World = Awaited<ReturnType<typeof setUp>>;
 
   const old = NOW - MONTH;
+  // `purge` 는 아래에서, 작가를 받는 `clips` 는 `clips.test.ts` 에서 본다.
   /** 지울 것을 두 개씩 만든다. 하나만 만들면 돈 횟수를 세어도 통과한다. */
   const tasks: Record<
-    Exclude<keyof typeof internal.cleanup, "drift" | "purge">,
+    Exclude<keyof typeof internal.cleanup, "clips" | "drift" | "purge">,
     (world: World) => Promise<void>
   > = {
     abandoned: async ({ t, file }) =>

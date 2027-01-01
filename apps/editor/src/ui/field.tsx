@@ -20,6 +20,8 @@ interface FieldProps {
 }
 
 interface TextProps extends FieldProps {
+  /** 이름을 읽어 주기만 한다. 칸 안의 `placeholder` 가 같은 말을 보일 때 쓴다. */
+  isLabelHidden?: boolean;
   value: string;
   onChange: (value: string) => void;
   /** 글자 수의 상한. 넘쳐도 막지 않는다. 서버와 같이 코드 포인트로 센다. */
@@ -32,6 +34,7 @@ export interface TextFieldProps
 
 export function TextField({
   label,
+  isLabelHidden,
   hint,
   error,
   value,
@@ -40,7 +43,14 @@ export function TextField({
   ...props
 }: TextFieldProps) {
   return (
-    <Labeled error={error} hint={hint} label={label} limit={limit} value={value}>
+    <Labeled
+      error={error}
+      hint={hint}
+      isLabelHidden={isLabelHidden}
+      label={label}
+      limit={limit}
+      value={value}
+    >
       <Field.Control
         {...props}
         className={`${CONTROL} h-8`}
@@ -57,6 +67,7 @@ export interface TextAreaProps
 
 export function TextArea({
   label,
+  isLabelHidden,
   hint,
   error,
   value,
@@ -66,7 +77,14 @@ export function TextArea({
   ...props
 }: TextAreaProps) {
   return (
-    <Labeled error={error} hint={hint} label={label} limit={limit} value={value}>
+    <Labeled
+      error={error}
+      hint={hint}
+      isLabelHidden={isLabelHidden}
+      label={label}
+      limit={limit}
+      value={value}
+    >
       <Field.Control
         className={`${CONTROL} py-2`}
         onValueChange={onChange}
@@ -79,16 +97,22 @@ export function TextArea({
 
 function Labeled({
   label,
+  isLabelHidden = false,
   hint,
   error,
   value,
   limit,
   children,
-}: FieldProps & { value: string; limit: number | undefined; children: ReactNode }) {
+}: FieldProps & {
+  isLabelHidden: boolean | undefined;
+  value: string;
+  limit: number | undefined;
+  children: ReactNode;
+}) {
   const count = limit === undefined ? 0 : countCharacters(value);
   return (
     <Field.Root className="flex flex-col gap-1" invalid={error !== undefined}>
-      <Field.Label className="font-medium">{label}</Field.Label>
+      <Field.Label className={isLabelHidden ? "sr-only" : "font-medium"}>{label}</Field.Label>
       {children}
       {error !== undefined && (
         <Field.Error className="text-danger text-status" match={true}>
