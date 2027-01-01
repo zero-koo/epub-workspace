@@ -28,14 +28,10 @@ interface TextProps extends FieldProps {
 
 export interface TextFieldProps
   extends TextProps,
-    Omit<ComponentProps<"input">, "className" | "style" | "defaultValue" | keyof TextProps> {
-  /** 이름을 읽어 주기만 한다. 칸 안의 `placeholder` 가 같은 말을 보일 때 쓴다. */
-  isLabelHidden?: boolean;
-}
+    Omit<ComponentProps<"input">, "className" | "style" | "defaultValue" | keyof TextProps> {}
 
 export function TextField({
   label,
-  isLabelHidden,
   hint,
   error,
   value,
@@ -44,14 +40,7 @@ export function TextField({
   ...props
 }: TextFieldProps) {
   return (
-    <Labeled
-      error={error}
-      hint={hint}
-      isLabelHidden={isLabelHidden}
-      label={label}
-      limit={limit}
-      value={value}
-    >
+    <Labeled error={error} hint={hint} label={label} limit={limit} value={value}>
       <Field.Control
         {...props}
         className={`${CONTROL} h-8`}
@@ -59,6 +48,37 @@ export function TextField({
         value={value}
       />
     </Labeled>
+  );
+}
+
+export interface NotedFieldProps
+  extends Omit<
+    ComponentProps<"input">,
+    "className" | "style" | "defaultValue" | "value" | "onChange"
+  > {
+  /** 읽는 이름. 보이지 않으므로 `note` 나 `placeholder` 가 무슨 칸인지 알려야 한다. */
+  label: string;
+  /** 칸 안의 오른쪽에 흐리게 두는 말. */
+  note: ReactNode;
+  value: string;
+  onChange: (value: string) => void;
+}
+
+/** 좁은 곳에 두는 이름 없는 칸. */
+export function NotedField({ label, note, onChange, disabled = false, ...props }: NotedFieldProps) {
+  return (
+    <Field.Root
+      className="flex h-8 items-center rounded-control border border-control bg-bg focus-within:outline-2 focus-within:outline-focus focus-within:outline-offset-2 data-disabled:opacity-50"
+      disabled={disabled}
+    >
+      <Field.Control
+        {...props}
+        aria-label={label}
+        className="h-full min-w-0 flex-1 rounded-control bg-transparent px-3 text-text outline-none placeholder:text-muted"
+        onValueChange={onChange}
+      />
+      <span className="shrink-0 pr-3 text-muted text-status">{note}</span>
+    </Field.Root>
   );
 }
 
@@ -90,22 +110,16 @@ export function TextArea({
 
 function Labeled({
   label,
-  isLabelHidden = false,
   hint,
   error,
   value,
   limit,
   children,
-}: FieldProps & {
-  isLabelHidden?: boolean | undefined;
-  value: string;
-  limit: number | undefined;
-  children: ReactNode;
-}) {
+}: FieldProps & { value: string; limit: number | undefined; children: ReactNode }) {
   const count = limit === undefined ? 0 : countCharacters(value);
   return (
     <Field.Root className="flex flex-col gap-1" invalid={error !== undefined}>
-      <Field.Label className={isLabelHidden ? "sr-only" : "font-medium"}>{label}</Field.Label>
+      <Field.Label className="font-medium">{label}</Field.Label>
       {children}
       {error !== undefined && (
         <Field.Error className="text-danger text-status" match={true}>

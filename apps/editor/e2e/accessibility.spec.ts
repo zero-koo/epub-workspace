@@ -291,7 +291,7 @@ const WINDOWS: Record<string, Surface[]> = {
       shown: (page) => dialog(page, "이미지").getByRole("listitem").first(),
     },
     {
-      name: "찾기",
+      name: "찾기와 바꾸기",
       open: async (page) => {
         await press(page, "검색");
         await page.getByRole("textbox", { name: "찾는 말" }).fill("화");

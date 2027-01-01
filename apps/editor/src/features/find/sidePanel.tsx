@@ -26,7 +26,10 @@ export function SidePanel({ title, open, onClose, onFocusManuscript, children }:
   useLayoutEffect(() => {
     if (open) {
       const heading = titleRef.current;
-      (heading?.closest("section")?.querySelector("input") ?? heading)?.focus();
+      const field = heading
+        ?.closest("section")
+        ?.querySelector<HTMLInputElement>("input:enabled:not([type=radio])");
+      (field ?? heading)?.focus();
     }
   }, [open]);
 
@@ -50,7 +53,7 @@ export function SidePanel({ title, open, onClose, onFocusManuscript, children }:
     // biome-ignore lint/a11y/noNoninteractiveElementInteractions: 안의 어디에 초점이 있어도 `Esc` 로 닫힌다
     <section
       aria-labelledby={titleId}
-      className="flex flex-col gap-4 p-4"
+      className="flex min-h-full flex-col gap-4 p-4"
       onKeyDown={(event) => {
         // 안에서 연 메뉴의 키도 React 를 따라 올라온다. 그 `Esc` 는 메뉴만 닫는다.
         const isInside = event.target instanceof Node && event.currentTarget.contains(event.target);
@@ -69,5 +72,14 @@ export function SidePanel({ title, open, onClose, onFocusManuscript, children }:
       </header>
       {children}
     </section>
+  );
+}
+
+/** 창의 맨 아래에 붙는 줄. 키를 아주 낮춘 창에서는 목록을 가리지 않게 흘러간다. */
+export function PanelFooter({ children }: { children: ReactNode }) {
+  return (
+    <div className="-mx-4 -mb-4 [@media(min-height:32rem)]:sticky bottom-0 mt-auto flex min-h-14 items-center justify-between gap-2 border-line border-t bg-panel px-4 py-3">
+      {children}
+    </div>
   );
 }

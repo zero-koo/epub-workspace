@@ -134,6 +134,9 @@ const matrix: readonly Row[] = [
   ),
   row(api.chapterOps.restoreAsNew, ({ chapterVersions }) => ({ versionId: chapterVersions })),
 
+  row(api.bookText.read, ({ projects }) => ({ projectId: projects, after: 0 })),
+  row(api.bookText.replace, ({ chapters }) => ({ chapterId: chapters, doc, baseVersion: 1 })),
+
   row(api.assets.list, ({ projects }) => ({
     projectId: projects,
     paginationOpts: { numItems: 10, cursor: null },

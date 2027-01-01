@@ -21,7 +21,8 @@ const PARAGRAPH = 1000;
 const TYPING_BUDGET = 50;
 
 const manuscript = (page: Page): Locator => page.getByRole("textbox", { name: "원고" });
-const panel = (page: Page, name: "찾기" | "통계"): Locator => page.getByRole("region", { name });
+const panel = (page: Page, name: "찾기와 바꾸기" | "통계"): Locator =>
+  page.getByRole("region", { name });
 const field = (page: Page): Locator => page.getByRole("textbox", { name: "찾는 말" });
 const inChapter = (page: Page): Locator => page.getByRole("region", { name: "이 챕터" });
 const place = (page: Page): Locator => inChapter(page).getByRole("status");
@@ -175,8 +176,9 @@ test("챕터 1,000개에서 제목으로 찾아 연다", async ({ page, author }
   );
   await railButton(page, "검색").press("Enter");
   await field(page).fill("화");
+  await expect(titles(page)).toHaveCount(5);
+  await page.getByRole("button", { name: "더 보기 · 995개 남음" }).press("Enter");
   await expect(titles(page)).toHaveCount(SHOWN);
-  await expect(panel(page, "찾기")).toContainText("맞는 챕터 1,000개 가운데 50개입니다.");
   await field(page).fill("987");
   await expect(titles(page)).toHaveText(["987화"]);
   await titles(page).press("Enter");
@@ -197,7 +199,7 @@ test("마우스 없이 찾고, 고치고, 다른 챕터를 연다", async ({ pag
 
   // 닫으면 원고로 돌아가고 커서는 찾은 말 뒤에 있다.
   await page.keyboard.press("Escape");
-  await expect(panel(page, "찾기")).toHaveCount(0);
+  await expect(panel(page, "찾기와 바꾸기")).toHaveCount(0);
   await expect(manuscript(page)).toBeFocused();
   await expect(current(page)).toHaveCount(0);
   await page.keyboard.type("!");
@@ -339,12 +341,19 @@ test("25만 자 챕터에서 통계와 찾기를 열어 두고 쳐도 입력이 
   await expect(current(page)).toBeInViewport({ ratio: 1 });
   const withFind = await typingDelay(page);
 
+  await panel(page, "찾기와 바꾸기").getByRole("textbox", { name: "바꿀 말" }).fill("라마다");
+  await expect(
+    panel(page, "찾기와 바꾸기").getByRole("button", { name: "24,900곳 바꾸기" }),
+  ).toBeEnabled();
+  const withReplacement = await typingDelay(page);
+
   testInfo.annotations.push({
     type: "입력 지연(ms)",
-    description: JSON.stringify({ closed, withStats, withFind }),
+    description: JSON.stringify({ closed, withStats, withFind, withReplacement }),
   });
   expect(withStats).toBeLessThan(TYPING_BUDGET);
   expect(withFind).toBeLessThan(TYPING_BUDGET);
+  expect(withReplacement).toBeLessThan(TYPING_BUDGET);
 });
 
 test("찾기를 열어 둔 채 찾는 말을 조합해 쳐도 글자가 깨지지 않는다", async ({
@@ -380,9 +389,7 @@ test("본문을 열 수 없는 챕터에서도 제목으로 찾아 다른 챕터
   await railButton(page, "검색").press("Enter");
   await field(page).fill("외전");
   await expect(inChapter(page)).toContainText("본문이 열리면 찾습니다.");
-  await expect(page.getByRole("region", { name: "챕터 제목" })).toContainText(
-    "찾는 말이 없습니다.",
-  );
+  await expect(titles(page)).toHaveCount(0);
   await field(page).fill("2화");
   await titles(page).press("Enter");
   await expect(manuscript(page)).toHaveText("하나");

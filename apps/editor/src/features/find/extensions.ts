@@ -2,14 +2,14 @@ import { type Editor, Extension, type Extensions } from "@tiptap/core";
 import type { Node } from "@tiptap/pm/model";
 import { Plugin, PluginKey, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
-import { type FoldedText, foldText, type Range, rangesOf } from "./foldedText.js";
+import { blocksIn, type Place, placesIn, queryFrom } from "./places.js";
 
 /** 원고에서 찾은 것. 저장되는 문서에는 들어가지 않는다. */
 export interface Found {
   /** `foldText` 로 맞춘 찾는 말. 비어 있으면 찾지 않는다. */
   query: string;
   /** 찾은 자리. 문서의 순서대로다. */
-  matches: readonly Range[];
+  matches: readonly Place[];
   /** 지금 보는 자리의 번호. 찾은 것이 없으면 -1 이다. */
   current: number;
   /**
@@ -24,6 +24,8 @@ export interface Found {
 type Action =
   | { kind: "search"; query: string }
   | { kind: "step"; by: 1 | -1 }
+  /** `near` 나 그 뒤에서 처음 찾은 자리로 간다. */
+  | { kind: "go"; near: number }
   /** 커서를 찾은 자리로 옮긴다. 작가가 옮긴 것이 아니다. */
   | { kind: "show" }
   | { kind: "clear" };
@@ -61,6 +63,8 @@ const plugin = () =>
             });
           case "step":
             return step(tr.doc, before, action.by);
+          case "go":
+            return search(tr.doc, before, { query: before.query, near: action.near });
           case "show":
             return before;
           case "clear":
@@ -90,7 +94,7 @@ function follow(tr: Transaction, before: Found): Found {
 
 /** `near` 와 그 뒤에서 처음 찾은 자리를 본다. 뒤에 없으면 맨 앞이다. */
 function search(doc: Node, before: Found, { query, near }: { query: string; near: number }): Found {
-  const matches = matchesOf(doc, query);
+  const matches = placesIn(blocksIn(doc), query);
   const next = matches.findIndex(({ from }) => from >= near);
   const current = next === -1 && matches.length > 0 ? 0 : next;
   return { query, matches, current, near, marks: remark(doc, before.marks, { matches, current }) };
@@ -136,40 +140,12 @@ function remark(
   return marks.remove(stale).add(doc, added);
 }
 
-/** ProseMirror 는 바뀌지 않은 노드를 그대로 쓴다. 고친 문단만 다시 맞춘다. */
-const foldedBlocks = new WeakMap<Node, FoldedText>();
-
-function matchesOf(doc: Node, query: string): Range[] {
-  const matches: Range[] = [];
-  if (query === "") {
-    return matches;
-  }
-  doc.descendants((block, position) => {
-    if (!block.isTextblock) {
-      return true;
-    }
-    let folded = foldedBlocks.get(block);
-    if (folded === undefined) {
-      // 마크는 텍스트 노드를 나눌 뿐이라 이어 읽는다. 줄바꿈도 한 자리라 글의 자리가 문서의 자리와 나란하다.
-      folded = foldText(block.textBetween(0, block.content.size, undefined, "\n"));
-      foldedBlocks.set(block, folded);
-    }
-    const start = position + 1;
-    for (const { from, to } of rangesOf(folded, query)) {
-      matches.push({ from: start + from, to: start + to });
-    }
-    return false;
-  });
-  return matches;
-}
-
 /** 지금 찾은 것. 바뀌지 않았으면 같은 객체다. */
 export const foundOf = (editor: Editor): Found => found.getState(editor.state) ?? NOTHING;
 
 /** 찾은 말을 표시한다. 보이는 자리는 옮기지 않는다. */
 export function searchFor(editor: Editor, query: string): void {
-  const isBlank = query.trim() === "";
-  dispatch(editor, { kind: "search", query: isBlank ? "" : foldText(query).text });
+  dispatch(editor, { kind: "search", query: queryFrom(query) });
 }
 
 /** 표시를 지우고, 다음에는 커서부터 찾게 한다. */
@@ -182,6 +158,12 @@ export function clearSearch(editor: Editor): void {
 /** 다음이나 앞의 찾은 자리로 간다. 끝에서는 처음으로 돈다. */
 export function stepTo(editor: Editor, by: 1 | -1): void {
   dispatch(editor, { kind: "step", by });
+  showCurrent(editor);
+}
+
+/** 목록에서 고른 자리로 간다. 그 사이 글이 바뀌었으면 그 뒤의 가까운 자리다. */
+export function goTo(editor: Editor, from: number): void {
+  dispatch(editor, { kind: "go", near: from });
   showCurrent(editor);
 }
 

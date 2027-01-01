@@ -12,6 +12,7 @@ import type * as assets from "../assets.js";
 import type * as audit from "../audit.js";
 import type * as auth from "../auth.js";
 import type * as blobStore from "../blobStore.js";
+import type * as bookText from "../bookText.js";
 import type * as chapterOps from "../chapterOps.js";
 import type * as chapters from "../chapters.js";
 import type * as cleanup_abandoned from "../cleanup/abandoned.js";
@@ -70,6 +71,7 @@ declare const fullApi: ApiFromModules<{
   audit: typeof audit;
   auth: typeof auth;
   blobStore: typeof blobStore;
+  bookText: typeof bookText;
   chapterOps: typeof chapterOps;
   chapters: typeof chapters;
   "cleanup/abandoned": typeof cleanup_abandoned;

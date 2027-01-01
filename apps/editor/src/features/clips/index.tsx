@@ -9,7 +9,7 @@ import { useLiveQuery } from "../../lib/liveQuery.js";
 import { errorCode, errorMessage } from "../../lib/messages.js";
 import { particleAfter } from "../../lib/particle.js";
 import { ConfirmDialog } from "../../ui/dialog.js";
-import { TextField } from "../../ui/field.js";
+import { NotedField } from "../../ui/field.js";
 import { Failure, Loading, Skeleton } from "../../ui/states.js";
 import { SidePanel } from "../find/sidePanel.js";
 import { CharacterGrid } from "./characterGrid.js";
@@ -150,10 +150,10 @@ function Contents({ isReady, refusal, onInsert, onCreate, onReplace, onTask }: C
   const charactersRef = useRef<HTMLElement>(null);
   return (
     <>
-      <TextField
+      <NotedField
         autoComplete="off"
-        isLabelHidden={true}
         label="상용구 찾기"
+        note={null}
         onChange={setQuery}
         placeholder="상용구 찾기"
         value={query}
