@@ -1,0 +1,93 @@
+/* 그때 글과 지금 글의 다른 곳(docs/SCREENS.md §12). 색을 못 보아도 줄의 모양으로 구별한다. */
+
+.manuscript {
+  position: relative;
+}
+
+.change-removed,
+.manuscript del {
+  background: var(--color-removed-bg);
+  color: var(--color-removed);
+  text-decoration: line-through;
+}
+
+.change-added,
+.manuscript ins {
+  background: var(--color-added-bg);
+  color: var(--color-added);
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+}
+
+.change-restyled,
+.manuscript .restyled {
+  border-bottom: 2px dashed var(--color-muted);
+}
+
+.manuscript :is(del, ins):has(> :is(figure, hr)) {
+  display: block;
+  margin: 1.5rem 0;
+  padding: 0.5rem;
+  border: 2px solid;
+}
+
+.manuscript del:has(> :is(figure, hr)) {
+  border-style: dashed;
+}
+
+.manuscript :is(del, ins) > hr {
+  border-color: currentcolor;
+}
+
+.manuscript :is(del, ins) > figure {
+  margin: 0.5rem 0;
+}
+
+.manuscript .change-note {
+  display: inline-block;
+  margin-inline: 0.25rem;
+  padding-inline: 0.375rem;
+  border: 1px solid;
+  border-radius: var(--radius-cover);
+  font-family: var(--font-sans);
+  font-size: var(--text-status);
+  font-style: normal;
+  font-weight: 400;
+  line-height: 1.5;
+  text-decoration: none;
+}
+
+/* `<del>` 과 `<ins>` 를 알리지 않는 화면 낭독기가 있다. 글의 앞뒤에 읽기만 하는 말을 둔다. */
+.manuscript :is(del, ins, .restyled)::before,
+.manuscript :is(del, ins, .restyled)::after {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.manuscript del::before {
+  content: " 그때 글: ";
+}
+
+.manuscript del::after {
+  content: " 그때 글 끝. ";
+}
+
+.manuscript ins::before {
+  content: " 지금 새 글: ";
+}
+
+.manuscript ins::after {
+  content: " 지금 새 글 끝. ";
+}
+
+.manuscript .restyled::before {
+  content: " 서식이 바뀐 글: ";
+}
+
+.manuscript .restyled::after {
+  content: " 서식이 바뀐 글 끝. ";
+}

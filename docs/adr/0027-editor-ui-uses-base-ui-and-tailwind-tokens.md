@@ -22,6 +22,7 @@
 | 긴 목록 | TanStack Virtual | `@tanstack/react-virtual` 3.15.4, MIT |
 | 끌기 | [Pragmatic drag and drop](https://atlassian.design/components/pragmatic-drag-and-drop/about) | `@atlaskit/pragmatic-drag-and-drop` 4.0.2, Apache-2.0 |
 | IndexedDB | idb | `idb` 8.0.4, ISC |
+| 두 글 견주기 | jsdiff 의 `diffArrays` | `diff` 9.0.0, BSD-3-Clause |
 | 글꼴 | Pretendard, Noto Serif KR. 우리 출처에서 준다 | `pretendard` 1.3.9, `@fontsource-variable/noto-serif-kr` 6.0.0, OFL-1.1 |
 | 브라우저 테스트 | Playwright 와 axe | `@playwright/test` 1.66.1 Apache-2.0, `@axe-core/playwright` 4.14.1 MPL-2.0(테스트에만 쓰고 배포하지 않는다) |
 
