@@ -6,6 +6,7 @@ import type { SaveResult } from "@epub/backend/convex/chapters.js";
 import type { PublicErrorCode } from "@epub/backend/convex/lib/publicErrors.js";
 import type { ConvexReactClient } from "convex/react";
 import { ConvexError } from "convex/values";
+import { isOnline } from "../../lib/connection.js";
 import { errorCode } from "../../lib/messages.js";
 import { SaveRejected } from "./autosaver.js";
 import type { StoredBody } from "./body.js";
@@ -46,8 +47,7 @@ export function convexServer(convex: ConvexReactClient): WritingServer {
     },
     getImageUrls: (assetIds) =>
       convex.action(api.assets.getUrls, { assetIds: assetIds as Id<"assets">[] }),
-    // WebSocket 은 끊긴 것을 늦게 안다. 브라우저가 먼저 아는 때가 있다.
-    isOnline: () => navigator.onLine && convex.connectionState().isWebSocketConnected,
+    isOnline: () => isOnline(convex),
     watchConnection: (listener) => {
       const stop = convex.subscribeToConnectionState(listener);
       globalThis.addEventListener("online", listener);

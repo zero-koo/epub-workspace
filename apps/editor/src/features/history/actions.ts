@@ -3,6 +3,7 @@
 import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import type { ConvexReactClient } from "convex/react";
+import { isOnline } from "../../lib/connection.js";
 import { readBody } from "../writing/body.js";
 import type { Hold, UnsavedReason } from "./hold.js";
 
@@ -84,9 +85,9 @@ export async function copyVersion(
   convex: ConvexReactClient,
   versionId: Id<"chapterVersions">,
 ): Promise<Blocked | { kind: "copied"; omittedImages: number; chapterId: Id<"chapters"> }> {
-  return isOffline(convex)
-    ? { kind: "blocked", reason: "offline" }
-    : { kind: "copied", ...(await convex.mutation(api.chapterOps.restoreAsNew, { versionId })) };
+  return isOnline(convex)
+    ? { kind: "copied", ...(await convex.mutation(api.chapterOps.restoreAsNew, { versionId })) }
+    : { kind: "blocked", reason: "offline" };
 }
 
 /** 저장하지 못한 글을 먼저 저장하고 기준으로 삼을 버전을 준다. */
@@ -95,12 +96,9 @@ async function settledBase({ convex, hold, seen }: Target): Promise<number | Blo
   if (result !== "saved") {
     return { kind: "blocked", reason: result };
   }
-  return isOffline(convex) ? { kind: "blocked", reason: "offline" } : (hold.version() ?? seen);
+  // 끊긴 채 보내면 Convex 가 쌓아 두었다가, 작가가 잊은 뒤에 되돌린다.
+  return isOnline(convex) ? (hold.version() ?? seen) : { kind: "blocked", reason: "offline" };
 }
-
-/** 끊긴 채 보내면 Convex 가 쌓아 두었다가, 작가가 잊은 뒤에 되돌린다. */
-const isOffline = (convex: ConvexReactClient): boolean =>
-  !(navigator.onLine && convex.connectionState().isWebSocketConnected);
 
 async function followServer({ convex, hold, chapterId }: Target): Promise<void> {
   try {

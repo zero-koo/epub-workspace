@@ -102,7 +102,7 @@ function Options({ versions, selected, onSelect }: OptionsProps) {
         option(current, "현재", `${formatMoment(current.savedAt, now)} · ${sourceLabel(current)}`)}
       {byDay(older, now).map(({ label, versions: saved }, day) => (
         // biome-ignore lint/a11y/useSemanticElements: `fieldset` 은 목록의 자식이 될 수 없다
-        <div aria-labelledby={`${id}day${day}`} key={label} role="group">
+        <div aria-labelledby={`${id}day${day}`} key={saved[0]?._id} role="group">
           <div className="px-3 py-1 text-muted text-status" id={`${id}day${day}`}>
             {label}
           </div>

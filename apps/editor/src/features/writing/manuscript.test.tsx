@@ -16,6 +16,7 @@ const show = async (view: ManuscriptProps["view"]) =>
         chapterId={"c1" as Id<"chapters">}
         language="ko"
         onRetry={onRetry}
+        projectId={"b1" as Id<"projects">}
         title="1화"
         view={view}
       />,

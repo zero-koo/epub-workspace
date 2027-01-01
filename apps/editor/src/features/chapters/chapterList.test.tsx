@@ -17,15 +17,20 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { BookSession, ChapterSession, SaveStatus } from "../../contracts.js";
 import { useLiveQuery } from "../../lib/liveQuery.js";
 import { codeMessage } from "../../lib/messages.js";
-import type { Chapter } from "./actions.js";
+import type { Chapter } from "./chapter.js";
 import { ChapterList } from "./index.js";
 
 const server = vi.hoisted(() => ({
   list: undefined as unknown,
   create: vi.fn(),
   remove: vi.fn(),
+  merge: vi.fn(),
 }));
 vi.mock("convex/react", () => ({
+  useConvex: () => ({
+    mutation: (_: unknown, args: unknown) => server.merge(args),
+    connectionState: () => ({ isWebSocketConnected: true }),
+  }),
   useQueries: (queries: object) =>
     Object.fromEntries(Object.keys(queries).map((key) => [key, server.list])),
   useMutation: (mutation: FunctionReference<"mutation">) => {
@@ -54,6 +59,7 @@ const settle = async (step: () => void) => await Promise.resolve(act(async () =>
 beforeEach(() => {
   server.create.mockReset();
   server.remove.mockReset();
+  server.merge.mockReset();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("scrollTo", vi.fn());
   vi.stubGlobal(
@@ -67,6 +73,7 @@ beforeEach(() => {
   // jsdom 은 배치를 하지 않는다. 미는 상자의 높이가 있어야 줄을 그린다.
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
   HTMLElement.prototype.scrollTo = vi.fn();
+  HTMLElement.prototype.checkVisibility = () => true;
   document.body.innerHTML = "<div style='overflow-y: auto'></div>";
   root = createRoot(document.querySelector("div")!);
 });
@@ -199,4 +206,63 @@ it("쓰는 도중 로그인이 풀려도 목록이 남는다", async () => {
   await settle(() => document.querySelector<HTMLElement>("[aria-label='새 챕터']")?.click());
   expect(document.querySelector("[role=alert]")?.textContent).toBe(codeMessage("unauthenticated"));
   expect([textOf(0), textOf(1)]).toEqual(["1화", "2화"]);
+});
+
+it.each(["1화", "2화"])(
+  "합칠 두 챕터 가운데 『%s』에 저장하지 못한 글이 있으면 합치지 않고 알린다",
+  async (held) => {
+    const flushAll = vi.fn().mockResolvedValue({
+      unsaved: [{ chapterId: idOf(held), reason: "stale" }],
+    });
+    await open([chapter("1화"), chapter("2화")], { flushAll }, idOf("3화"));
+    await choose(1, "앞 챕터에 합치기");
+    expect(server.merge).not.toHaveBeenCalled();
+    expect(document.querySelector("[role=alert]")?.textContent).toContain(
+      `『${held}』에 저장하지 못한 글이 있어 합치지 않았습니다.`,
+    );
+  },
+);
+
+it("합치지 않는 챕터에 저장하지 못한 글이 있으면 그대로 합친다", async () => {
+  server.merge.mockResolvedValue({ version: 2, at: 1 });
+  const flushAll = vi.fn().mockResolvedValue({
+    unsaved: [{ chapterId: idOf("3화"), reason: "rejected" }],
+  });
+  await open([chapter("1화"), chapter("2화"), chapter("3화")], { flushAll }, idOf("3화"));
+  await choose(1, "앞 챕터에 합치기");
+  expect(server.merge).toHaveBeenCalledExactlyOnceWith({ chapterId: "2화", into: "1화" });
+  expect(document.querySelector("[role=alert]")).toBeNull();
+});
+
+it("복구 제안이 멈춰 둔 원고는 합치지 않는다", async () => {
+  const current = {
+    chapterId: idOf("1화"),
+    editor: { isEditable: false },
+  } as unknown as ChapterSession;
+  await open([chapter("1화"), chapter("2화")], { current });
+  await choose(1, "앞 챕터에 합치기");
+  expect(server.merge).not.toHaveBeenCalled();
+  expect(document.querySelector("[role=alert]")?.textContent).toContain(
+    "『1화』에 저장하지 못한 글",
+  );
+});
+
+it("첫 챕터는 합칠 앞 챕터가 없다", async () => {
+  await open([chapter("1화"), chapter("2화")]);
+  await choose(0, "앞 챕터에 합치기");
+  expect(server.merge).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["text-too-long", "합치면 챕터가 너무 깁니다."],
+  ["too-many-images", "합치면 이미지가 너무 많습니다. 한 챕터는 500장까지입니다."],
+])("서버가 %s 로 거절하면 합친 글의 상한이라고 알리고 챕터를 옮기지 않는다", async (code, text) => {
+  server.merge.mockRejectedValue(new ConvexError({ code }));
+  const flushAll = vi.fn().mockResolvedValue({ unsaved: [] });
+  const router = await open([chapter("1화"), chapter("2화")], { flushAll }, idOf("2화"));
+  await choose(1, "앞 챕터에 합치기");
+  const alert = document.querySelector("[role=alert]")?.textContent;
+  expect(alert).toContain(text);
+  expect(alert).toContain("아무것도 바꾸지 않았습니다.");
+  expect(router.state.location.pathname).toBe("/");
 });

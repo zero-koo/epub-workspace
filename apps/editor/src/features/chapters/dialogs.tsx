@@ -6,7 +6,7 @@ import { isComposing } from "../../lib/shortcuts.js";
 import { Button } from "../../ui/button.js";
 import { ConfirmDialog, Dialog, DialogClose } from "../../ui/dialog.js";
 import { TextField } from "../../ui/field.js";
-import { type Chapter, titleOf } from "./actions.js";
+import { type Chapter, titleOf } from "./chapter.js";
 
 /** docs/REQUIREMENTS.md §7.2. 서버도 다시 본다. */
 const MAX_TITLE = 300;
