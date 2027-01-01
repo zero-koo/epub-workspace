@@ -9,8 +9,8 @@ type AssetId = Id<"assets">;
 const STALE_AFTER_MS = 10 * 60 * 1000;
 
 interface Covers {
-  /** 표지를 읽는 주소. 아직 없거나 받지 못했으면 비어 있다. */
-  urls: ReadonlyMap<AssetId, string>;
+  /** 표지를 읽는 주소. 묻고 있으면 `undefined`, 받지 못했거나 열리지 않으면 `null` 이다. */
+  urlOf: (assetId: AssetId) => string | null | undefined;
   /** 주소는 받았는데 그림이 열리지 않았다. 그 주소를 버리고 한 번 새로 받는다. */
   onBroken: (assetId: AssetId) => void;
 }
@@ -22,6 +22,8 @@ interface Covers {
 export function useCoverUrls(assetIds: readonly AssetId[]): Covers {
   const getUrls = useAction(api.assets.getUrls);
   const [urls, setUrls] = useState<ReadonlyMap<AssetId, string>>(new Map());
+  /** 답이 온 표지. 주소가 없으면 받지 못한 것이다. */
+  const [answered, setAnswered] = useState<ReadonlySet<AssetId>>(new Set());
   const receivedAt = useRef(Number.NEGATIVE_INFINITY);
   /** 마지막으로 물은 것만 받아들인다. 기다리는 답이 없으면 `null` 이다. */
   const pending = useRef<symbol | null>(null);
@@ -45,6 +47,7 @@ export function useCoverUrls(assetIds: readonly AssetId[]): Covers {
     }
     if (pending.current === turn) {
       pending.current = null;
+      setAnswered(new Set(assetIds));
     }
   };
 
@@ -81,7 +84,7 @@ export function useCoverUrls(assetIds: readonly AssetId[]): Covers {
   }, []);
 
   return {
-    urls,
+    urlOf: (id) => urls.get(id) ?? (answered.has(id) ? null : undefined),
     onBroken: (id) => {
       setUrls((known) => new Map([...known].filter(([knownId]) => knownId !== id)));
       if (retried.current.has(id)) {

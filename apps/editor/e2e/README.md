@@ -56,9 +56,11 @@ test("챕터를 연다", async ({ page, author }) => {
 
 | 하려는 일 | 쓰는 것 |
 |---|---|
-| 두 번째 작가, 그 작가의 브라우저 | `stranger`, `openAs(stranger)` |
+| 두 번째 작가, 그 작가의 브라우저 | `stranger`, `openAs(stranger)`. `openAs(author)` 는 같은 작가의 다른 기기다 |
 | 책과 챕터 심기 | `seedBook(author, { title, chapters })` |
-| 이미지와 표지 심기 | `seedImage(author, projectId, { kind })` |
+| 이미지 심기 | `seedImage(author, projectId, { kind })` |
+| 표지를 책에 붙이기 | `seedCover(author, projectId, bytes)`. 색을 정한 표지는 `stripedCover(...hexes)` 로 만든다 |
+| 표지가 없는 책의 색과 도형을 정해 심기 | `seedBookLooking` |
 | 그 밖의 준비 | `author.convex` 로 공개 함수를 부른다 |
 | 네트워크 끊기 | `controlNetwork(context)` 를 페이지를 열기 전에 부르고 `cut()`, `restore()`. `context.setOffline` 은 이미 열린 WebSocket 을 끊지 않아 Convex 의 구독이 산다 |
 | 두 화면색에서 axe | `expectAccessible(page)`. 나타나는 효과를 끄고 잰다 |

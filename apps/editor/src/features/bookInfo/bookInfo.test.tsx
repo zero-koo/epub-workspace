@@ -14,7 +14,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { UploadError, uploadFile } from "../../lib/upload.js";
 import { Notices } from "../../ui/notices.js";
+import { colorOfFile } from "../bookColor/readCover.js";
 import { BookInfo } from "./index.js";
+
+// jsdom 은 그림을 열지 못한다.
+vi.mock("../bookColor/readCover.js", () => ({ colorOfFile: vi.fn() }));
 
 vi.mock("../../lib/upload.js", async (original) => ({
   ...(await original<typeof import("../../lib/upload.js")>()),
@@ -114,6 +118,7 @@ beforeEach(async () => {
     return this.isConnected;
   };
   vi.mocked(uploadFile).mockReset().mockResolvedValue();
+  vi.mocked(colorOfFile).mockReset().mockResolvedValue("teal");
   answers.clear();
   on.clear();
   calls.length = 0;
@@ -381,8 +386,17 @@ it("표지를 놓으면 올리는 동안 진행을 보이고 바로 책에 붙�
   expect(progress()?.getAttribute("aria-label")).toBe("표지를 올리는 중");
   await settle(() => resolve());
   expect(progress()).toBeNull();
-  expect(saved()).toEqual([{ projectId: PROJECT, coverAssetId: "a1" }]);
+  expect(saved()).toEqual([{ projectId: PROJECT, coverAssetId: "a1", coverColor: "teal" }]);
   expect(text()).toContain("표지를 올렸습니다.");
+});
+
+it("색을 읽지 못한 표지도 올린다", async () => {
+  await load();
+  on.set("assets:requestUploads", () => [{ fileId: "f1", uploadUrl: "https://blob.example" }]);
+  on.set("assets:register", () => [{ assetId: "a1" }]);
+  vi.mocked(colorOfFile).mockResolvedValue(null);
+  await drop(png());
+  expect(saved()).toEqual([{ projectId: PROJECT, coverAssetId: "a1" }]);
 });
 
 it("쓸 수 없는 파일은 올리지 않고 이유를 보인다", async () => {
@@ -410,7 +424,7 @@ it("형식을 속인 파일은 다시 할 수 없고, 끊겨 못 올린 파일�
   on.set("assets:register", () => [{ assetId: "a1" }]);
   await press("다시 시도");
   expect(alerts()).toEqual([]);
-  expect(saved()).toEqual([{ projectId: PROJECT, coverAssetId: "a1" }]);
+  expect(saved()).toEqual([{ projectId: PROJECT, coverAssetId: "a1", coverColor: "teal" }]);
 });
 
 it("표지를 올리다 서버의 쓰기 한도에 걸리면 쉬었다가 다시 부른다", async () => {
@@ -429,7 +443,7 @@ it("표지를 올리다 서버의 쓰기 한도에 걸리면 쉬었다가 다시
   await settle(() => vi.advanceTimersByTime(1000));
   await settle(() => vi.advanceTimersByTime(1000));
   expect(alerts()).toEqual([]);
-  expect(saved()).toEqual([{ projectId: PROJECT, coverAssetId: "a1" }]);
+  expect(saved()).toEqual([{ projectId: PROJECT, coverAssetId: "a1", coverColor: "teal" }]);
 });
 
 it("표지를 빼면 바로 저장한다", async () => {

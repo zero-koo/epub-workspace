@@ -28,6 +28,7 @@
   --color-found: light-dark(#fde68a, #5a4a12);
   --color-found-current: light-dark(#f5b840, #f2b866);
   --color-on-found-current: light-dark(#18181b, #17181a);
+  --color-book: light-dark(#18181b, #e6e6e4);
 
   --font-*: initial;
   --font-sans: "Pretendard Variable", system-ui, sans-serif;
@@ -70,9 +71,99 @@
     color-scheme: dark;
   }
 
+  /*
+   * 책마다의 색(docs/SCREENS.md §2.1, ADR-0028). 책이 열려 있으면 `<html>` 에, 서재에서는 도형 표지에 붙는다. 여기 없는
+   * 토큰은 어느 책에서나 같다. 나올 수 있는 짝의 명암비는 tests/styles.test.ts 가 모두 본다.
+   */
+  [data-book-color] {
+    --color-book: var(--color-primary);
+    /* 값은 위와 같다. 빌드한 `light-dark()` 는 적힌 자리의 화면을 따르므로, 늘 밝은 도형 표지에서 다시 고르게 한다. */
+    --color-on-primary: light-dark(#ffffff, #17181a);
+  }
+
+  [data-book-color="rose"] {
+    --color-primary: light-dark(#a6255c, #ee9fc4);
+    --color-panel: light-dark(#fef4f6, #281d20);
+    --color-selected: light-dark(#ffe3ea, #45252f);
+    --color-line: light-dark(#efdce1, #443036);
+  }
+
+  [data-book-color="plum"] {
+    --color-primary: light-dark(#85307c, #e4a6db);
+    --color-panel: light-dark(#fcf4fa, #261d24);
+    --color-selected: light-dark(#fae3f5, #3f273c);
+    --color-line: light-dark(#ebdce8, #40313e);
+  }
+
+  [data-book-color="violet"] {
+    --color-primary: light-dark(#6d3f9e, #cbaef3);
+    --color-panel: light-dark(#f8f5fe, #221e28);
+    --color-selected: light-dark(#efe6ff, #352a45);
+    --color-line: light-dark(#e4deee, #3a3344);
+  }
+
+  [data-book-color="indigo"] {
+    --color-primary: light-dark(#3b4696, #a9b9ff);
+    --color-panel: light-dark(#f4f6fe, #1e2029);
+    --color-selected: light-dark(#e5eaff, #282e4a);
+    --color-line: light-dark(#dce1f0, #323646);
+  }
+
+  [data-book-color="blue"] {
+    --color-primary: light-dark(#1d5c9b, #8ec2fd);
+    --color-panel: light-dark(#f1f8ff, #1a2129);
+    --color-selected: light-dark(#deedfe, #1d3249);
+    --color-line: light-dark(#d7e3f0, #2b3846);
+  }
+
+  [data-book-color="ocean"] {
+    --color-primary: light-dark(#066482, #73cbf0);
+    --color-panel: light-dark(#eff9fd, #172227);
+    --color-selected: light-dark(#d5f0fd, #0f3544);
+    --color-line: light-dark(#d3e5ed, #263a43);
+  }
+
+  [data-book-color="teal"] {
+    --color-primary: light-dark(#00686f, #71cfd7);
+    --color-panel: light-dark(#eef9fa, #162324);
+    --color-selected: light-dark(#d2f2f5, #05383b);
+    --color-line: light-dark(#d1e6e8, #233b3d);
+  }
+
+  [data-book-color="moss"] {
+    --color-primary: light-dark(#4d5c22, #b5c37c);
+    --color-panel: light-dark(#f5f8ef, #1f2218);
+    --color-selected: light-dark(#e7efd6, #2c3416);
+    --color-line: light-dark(#dfe4d4, #343928);
+  }
+
+  [data-book-color="cocoa"] {
+    --color-primary: light-dark(#693923, #d3aa96);
+    --color-panel: light-dark(#fef4f0, #281e19);
+    --color-selected: light-dark(#ffe5da, #45281a);
+    --color-line: light-dark(#efddd6, #44322a);
+  }
+
+  [data-book-color="ink"] {
+    --color-primary: light-dark(#47474e, #bdbdc5);
+    --color-panel: light-dark(#f6f6f8, #202022);
+    --color-selected: light-dark(#ebebee, #303034);
+    --color-line: light-dark(#e1e1e3, #363639);
+  }
+
+  /* 아직 색을 모르는 책. 다른 색을 먼저 보이지 않게 막대와 버튼의 바탕을 비운다. */
+  [data-book-color="unknown"] {
+    --color-primary: var(--color-bg);
+    --color-on-primary: var(--color-text);
+    --color-panel: var(--color-bg);
+    --color-selected: var(--color-bg);
+    --color-book: var(--color-text);
+  }
+
   body {
     background-color: var(--color-bg);
     color: var(--color-text);
+    caret-color: var(--color-book);
     font-family: var(--font-sans);
     font-size: var(--text-ui);
     line-height: var(--text-ui--line-height);
@@ -123,6 +214,19 @@
   .google-button[aria-disabled="true"] {
     cursor: default;
     opacity: 0.7;
+  }
+
+  /* 도형 표지의 도형(features/bookColor/shapeCover.tsx). 장식이라 글을 얹지 않는다. */
+  .cover-mid {
+    fill: color-mix(in oklab, var(--color-primary) 72%, white);
+  }
+
+  .cover-light {
+    fill: color-mix(in oklab, var(--color-primary) 40%, white);
+  }
+
+  .cover-pale {
+    fill: color-mix(in oklab, var(--color-primary) 14%, white);
   }
 
   .appear-late {

@@ -4,8 +4,8 @@ import process from "node:process";
 import { api } from "@epub/backend/convex/_generated/api.js";
 import { expect, type Page } from "@playwright/test";
 import type { Author } from "./support/authors.js";
-import { paragraphs, seedBook } from "./support/books.js";
-import { seedImage } from "./support/images.js";
+import { paragraphs, seedBook, seedBookLooking } from "./support/books.js";
+import { seedImage, stripedCover } from "./support/images.js";
 import { test } from "./support/test.js";
 
 test.use({ contextOptions: { reducedMotion: "reduce" } });
@@ -34,10 +34,12 @@ async function seedScreens(author: Author): Promise<string> {
     ],
   });
   const [chapterId, , draftId] = chapterIds;
-  const coverAssetId = await seedImage(author, projectId, { kind: "cover" });
-  await convex.mutation(api.projects.save, { projectId, coverAssetId });
+  const bytes = stripedCover("#1f2a55", "#1f2a55", "#ffe3a3", "#35427c", "#141c3d");
+  const coverAssetId = await seedImage(author, projectId, { kind: "cover", bytes });
+  await convex.mutation(api.projects.save, { projectId, coverAssetId, coverColor: "indigo" });
   await convex.mutation(api.chapters.setDraft, { chapterId: draftId!, isDraft: true });
-  await seedBook(author, { title: "표지를 아직 만들지 않은 긴 제목의 책" });
+  const looks = { color: "rose", shape: "arcs" } as const;
+  await seedBookLooking(author, looks, "표지를 아직 만들지 않은 긴 제목의 책");
   return `/books/${projectId}/chapters/${chapterId}`;
 }
 
@@ -63,6 +65,7 @@ test("서재가 기준 그림과 같다", async ({ page, author }) => {
 test("집필 화면이 기준 그림과 같다", async ({ page, author }) => {
   await page.goto(await seedScreens(author));
   await expect(page.getByRole("textbox", { name: "원고" })).toContainText("“늦었네.”");
+  await expect(page.locator("html")).toHaveAttribute("data-book-color", "indigo");
   await page.evaluate(() => document.fonts.ready);
   await expectPictures(page, "writing");
 });

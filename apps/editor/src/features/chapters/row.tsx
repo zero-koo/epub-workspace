@@ -106,7 +106,7 @@ export function Row({
       >
         <Link
           aria-current={isCurrent ? "page" : undefined}
-          className={`flex h-full min-w-0 flex-1 items-center gap-2 rounded-row px-2 ${isCurrent ? "font-semibold" : ""}`}
+          className={`flex h-full min-w-0 flex-1 items-center gap-2 rounded-row px-2 ${isCurrent ? "font-semibold text-book" : ""}`}
           draggable={false}
           onBlur={onBlur}
           onFocus={onFocus}

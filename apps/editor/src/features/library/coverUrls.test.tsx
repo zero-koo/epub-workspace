@@ -52,6 +52,15 @@ it("표지를 한 번에 물어 그린다", async () => {
   expect(shown()).toEqual(["/0", "/1"]);
 });
 
+it("받는 동안에는 빈 칸으로 기다리고, 받지 못하면 도형 표지로 대신한다", async () => {
+  const drawn = () => document.querySelectorAll("main [data-book-color]").length;
+  await convex.reply({ data: [...withCovers(1), ...books(2).slice(1)] });
+  // 표지가 없는 책만 도형 표지다.
+  expect(drawn()).toBe(1);
+  await refuse(0);
+  expect(drawn()).toBe(2);
+});
+
 it("통째로 거절돼도 책은 보이고, 목록이 바뀌면 새 목록으로 다시 묻는다", async () => {
   await convex.reply({ data: withCovers(2) });
   await refuse(0);

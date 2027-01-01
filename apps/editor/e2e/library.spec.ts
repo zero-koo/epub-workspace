@@ -5,7 +5,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import type { Author } from "./support/authors.js";
 import { seedBook } from "./support/books.js";
 import { failFunction } from "./support/failure.js";
-import { seedImage } from "./support/images.js";
+import { seedCover } from "./support/images.js";
 import { expectSoundScreen, tabTo } from "./support/screen.js";
 import { test } from "./support/test.js";
 
@@ -22,10 +22,9 @@ const choose = async (page: Page, title: string, item: string) => {
   await page.getByRole("menuitem", { name: item }).press("Enter");
 };
 
-const seedCover = async (author: Author, title: string): Promise<Id<"projects">> => {
+const seedCoveredBook = async (author: Author, title: string): Promise<Id<"projects">> => {
   const { projectId } = await seedBook(author, { title });
-  const coverAssetId = await seedImage(author, projectId, { kind: "cover" });
-  await author.convex.mutation(api.projects.save, { projectId, coverAssetId });
+  await seedCover(author, projectId);
   return projectId;
 };
 
@@ -141,7 +140,7 @@ test("책이 20권이면 새 책이 막히고, 그 사이 찬 자리도 서버�
 });
 
 test("표지 주소가 죽으면 창에 돌아올 때 새로 받아 다시 보인다", async ({ page, author }) => {
-  await seedCover(author, "봄밤");
+  await seedCoveredBook(author, "봄밤");
   await page.clock.install();
   await page.goto("/");
   const cover = tile(page, "봄밤").getByRole("presentation");
@@ -155,7 +154,7 @@ test("표지 주소가 죽으면 창에 돌아올 때 새로 받아 다시 보�
 });
 
 test("그림이 열리지 않으면 주소를 한 번 새로 받는다", async ({ page, author }) => {
-  await seedCover(author, "봄밤");
+  await seedCoveredBook(author, "봄밤");
   const refused: string[] = [];
   // 처음 받은 주소만 죽었다.
   await page.route(/signature=/u, async (route) => {
@@ -178,8 +177,8 @@ test("표지 하나를 끝내 못 받아도 제목으로 대신하고 나머지 
   author,
 }) => {
   await seedBook(author, { title: "표지 없음" });
-  await seedCover(author, "좋은 표지");
-  const badId = await seedCover(author, "나쁜 표지");
+  await seedCoveredBook(author, "좋은 표지");
+  const badId = await seedCoveredBook(author, "나쁜 표지");
   const bad = (await author.convex.query(api.projects.get, { projectId: badId })).coverAssetId!;
   const [badUrl = ""] = await author.convex.action(api.assets.getUrls, { assetIds: [bad] });
   const badPath = new URL(badUrl).pathname;
@@ -265,7 +264,7 @@ test("빈 서재, 책이 있는 서재, 메뉴와 새 책 창에 접근성 위�
   await expect(page.getByText("아직 책이 없습니다.")).toBeVisible();
   await expectSoundScreen(page);
 
-  await seedCover(author, "봄밤");
+  await seedCoveredBook(author, "봄밤");
   await seedBook(author, { title: "띄어쓰지않은아주긴제목".repeat(20) });
   await expect(page.getByRole("main").getByRole("listitem")).toHaveCount(2);
   await expectSoundScreen(page);

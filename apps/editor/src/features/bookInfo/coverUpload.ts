@@ -9,6 +9,7 @@ import { insist } from "../../lib/insist.js";
 import { codeMessage, type ErrorCode, errorMessage } from "../../lib/messages.js";
 import { uploadFile } from "../../lib/upload.js";
 import { notify } from "../../ui/notices.js";
+import { colorOfFile } from "../bookColor/readCover.js";
 
 /** 서버의 `UPLOAD_RULES.cover` 와 같고 테스트가 견준다. */
 export const COVER_TYPES = ["image/png", "image/jpeg", "image/webp"];
@@ -97,13 +98,20 @@ export function useCoverUpload(
     }
     const label = "표지를 올리는 중";
     const send = async () => {
-      const answer = await register(convex, projectId, file, (ratio) =>
-        setStep({ kind: "working", label, ratio: ratio < 1 ? ratio : null }),
-      );
+      const [answer, coverColor] = await Promise.all([
+        register(convex, projectId, file, (ratio) =>
+          setStep({ kind: "working", label, ratio: ratio < 1 ? ratio : null }),
+        ),
+        colorOfFile(file),
+      ]);
       if ("error" in answer) {
         return answer.error;
       }
-      await convex.mutation(api.projects.save, { projectId, coverAssetId: answer.assetId });
+      // 색과 함께 저장해야 바꾼 표지의 색이 늦게 따라오지 않는다.
+      await convex.mutation(api.projects.save, {
+        ...{ projectId, coverAssetId: answer.assetId },
+        ...(coverColor !== null && { coverColor }),
+      });
       return null;
     };
     void run({

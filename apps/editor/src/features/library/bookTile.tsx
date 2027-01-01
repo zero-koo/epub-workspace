@@ -3,11 +3,13 @@ import { Link } from "@tanstack/react-router";
 import { Ellipsis } from "lucide-react";
 import { IconButton } from "../../ui/button.js";
 import { Menu, MenuItem, MenuLink } from "../../ui/menu.js";
+import { colorOf, useColorCover } from "../bookColor/index.js";
+import { ShapeCover } from "../bookColor/shapeCover.js";
 
 interface BookTileProps {
   book: Doc<"projects">;
-  /** 표지를 읽는 주소. 표지가 없거나 받지 못했으면 없다. */
-  coverUrl: string | undefined;
+  /** 표지를 읽는 주소. 표지가 없거나 받지 못했으면 `null`, 아직 묻고 있으면 `undefined` 다. */
+  coverUrl: string | null | undefined;
   onCoverBroken: () => void;
   onInfo: () => void;
   onTrash: () => void;
@@ -19,7 +21,7 @@ export function BookTile({ book, coverUrl, onCoverBroken, onInfo, onTrash }: Boo
   const params = { projectId: book._id };
   return (
     <li className="relative flex flex-col gap-2">
-      <Cover onCoverBroken={onCoverBroken} title={book.title} url={coverUrl} />
+      <Cover book={book} onCoverBroken={onCoverBroken} url={coverUrl} />
       <div className="flex items-start gap-1">
         <div className="min-w-0 flex-1">
           {/* 링크가 칸 전체를 덮는다. 「더 보기」만 그 위에 있다. */}
@@ -53,26 +55,27 @@ export function BookTile({ book, coverUrl, onCoverBroken, onInfo, onTrash }: Boo
 }
 
 interface CoverProps {
-  title: string;
-  url: string | undefined;
+  book: Doc<"projects">;
+  url: string | null | undefined;
   onCoverBroken: () => void;
 }
 
-/** 그림이 없거나 열리지 않으면 제목을 글로 넣는다. 칸 아래에 같은 제목이 있어 읽어 주지는 않는다. */
-function Cover({ title, url, onCoverBroken }: CoverProps) {
+/** 그림이 없거나 열리지 않으면 도형 표지로 대신한다. 올 그림이 있으면 빈 칸으로 기다린다. */
+function Cover({ book, url, onCoverBroken }: CoverProps) {
+  const colorCover = useColorCover();
   return (
     <div className="aspect-2/3 overflow-hidden rounded-cover border border-line bg-panel">
-      {url === undefined ? (
-        <p aria-hidden={true} className="line-clamp-6 wrap-anywhere m-4 text-center font-semibold">
-          {title}
-        </p>
-      ) : (
+      {url === null && <ShapeCover color={colorOf(book)} projectId={book._id} title={book.title} />}
+      {typeof url === "string" && (
         // biome-ignore lint/a11y/noNoninteractiveElementInteractions: 작가의 동작이 아니라 그림이 열렸는지를 듣는다
         <img
           alt=""
           className="size-full object-cover"
+          // 없으면 다른 출처의 그림이라 색을 읽지 못한다.
+          crossOrigin="anonymous"
           height={300}
           onError={onCoverBroken}
+          onLoad={({ currentTarget }) => colorCover(book, currentTarget)}
           src={url}
           width={200}
         />

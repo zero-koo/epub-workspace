@@ -7,7 +7,7 @@
 
 import process from "node:process";
 import { test as base, type Page } from "@playwright/test";
-import { type Author, createAuthor, signedInState } from "./authors.js";
+import { type Author, createAuthor, signedInState, startSession } from "./authors.js";
 import type { Stack } from "./stack/index.js";
 
 /** `globalSetup.ts` 가 띄운 백엔드. */
@@ -55,11 +55,12 @@ export const test = base.extend<TestFixtures, { stack: StackAddress }>({
   },
   openAs: async ({ browser, contextOptions, stack, baseURL }, use) => {
     const opened: Page[] = [];
-    await use(async (author) => {
+    await use(async ({ userId }) => {
+      const tokens = await startSession(stack, userId);
       const context = await browser.newContext({
         ...contextOptions,
         ...(baseURL !== undefined && { baseURL }),
-        storageState: signedInState(author, { appOrigin: originOf(baseURL), ...stack }),
+        storageState: signedInState({ tokens }, { appOrigin: originOf(baseURL), ...stack }),
       });
       const page = await context.newPage();
       opened.push(page);
