@@ -251,14 +251,16 @@ test("책 정보에서 표지를 올리고 바꾸고 빼면 그때마다 책의 
 
   await upload(NIGHT);
   await expect(root(page)).toHaveAttribute("data-book-color", "indigo");
-  expect(await stored(author, projectId)).toBe("indigo");
+  // 자동 색이 우연히 표지의 색과 같을 수 있어 적힌 것도 기다린다.
+  await expect.poll(async () => await stored(author, projectId)).toBe("indigo");
   // 앞의 저장이 끝나야 다시 올릴 수 있다.
   await expect(drawer.getByRole("progressbar")).toBeHidden();
   await upload(stripedCover("#0f8a8a"));
   await expect(root(page)).toHaveAttribute("data-book-color", "teal");
+  await expect.poll(async () => await stored(author, projectId)).toBe("teal");
   await drawer.getByRole("button", { name: "표지 빼기" }).press("Enter");
   await expect(root(page)).toHaveAttribute("data-book-color", looksOf(projectId).color);
-  expect(await stored(author, projectId)).toBeUndefined();
+  await expect.poll(async () => await stored(author, projectId)).toBeUndefined();
 });
 
 test("도형 표지의 제목은 길어도 도형과 겹치지 않고 다섯 줄까지 보인다", async ({
