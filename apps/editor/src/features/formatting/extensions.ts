@@ -1,10 +1,12 @@
 import type { Extensions } from "@tiptap/core";
 import { Selection } from "@tiptap/extensions";
+import { Alignment } from "./alignment.js";
 import { Footnotes } from "./footnotes.js";
 import { CleanPaste } from "./paste.js";
 import { TypedMarks } from "./typedMarks.js";
 
 export const formattingExtensions: Extensions = [
+  Alignment,
   TypedMarks,
   Footnotes,
   CleanPaste,

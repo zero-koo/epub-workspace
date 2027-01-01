@@ -55,7 +55,7 @@
   border-top: 1px solid var(--color-control);
 }
 
-.manuscript :is(a, sup) {
+.manuscript :is(a, sup[data-footnote]) {
   text-decoration: underline;
 }
 

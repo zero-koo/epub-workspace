@@ -14,8 +14,18 @@ const required = (...names: string[]) => ({
 
 const schema = getSchema([
   Node.create({ name: "doc", topNode: true, content: "block+ footnote_block*" }),
-  Node.create({ name: "paragraph", group: "block", content: "inline*" }),
-  Node.create({ name: "heading", group: "block", content: "inline*", ...required("level") }),
+  Node.create({
+    name: "paragraph",
+    group: "block",
+    content: "inline*",
+    addAttributes: () => ({ align: { default: null } }),
+  }),
+  Node.create({
+    name: "heading",
+    group: "block",
+    content: "inline*",
+    addAttributes: () => ({ level: { isRequired: true }, align: { default: null } }),
+  }),
   Node.create({ name: "horizontal_rule", group: "block" }),
   Node.create({ name: "blockquote", group: "block", content: "block+" }),
   Node.create({
@@ -36,7 +46,13 @@ const schema = getSchema([
   Mark.create({ name: "strikethrough" }),
   Mark.create({ name: "ruby", ...required("reading") }),
   Mark.create({ name: "link", excludes: "link footnote", ...required("href") }),
-  Mark.create({ name: "footnote", excludes: "footnote link", ...required("id") }),
+  Mark.create({
+    name: "footnote",
+    excludes: "footnote link superscript subscript",
+    ...required("id"),
+  }),
+  Mark.create({ name: "superscript", excludes: "superscript subscript" }),
+  Mark.create({ name: "subscript", excludes: "superscript subscript" }),
 ]);
 
 const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
@@ -48,7 +64,7 @@ describe("TipTap 스키마", () => {
         const normal = normalize(validateShape(doc));
         const node = ProseMirrorNode.fromJSON(schema, normal);
         expect(() => node.check()).not.toThrow();
-        expect(plain(node.toJSON())).toEqual(plain(normal));
+        expect(plain(normalize(validateShape(node.toJSON())))).toEqual(plain(normal));
       }),
     );
   });
@@ -56,6 +72,7 @@ describe("TipTap 스키마", () => {
   it("선택 영역 전체에 마크를 씌운 결과를 저장할 수 있다", async () => {
     const marks = [
       schema.mark("bold"),
+      schema.mark("superscript"),
       schema.mark("ruby", { reading: "한자" }),
       schema.mark("link", { href: "https://example.com" }),
     ];
@@ -98,6 +115,7 @@ describe("TipTap 스키마", () => {
     const { doc } = new Transform(node).addMark(1, 3, schema.mark("link", link.attrs));
     expect(plain(doc.firstChild?.toJSON())).toEqual({
       type: "paragraph",
+      attrs: { align: null },
       content: [
         { type: "text", marks: [link], text: "1" },
         { type: "hard_break", marks: [link] },

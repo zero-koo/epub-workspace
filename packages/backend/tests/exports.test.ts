@@ -214,7 +214,7 @@ describe("시작한 시점의 책", () => {
           { depth: 0, title: "3화", chapter: 2 },
         ],
       },
-      ["1화", "2화", "3화"].map((title) => ({ title, doc: textOf(title), docSchemaVersion: 1 })),
+      ["1화", "2화", "3화"].map((title) => ({ title, doc: textOf(title), docSchemaVersion: 2 })),
     ]);
 
     await author.as.mutation(api.chapters.save, {

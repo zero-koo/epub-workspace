@@ -4,7 +4,7 @@ import { checkFixture } from "@epub/epub-validate/testing";
 import { sample } from "fast-check";
 import { describe, expect, it } from "vitest";
 import { type Book, buildEpub } from "../src/index.js";
-import { bookOf, doc, image, OPTIONS, png, say } from "./sampleBook.js";
+import { bookOf, doc, image, OPTIONS, png, STYLED, say } from "./sampleBook.js";
 
 describe("epubcheck", () => {
   const check = (fixture: string, book: Book) => checkFixture(fixture, buildEpub(book, OPTIONS));
@@ -65,6 +65,7 @@ describe("epubcheck", () => {
         ],
       }),
     ],
+    ["aligns-and-scripts.epub", bookOf({ chapters: [{ title: "1화", doc: doc(...STYLED) }] })],
     [
       "font.epub",
       bookOf({

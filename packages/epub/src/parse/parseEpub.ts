@@ -14,9 +14,9 @@ import {
 import { findPackage } from "./container.js";
 import { EpubError } from "./error.js";
 import { findObfuscated } from "./fonts.js";
+import { Stylesheets } from "./stylesheets.js";
 import { chapterTitles, findToc, toBookToc } from "./toc.js";
 import { type BookWarning, limitWarnings } from "./warnings.js";
-import { WritingModes } from "./writingMode.js";
 
 export interface ParsedEpub {
   book: Book;
@@ -55,7 +55,7 @@ export async function parseEpub(bytes: Uint8Array): Promise<ParsedEpub> {
   const toc = findToc(archive, opf, spine.files);
   const context = {
     archive,
-    writingModes: new WritingModes(archive),
+    stylesheets: new Stylesheets(archive),
     hasImage: (path: string) => assets.get(path)?.mediaType.startsWith("image/") === true,
   };
   const documents = readDocuments(spine.files, context);
