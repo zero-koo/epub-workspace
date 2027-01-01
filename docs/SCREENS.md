@@ -469,7 +469,7 @@ WCAG 2.1 AA 는 보통 글에 4.5, 입력 칸과 초점 같은 요소에 3 을 �
 
 상태 줄에는 공백을 포함한 글자 수가 나온다. 글자는 서버와 같이 유니코드 코드 포인트로 센다. 단어 수도 서버와 같이 공백으로 나눈 덩어리의 수다.
 
-**부르는 것.** `projects.get`, `chapters.list`, `chapters.getBody`(열 때 한 번), `chapters.currentVersion`(구독), `chapters.save`, `chapters.saveManual`, `chapters.rename`, `chapters.create`, `chapters.setDraft`, `assets.requestUploads`, `assets.register`, `assets.getUrls`.
+**부르는 것.** `projects.get`, `chapters.list`, `chapters.getBody`(열 때 한 번), `chapters.currentVersion`(구독), `chapters.save`, `chapters.saveManual`, `chapters.rename`, `chapters.create`, `chapters.setDraft`, `chapterOps.split`, `assets.requestUploads`, `assets.register`, `assets.getUrls`.
 
 ---
 
