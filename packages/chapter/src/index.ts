@@ -1,8 +1,11 @@
 export type * from "./document.js";
 export { ChapterError, type ChapterErrorCode } from "./error.js";
+export { headingsOf } from "./headings.js";
 export type { ImportWarning, ImportWarningCode } from "./importContext.js";
+export { joinChapters } from "./joinChapters.js";
 export { CHAPTER_SCHEMA_VERSION, migrateChapter } from "./migrations.js";
 export { normalize } from "./normalize.js";
 export { type ChapterFile, type ImportedChapter, readChapter } from "./readChapter.js";
+export { splitChapter } from "./splitChapter.js";
 export { FOOTNOTE_ID, parseChapter, validateShape } from "./validateShape.js";
 export { type ChapterPage, UNTITLED_ATTRIBUTE, writeChapter } from "./writeChapter.js";
