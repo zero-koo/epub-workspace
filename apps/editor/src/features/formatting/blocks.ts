@@ -29,7 +29,7 @@ function depthOf($position: ResolvedPos, name: string): number {
 }
 
 /** 고른 문단과 제목의 자리. 이미지의 캡션은 문단이 아니다. */
-function paragraphsIn({ doc, selection }: EditorState): number[] {
+export function paragraphsIn({ doc, selection }: EditorState): number[] {
   const positions: number[] = [];
   const { from, to } = withoutBlocks(doc, selection);
   doc.nodesBetween(from, to, (node, position) => {
@@ -72,10 +72,10 @@ export function setKind(editor: Editor, kind: Kind): void {
     }
   }
   const type = nodeType(schema, isHeading ? "heading" : "paragraph");
-  const attributes = isHeading ? { level: LEVELS[kind] } : null;
+  const attributes = isHeading ? { level: LEVELS[kind] } : {};
   for (const position of positions) {
     const at = tr.mapping.map(position);
-    tr.setBlockType(at + 1, at + 1, type, attributes);
+    tr.setBlockType(at + 1, at + 1, type, ({ attrs: { align } }) => ({ ...attributes, align }));
   }
   if (kind === "quote" && !wrapInQuote(tr)) {
     return;

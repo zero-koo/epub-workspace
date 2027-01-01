@@ -1,4 +1,4 @@
-import { Extension, InputRule, textblockTypeInputRule, wrappingInputRule } from "@tiptap/core";
+import { Extension, InputRule, wrappingInputRule } from "@tiptap/core";
 import { insertSceneBreak } from "./blocks.js";
 import { nodeType } from "./schema.js";
 
@@ -24,10 +24,21 @@ export const TypedMarks = Extension.create({
   addInputRules() {
     const { schema } = this.editor;
     return [
-      textblockTypeInputRule({
+      new InputRule({
         find: HEADING,
-        type: nodeType(schema, "heading"),
-        getAttributes: ([typed]) => ({ level: typed.trim().length }),
+        handler: ({ state: { tr }, range: { from, to }, match: [typed] }) => {
+          const heading = nodeType(schema, "heading");
+          const $from = tr.doc.resolve(from);
+          const index = $from.index(-1);
+          if (!$from.node(-1).canReplaceWith(index, index + 1, heading)) {
+            return null;
+          }
+          const { align } = $from.parent.attrs;
+          tr.delete(from, to).setBlockType(from, from, heading, {
+            level: typed.trim().length,
+            align,
+          });
+        },
       }),
       wrappingInputRule({ find: QUOTE, type: nodeType(schema, "blockquote") }),
       wrappingInputRule({ find: BULLET, type: nodeType(schema, "bullet_list") }),

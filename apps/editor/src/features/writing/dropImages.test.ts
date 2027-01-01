@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it } from "vitest";
+import { writeBody } from "./body.js";
 import { dropImages } from "./dropImages.js";
 import { createImageUrls } from "./imageUrls.js";
 import { createManuscriptEditor } from "./manuscriptEditor.js";
@@ -26,7 +27,7 @@ it("거절된 이미지만 빼고 캡션을 문단으로 남긴다. 긴 이름�
     createImageUrls(() => Promise.resolve([])),
   );
   dropImages(editor, ["a1", LONG_SOURCE.slice(0, 64)]);
-  expect(editor.getJSON().content).toEqual([
+  expect(JSON.parse(writeBody(editor)).content).toEqual([
     FIRST,
     { type: "paragraph", content: [{ type: "text", text: "캡션" }] },
     KEPT,

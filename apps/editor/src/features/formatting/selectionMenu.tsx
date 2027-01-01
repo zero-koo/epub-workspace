@@ -7,33 +7,93 @@ import {
   Italic,
   Languages,
   Link,
+  type LucideIcon,
+  RemoveFormatting,
   Strikethrough,
+  Subscript,
+  Superscript,
+  TextAlignCenter,
+  TextAlignEnd,
+  TextAlignJustify,
+  TextAlignStart,
   Underline,
 } from "lucide-react";
 import type { KeyboardEvent, Ref } from "react";
 import { isComposing, shortcutLabel } from "../../lib/shortcuts.js";
 import { Button, IconButton } from "../../ui/button.js";
 import { Menu, MenuChoices } from "../../ui/menu.js";
+import { ALIGNS, type Alignment, alignmentOf, setAlignment } from "./alignment.js";
 import { KINDS, kindOf, setKind } from "./blocks.js";
 import { Floating } from "./floating.js";
 import { footnoteAction, goToBlock, goToReference, insertFootnote } from "./footnotes.js";
 import { MarkForm } from "./markForm.js";
+import { textIn } from "./markRuns.js";
+import { clearMarks, toggleScript } from "./marks.js";
 import { besideSelection, selectionBox, visibleBox } from "./position.js";
 import { hrefFrom, linkTarget, rubyTarget, setLink, setRuby } from "./rubyAndLink.js";
 import type { MenuStage } from "./useMenuStage.js";
 
-const MARKS = [
-  { name: "bold", label: "굵게", key: "B", icon: Bold, toggle: "toggleBold" },
-  { name: "italic", label: "기울임", key: "I", icon: Italic, toggle: "toggleItalic" },
-  { name: "underline", label: "밑줄", key: "U", icon: Underline, toggle: "toggleUnderline" },
+interface PlainMark {
+  name: string;
+  label: string;
+  key: string;
+  icon: LucideIcon;
+  toggle: (editor: Editor) => boolean;
+}
+
+const MARKS: readonly PlainMark[] = [
+  {
+    name: "bold",
+    label: "굵게",
+    key: "B",
+    icon: Bold,
+    toggle: (editor) => editor.commands.toggleBold(),
+  },
+  {
+    name: "italic",
+    label: "기울임",
+    key: "I",
+    icon: Italic,
+    toggle: (editor) => editor.commands.toggleItalic(),
+  },
+  {
+    name: "underline",
+    label: "밑줄",
+    key: "U",
+    icon: Underline,
+    toggle: (editor) => editor.commands.toggleUnderline(),
+  },
   {
     name: "strikethrough",
     label: "취소선",
     key: "⇧X",
     icon: Strikethrough,
-    toggle: "toggleStrike",
+    toggle: (editor) => editor.commands.toggleStrike(),
   },
-] as const;
+  {
+    name: "superscript",
+    label: "위첨자",
+    key: ".",
+    icon: Superscript,
+    toggle: (editor) => toggleScript(editor, "superscript"),
+  },
+  {
+    name: "subscript",
+    label: "아래첨자",
+    key: ",",
+    icon: Subscript,
+    toggle: (editor) => toggleScript(editor, "subscript"),
+  },
+];
+
+const ALIGN_ICONS: Record<Alignment | "mixed", LucideIcon> = {
+  auto: TextAlignStart,
+  left: TextAlignStart,
+  center: TextAlignCenter,
+  right: TextAlignEnd,
+  justify: TextAlignJustify,
+  mixed: TextAlignStart,
+};
 
 const FOOTNOTE_LABELS = {
   insert: "각주",
@@ -141,6 +201,8 @@ function Tools({ editor, setStage }: Pick<SelectionMenuProps, "editor" | "setSta
     editor,
     selector: () => ({
       kind: kindOf(editor.state),
+      alignment: alignmentOf(editor.state),
+      hasText: textIn(editor.state.doc, editor.state.selection) !== null,
       marks: MARKS.filter(({ name }) => editor.isActive(name)).map(({ name }) => name),
       ruby: rubyTarget(editor.state),
       link: linkTarget(editor.state),
@@ -185,16 +247,30 @@ function Tools({ editor, setStage }: Pick<SelectionMenuProps, "editor" | "setSta
           value={now.kind}
         />
       </Menu>
+      <AlignmentMenu
+        alignment={now.alignment}
+        onChange={(alignment) => {
+          edit(() => setAlignment(editor, alignment))();
+          editor.view.focus();
+        }}
+      />
       {MARKS.map(({ name, label, key, icon, toggle }) => (
         <IconButton
           aria-pressed={now.marks.includes(name)}
           icon={icon}
           key={name}
           label={`${label} ${shortcutLabel(key)}`}
-          onClick={edit(() => editor.commands[toggle]())}
+          onClick={edit(() => toggle(editor))}
           tabIndex={-1}
         />
       ))}
+      <IconButton
+        disabled={!now.hasText}
+        icon={RemoveFormatting}
+        label="글자 서식 지우기"
+        onClick={edit(() => clearMarks(editor))}
+        tabIndex={-1}
+      />
       <IconButton
         aria-pressed={now.ruby?.isOn ?? false}
         disabled={now.ruby === null}
@@ -219,6 +295,39 @@ function Tools({ editor, setStage }: Pick<SelectionMenuProps, "editor" | "setSta
         tabIndex={-1}
       />
     </div>
+  );
+}
+
+interface AlignmentMenuProps {
+  alignment: Alignment | "mixed" | null;
+  onChange: (alignment: Alignment) => void;
+}
+
+/** 이미지의 캡션에는 정렬할 문단이 없다. */
+function AlignmentMenu({ alignment, onChange }: AlignmentMenuProps) {
+  const value = alignment ?? "auto";
+  return (
+    <Menu
+      trigger={
+        <IconButton
+          disabled={alignment === null}
+          icon={ALIGN_ICONS[value]}
+          label={`정렬: ${ALIGNS.find((one) => one.value === value)?.label ?? "여러 가지"}`}
+          tabIndex={-1}
+        />
+      }
+    >
+      <MenuChoices
+        choices={ALIGNS}
+        label="정렬"
+        onChange={(next) => {
+          if (next !== "mixed") {
+            onChange(next);
+          }
+        }}
+        value={value}
+      />
+    </Menu>
   );
 }
 

@@ -185,7 +185,7 @@ test("Alt+F10 으로 들어가 화살표로 옮기고 Esc 로 돌아오면 고�
   await page.keyboard.press("Alt+F10");
   await expect(toolbar(page).getByRole("button", { name: "본문" })).toBeFocused();
   await page.keyboard.press("ArrowRight");
-  await expect(toolbar(page).getByRole("button", { name: "굵게" })).toBeFocused();
+  await expect(toolbar(page).getByRole("button", { name: "정렬" })).toBeFocused();
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("ArrowLeft");
   await expect(toolbar(page).getByRole("button", { name: "각주" })).toBeFocused();
@@ -202,7 +202,8 @@ test("마우스 없이 서식을 모두 넣고 저장한다", async ({ page, aut
   await selectFromStart(page, 2);
 
   await page.keyboard.press("Alt+F10");
-  for (const name of ["굵게", "기울임", "밑줄", "취소선"]) {
+  await page.keyboard.press("ArrowRight");
+  for (const name of ["굵게", "기울임", "밑줄", "취소선", "위첨자"]) {
     // biome-ignore-start lint/performance/noAwaitInLoops: 메뉴를 차례로 옮겨 다닌다
     await page.keyboard.press("ArrowRight");
     const button = toolbar(page).getByRole("button", { name });
@@ -257,11 +258,54 @@ test("마우스 없이 서식을 모두 넣고 저장한다", async ({ page, aut
           { type: "strikethrough" },
           { type: "ruby", attrs: { reading: "무림" } },
           { type: "link", attrs: { href: "https://example.com" } },
+          { type: "superscript" },
         ),
         text("의 고수"),
       ],
     },
   ]);
+});
+
+test("마우스 없이 맞추고, 첨자를 바꾸고, 글자 서식을 지운다", async ({ page, author }) => {
+  const chapterId = await openChapter(page, author, paragraphs("x2의 값"));
+  await selectFromStart(page, 2);
+  const alignAs = async (steps: number, label: string) => {
+    await page.keyboard.press("Alt+F10");
+    await page.keyboard.press("ArrowRight");
+    await expect(toolbar(page).getByRole("button", { name: "정렬" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("menuitemradio").first()).toBeFocused();
+    for (let step = 0; step < steps; step++) {
+      // biome-ignore lint/performance/noAwaitInLoops: 한 칸씩 옮긴다
+      await page.keyboard.press("ArrowDown");
+    }
+    await expect(page.getByRole("menuitemradio", { name: label })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(manuscript(page)).toBeFocused();
+  };
+  await alignAs(2, "가운데");
+  await expect(toolbar(page).getByRole("button", { name: "정렬: 가운데" })).toBeVisible();
+  await expect(manuscript(page).locator("p")).toHaveCSS("text-align", "center");
+
+  await page.keyboard.press("ControlOrMeta+.");
+  await expect(manuscript(page).locator("sup")).toHaveText("x2");
+  await page.keyboard.press("ControlOrMeta+,");
+  await expect(manuscript(page).locator("sub")).toHaveText("x2");
+  await expect(manuscript(page).locator("sup")).toHaveCount(0);
+  await expectSaved(author, chapterId, [
+    {
+      ...paragraph(text("x2", { type: "subscript" }), text("의 값")),
+      attrs: { align: "center" },
+    },
+  ]);
+
+  await page.keyboard.press("Alt+F10");
+  await toolbar(page).getByRole("button", { name: "글자 서식 지우기" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(manuscript(page).locator("sub")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await alignAs(0, "읽는 앱에 맡기기");
+  await expectSaved(author, chapterId, [paragraph(text("x2의 값"))]);
 });
 
 test("빈 문단에서 Alt+F10 으로 넣기 메뉴를 열고 목록을 넣는다", async ({ page, author }) => {
@@ -372,6 +416,14 @@ test("메뉴가 창 밖으로 나가지 않고 가로로 밀리지 않는다", a
     await selectFromStart(page, 1);
     await expect(toolbar(page)).toBeVisible();
     await expectInside(page, toolbar(page), width);
+    await page.keyboard.press("Alt+F10");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("menuitemradio", { name: "양쪽" })).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Escape");
+    await expect(toolbar(page).getByRole("button", { name: "정렬" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(manuscript(page)).toBeFocused();
     await page.keyboard.press("ControlOrMeta+k");
     const address = page.getByLabel("주소");
     await address.fill("javascript:");
