@@ -11,22 +11,23 @@ import { type Chapter, titleOf } from "./chapter.js";
 /** docs/REQUIREMENTS.md §7.2. 서버도 다시 본다. */
 const MAX_TITLE = 300;
 
-interface ChapterDialogProps {
-  /** 닫히는 동안에도 남아 있다. */
-  chapter: Chapter;
+interface ListDialogProps {
   open: boolean;
   onClose: () => void;
 }
 
-export interface RenameDialogProps extends ChapterDialogProps {
+export interface RenameDialogProps extends ListDialogProps {
+  /** 지금 이름. 닫히는 동안에도 남아 있다. */
+  name: string;
+  label: string;
   onRename: (title: string) => void;
 }
 
-export function RenameDialog({ chapter, open, onClose, onRename }: RenameDialogProps) {
+export function RenameDialog({ name, label, open, onClose, onRename }: RenameDialogProps) {
   const formId = useId();
   /** 아직 고치지 않았으면 `null` 이다. */
   const [edited, setEdited] = useState<string | null>(null);
-  const title = edited ?? chapter.title;
+  const title = edited ?? name;
   const isTooLong = countCharacters(title) > MAX_TITLE;
   const close = () => {
     setEdited(null);
@@ -42,7 +43,7 @@ export function RenameDialog({ chapter, open, onClose, onRename }: RenameDialogP
           </Button>
         </>
       }
-      isDirty={title !== chapter.title}
+      isDirty={title !== name}
       onClose={close}
       open={open}
       title="이름 바꾸기"
@@ -59,7 +60,7 @@ export function RenameDialog({ chapter, open, onClose, onRename }: RenameDialogP
       >
         <TextField
           error={isTooLong ? codeMessage("field-too-long", { field: "title" }) : undefined}
-          label="챕터 제목"
+          label={label}
           limit={MAX_TITLE}
           onChange={setEdited}
           onFocus={(event) => event.currentTarget.select()}
@@ -75,7 +76,9 @@ export function RenameDialog({ chapter, open, onClose, onRename }: RenameDialogP
   );
 }
 
-export interface RemoveDialogProps extends ChapterDialogProps {
+export interface RemoveDialogProps extends ListDialogProps {
+  /** 닫히는 동안에도 남아 있다. */
+  chapter: Chapter;
   onRemove: () => Promise<void>;
 }
 

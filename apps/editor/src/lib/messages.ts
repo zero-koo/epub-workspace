@@ -94,6 +94,8 @@ const ERRORS: Record<ErrorCode, Message> = {
   "too-many-items": ({ field }) =>
     `${fieldName(field)}${particleAfter(fieldName(field), "은", "는")} 40개까지 넣을 수 있습니다.`,
   "chapter-moved": "그사이 챕터의 순서가 바뀌었습니다. 순서를 보고 다시 시도해 주세요.",
+  "toc-full":
+    "목차에 더 담을 수 없습니다. 챕터와 부를 더해 8,192개까지입니다. 아무것도 바꾸지 않았습니다.",
   "memo-too-long": "메모는 500자까지 쓸 수 있습니다.",
   "invalid-cover": "표지로 쓸 수 없는 이미지입니다.",
   "too-many-images": "한 챕터에 이미지는 500장까지 넣을 수 있습니다.",

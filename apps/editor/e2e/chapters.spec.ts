@@ -41,6 +41,12 @@ async function chooseFromMenu(page: Page, title: string, item: string): Promise<
   await expect(page.getByRole("menu")).toHaveCount(0);
 }
 
+/** 목록의 「+」에서 새 챕터를 만든다. */
+async function createChapter(page: Page): Promise<void> {
+  await listOf(page).getByRole("button", { name: "새로 만들기" }).press("Enter");
+  await itemOf(page, "새 챕터").press("Enter");
+}
+
 /** 초점이 있는 줄의 메뉴를 키보드로 연다. */
 async function openMenuByKey(page: Page): Promise<void> {
   await expect(page.getByRole("menu")).toHaveCount(0);
@@ -76,7 +82,7 @@ test("만들고, 이름을 바꾸고, 초안으로 표시하고, 지운 것이 �
 }) => {
   const book = await openBook(page, author);
 
-  await listOf(page).getByRole("button", { name: "새 챕터" }).press("Enter");
+  await createChapter(page);
   await expect(linkOf(page, "4화")).toHaveAttribute("aria-current", "page");
   await expect(page).not.toHaveURL(pathOf(book));
 
@@ -204,8 +210,8 @@ test("서버가 옮기기를 거절하면 제자리로 돌아오고 알린다", 
     const server = socket.connectToServer();
     socket.onMessage(async (message) => {
       const sent = JSON.parse(String(message));
-      if (sent.type === "Mutation" && sent.udfPath === "chapterOps:move") {
-        sent.args[0].after = "없는 챕터";
+      if (sent.type === "Mutation" && sent.udfPath === "parts:moveChapter") {
+        sent.args[0].after = { partId: "없는 부" };
         await held.promise;
       }
       server.send(JSON.stringify(sent));
@@ -296,12 +302,12 @@ test("지금 연 챕터를 지우면 다음, 없으면 앞 챕터가 열리고, 
   await expect.poll(async () => await savedTitles(author, book)).toEqual([]);
 });
 
-test("챕터가 없는 책에서 목록의 「새 챕터」로 만들어 연다", async ({ page, author }) => {
+test("챕터가 없는 책에서 목록의 「+」로 만들어 연다", async ({ page, author }) => {
   const { projectId } = await seedBook(author, { chapters: [] });
   await page.goto(`/books/${projectId}`);
   await expect(listOf(page)).toContainText("챕터가 없습니다.");
   await expectAccessible(page);
-  await listOf(page).getByRole("button", { name: "새 챕터" }).press("Enter");
+  await createChapter(page);
   await expect(linksOf(page)).toHaveText(["1화"]);
   await expect(page.getByRole("textbox", { name: "챕터 제목" })).toBeFocused();
   await expect(page).toHaveURL(/\/chapters\/\w+$/u);
@@ -425,7 +431,7 @@ test("마우스 없이 목록의 일을 끝낸다", async ({ page, author, brows
   const tab = browserName === "webkit" ? "Alt+Tab" : "Tab";
 
   // 한 번에 들어가 지금 챕터에 선다.
-  await listOf(page).getByRole("button", { name: "새 챕터" }).focus();
+  await listOf(page).getByRole("button", { name: "새로 만들기" }).focus();
   await page.keyboard.press(tab);
   await expect(linkOf(page, "2화")).toBeFocused();
   await page.keyboard.press(tab);
@@ -471,8 +477,7 @@ test("마우스 없이 목록의 일을 끝낸다", async ({ page, author, brows
   await page.keyboard.press("Enter");
   await expect(linksOf(page)).toHaveText(["2화", "3화", "4화"]);
 
-  await listOf(page).getByRole("button", { name: "새 챕터" }).focus();
-  await page.keyboard.press("Enter");
+  await createChapter(page);
   await expect(linksOf(page)).toHaveText(["2화", "3화", "4화", "4화"]);
   await expect(page.getByRole("textbox", { name: "챕터 제목" })).toBeFocused();
 });
@@ -482,7 +487,7 @@ test("줄을 오른쪽 버튼으로 눌러도 같은 메뉴가 열린다", async
   const items = page.getByRole("menuitem");
   await linkOf(page, "2화").press("Shift+F10");
   const expected = await items.allTextContents();
-  expect(expected).toHaveLength(9);
+  expect(expected).toHaveLength(10);
   await page.keyboard.press("Escape");
   await expect(items).toHaveCount(0);
   await rowOf(page, "2화").click({ button: "right" });

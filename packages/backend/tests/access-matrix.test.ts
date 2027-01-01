@@ -67,6 +67,9 @@ function row<Args extends DefaultFunctionArgs>(
 
 const doc = '{"type":"doc","content":[{"type":"paragraph"}]}';
 
+/** 책마다 있는 부. */
+const partId = "1부";
+
 const matrix: readonly Row[] = [
   row(api.projects.create, () => ({ title: "책", language: "ko" })),
   row(api.projects.list, () => ({})),
@@ -133,6 +136,19 @@ const matrix: readonly Row[] = [
     { note: "오래된 저장" },
   ),
   row(api.chapterOps.restoreAsNew, ({ chapterVersions }) => ({ versionId: chapterVersions })),
+
+  row(api.parts.list, ({ projects }) => ({ projectId: projects })),
+  row(api.parts.create, ({ projects, chapters }) => ({
+    ...{ projectId: projects, title: "2부", from: chapters },
+  })),
+  row(api.parts.rename, ({ projects }) => ({ projectId: projects, partId, title: "고친 부" })),
+  row(api.parts.move, ({ projects, nextChapter }) => ({
+    ...{ projectId: projects, partId, after: { chapterId: nextChapter } },
+  })),
+  row(api.parts.remove, ({ projects }) => ({ projectId: projects, partId })),
+  row(api.parts.moveChapter, ({ chapters, nextChapter }) => ({
+    ...{ chapterId: chapters, partId: null, after: { chapterId: nextChapter } },
+  })),
 
   row(api.bookText.read, ({ projects }) => ({ projectId: projects, after: 0 })),
   row(api.bookText.replace, ({ chapters }) => ({ chapterId: chapters, doc, baseVersion: 1 })),
@@ -240,6 +256,7 @@ async function seedShelf(
         ...{ fileId, uploadFileId: fileId },
       });
     };
+    const nextChapter = await addNextChapter(db, projectId);
     return {
       cover: await addAsset("cover", "image/png"),
       font: await addAsset("font", "font/woff2"),
@@ -252,7 +269,15 @@ async function seedShelf(
         },
       }),
       clip: await db.insert("clips", { ownerId, name: "판권", doc, docSchemaVersion: 1 }),
-      nextChapter: await addNextChapter(db, projectId),
+      nextChapter,
+      toc: await db.insert("tocs", {
+        projectId,
+        entries: [
+          { depth: 0, partId, title: "1부" },
+          { depth: 1, chapterId: book.chapters },
+          { depth: 0, chapterId: nextChapter },
+        ],
+      }),
       uploaded: await db.insert("files", {
         ...{ ...file, pathname, kind: "image", contentType: "image/png" },
         state: { kind: "reserved" },

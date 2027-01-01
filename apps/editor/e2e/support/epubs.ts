@@ -36,6 +36,13 @@ export async function linksIn(epub: Uint8Array): Promise<(string | undefined)[][
   return toc.flatMap(linksOf);
 }
 
+/** 목차의 맨 위 항목마다 제목과, 바로 아래 항목의 제목. */
+export const outlineIn = async (epub: Uint8Array): Promise<string[][]> =>
+  (await parse(epub)).book.toc.map(({ title, children }) => [
+    title,
+    ...children.map((child) => child.title),
+  ]);
+
 /** 뜻이 같은 두 책이면 같은 값이다. 내보내기가 새로 짓는 이름과 순서는 견주지 않는다(`fixtures/src/comparable.ts`). */
 export async function meaningOf(epub: Uint8Array): Promise<unknown> {
   const { comparable, inExportOrder } = await load<{

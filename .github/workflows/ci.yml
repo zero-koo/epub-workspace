@@ -90,13 +90,13 @@ jobs:
         run: pnpm -r ${{ matrix.packages }} run test
 
   browser:
-    name: 브라우저 (${{ matrix.shard }}/4)
+    name: 브라우저 (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
     # 버전은 @playwright/test 와 같아야 한다. 그 버전의 브라우저가 들어 있다.
     container: mcr.microsoft.com/playwright:v1.66.1-noble
 
@@ -128,9 +128,9 @@ jobs:
       - name: xz 와 시간대 자료 설치
         run: apt-get update && apt-get install -y --no-install-recommends xz-utils tzdata
 
-      # 새 앱도 `test:browser` 를 두면 저절로 여기 들어온다. 앱마다 넷으로 나누므로 네 조각을 더하면 모든 앱의 테스트가 한 번씩 돈다.
+      # 새 앱도 `test:browser` 를 두면 저절로 여기 들어온다. 앱마다 `shard` 의 수만큼 나누므로 조각을 모두 더하면 모든 앱의 테스트가 한 번씩 돈다.
       - name: 브라우저 테스트
-        run: pnpm -r run test:browser --shard=${{ matrix.shard }}/4
+        run: pnpm -r run test:browser --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
       - uses: actions/upload-artifact@v7
         if: ${{ failure() }}
