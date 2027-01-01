@@ -38,8 +38,6 @@ async function seedScreens(author: Author): Promise<string> {
   const coverAssetId = await seedImage(author, projectId, { kind: "cover", bytes });
   await convex.mutation(api.projects.save, { projectId, coverAssetId, coverColor: "indigo" });
   await convex.mutation(api.chapters.setDraft, { chapterId: draftId!, isDraft: true });
-  const looks = { color: "rose", shape: "arcs" } as const;
-  await seedBookLooking(author, looks, "표지를 아직 만들지 않은 긴 제목의 책");
   return `/books/${projectId}/chapters/${chapterId}`;
 }
 
@@ -54,6 +52,8 @@ async function expectPictures(page: Page, name: string): Promise<void> {
 
 test("서재가 기준 그림과 같다", async ({ page, author }) => {
   await seedScreens(author);
+  const looks = { color: "rose", shape: "arcs" } as const;
+  await seedBookLooking(author, looks, "표지를 아직 만들지 않은 긴 제목의 책");
   await page.goto("/");
   await expect(page.getByRole("main").getByRole("listitem")).toHaveCount(2);
   const cover = page.getByRole("main").locator("img");

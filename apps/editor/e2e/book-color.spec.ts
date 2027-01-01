@@ -7,6 +7,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { looksOf } from "../src/features/bookColor/palette.js";
 import type { Author } from "./support/authors.js";
 import { paragraphs, seedBook } from "./support/books.js";
+import { failFunction } from "./support/failure.js";
 import { PNG, seedCover, seedImage, stripedCover } from "./support/images.js";
 import { expectSoundScreen } from "./support/screen.js";
 import { test } from "./support/test.js";
@@ -194,6 +195,21 @@ for (const [name, bytes] of [
     expect((await painted()).at(-1)).not.toBe(blank);
   });
 }
+
+test("색을 모르는 동안에도 불러오는 중의 회색 판은 보인다", async ({ page, author }) => {
+  const { address } = await seedChapter(author);
+  // 책의 답이 오지 않아 색을 모르는 채로 머문다.
+  await failFunction(page, "projects:get");
+  await page.goto(address);
+  await expect(root(page)).toHaveAttribute("data-book-color", "unknown");
+  const selected = await page.evaluate(() => {
+    const probe = document.createElement("div");
+    probe.className = "bg-selected";
+    document.body.append(probe);
+    return getComputedStyle(probe).backgroundColor;
+  });
+  expect(selected).toBe("rgb(237, 237, 240)");
+});
 
 test("무채색 표지는 먹색이고, 열 수 없는 표지는 표지가 없는 책처럼 보인다", async ({
   page,

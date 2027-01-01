@@ -26,14 +26,19 @@ export function colorOfImage(image: HTMLImageElement): BookColor | null {
   }
 }
 
-export async function colorOfUrl(url: string): Promise<BookColor | null> {
-  const image = new Image();
-  image.crossOrigin = "anonymous";
+/** 주소를 받는 시간까지 함께 센다. */
+export async function colorOfUrl(getUrl: () => Promise<string>): Promise<BookColor | null> {
+  const read = async () => {
+    const image = new Image();
+    image.crossOrigin = "anonymous";
+    image.src = await getUrl();
+    await image.decode();
+    return colorOfImage(image);
+  };
   const { promise: gaveUp, resolve } = Promise.withResolvers<null>();
   const timer = setTimeout(resolve, PATIENCE_MS, null);
-  image.src = url;
   try {
-    return await Promise.race([image.decode().then(() => colorOfImage(image)), gaveUp]);
+    return await Promise.race([read(), gaveUp]);
   } catch {
     return null;
   } finally {
@@ -45,7 +50,7 @@ export async function colorOfUrl(url: string): Promise<BookColor | null> {
 export async function colorOfFile(file: File): Promise<BookColor | null> {
   const url = URL.createObjectURL(file);
   try {
-    return await colorOfUrl(url);
+    return await colorOfUrl(async () => await Promise.resolve(url));
   } finally {
     URL.revokeObjectURL(url);
   }

@@ -40,7 +40,7 @@ export function useCoverUrls(assetIds: readonly AssetId[]): Covers {
         setUrls(new Map(assetIds.flatMap((id, index) => pair(id, received[index]))));
       }
     } catch {
-      // 표지는 제목으로 대신한다. 목록이 바뀌거나 창에 돌아오면 다시 묻는다.
+      // 도형 표지로 대신한다. 목록이 바뀌거나 창에 돌아오면 다시 묻는다.
       if (pending.current === turn) {
         receivedAt.current = Number.NEGATIVE_INFINITY;
       }
@@ -91,6 +91,7 @@ export function useCoverUrls(assetIds: readonly AssetId[]): Covers {
         return;
       }
       retried.current.add(id);
+      setAnswered((known) => new Set([...known].filter((knownId) => knownId !== id)));
       if (pending.current === null) {
         void ask();
       }

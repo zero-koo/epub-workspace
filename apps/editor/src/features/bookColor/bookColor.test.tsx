@@ -29,7 +29,10 @@ beforeEach(async () => {
   reading = Promise.withResolvers();
   vi.mocked(colorOfUrl)
     .mockReset()
-    .mockImplementation(async () => await reading.promise);
+    .mockImplementation(async (getUrl) => {
+      await getUrl();
+      return await reading.promise;
+    });
   convex = new FakeConvex();
   convex.on.set("assets:getUrls", () => ["/cover"]);
   convex.on.set("projects:colorCover", colorCover.mockReset());
@@ -56,10 +59,20 @@ it("색이 없는 표지는 한 번 읽어 적고, 그동안 다른 색을 보�
   expect(colorCover.mock.calls).toEqual([
     [{ projectId: BOOK._id, coverAssetId: COVER, coverColor: "plum" }],
   ]);
-  expect(painted()).toBe("unknown");
+  expect(painted()).toBe("plum");
   await convex.reply({ data: { ...BOOK, coverAssetId: COVER, coverColor: "plum" } });
   expect(painted()).toBe("plum");
   expect(colorOfUrl).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ["거절돼도", async () => await Promise.reject(new Error("비밀"))],
+  ["답이 오지 않아도", async () => await new Promise<never>(() => undefined)],
+])("색을 적는 것이 %s 읽은 색을 쓴다", async (_, store) => {
+  convex.on.set("projects:colorCover", store);
+  await convex.reply({ data: { ...BOOK, coverAssetId: COVER } });
+  await settle(() => reading.resolve("plum"));
+  expect(painted()).toBe("plum");
 });
 
 it("읽을 수 없는 표지면 id 의 색이고 적지 않는다", async () => {
@@ -67,12 +80,6 @@ it("읽을 수 없는 표지면 id 의 색이고 적지 않는다", async () => 
   await settle(() => reading.resolve(null));
   expect(painted()).toBe(auto);
   expect(colorCover).not.toHaveBeenCalled();
-});
-
-it("표지의 주소를 받지 못해도 id 의 색이다", async () => {
-  convex.on.set("assets:getUrls", async () => await Promise.reject(new Error("비밀")));
-  await convex.reply({ data: { ...BOOK, coverAssetId: COVER } });
-  expect(painted()).toBe(auto);
 });
 
 it("책을 떠나면 무채색으로 돌아간다", async () => {

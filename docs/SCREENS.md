@@ -224,7 +224,7 @@ WCAG 2.1 AA 는 보통 글에 4.5, 입력 칸과 초점 같은 요소에 3 을 �
 
 1280px 아래에서는 미리보기와 레일 옆의 창(찾기, 통계)을 함께 열지 않는다. 들어갈 자리가 없어 나중에 연 것을 보인다. 찾기를 닫으면 켜 두었던 미리보기가 다시 보이고, 미리보기를 켜면 옆 창은 닫힌다.
 
-**배치를 맞추는 가장 좁은 폭은 768px 이다.** 세로로 세운 태블릿 폭이고, 챕터 목록 220px 을 늘 보인 채 원고에 492px 이 남는다. 그 아래는 휴대폰으로 쓰라는 뜻이 아니다. WCAG 2.1 AA 의 1.4.10(재배치)은 1280px 창을 400% 로 키운 폭, 곧 320px 에서 가로로 밀지 않고 모든 기능을 쓸 수 있기를 요구한다. 그래서 막지 않고 접는다. 휴대폰의 화면 키보드로 쓰는 것은 확인하지 않으며 지원한다고 적지 않는다.
+**배치를 맞추는 가장 좁은 폭은 768px 이다.** 세로로 세운 태블릿 폭이고, 챕터 목록 220px 을 늘 보인 채 원고에 482px 이 남는다. 그 아래는 휴대폰으로 쓰라는 뜻이 아니다. WCAG 2.1 AA 의 1.4.10(재배치)은 1280px 창을 400% 로 키운 폭, 곧 320px 에서 가로로 밀지 않고 모든 기능을 쓸 수 있기를 요구한다. 그래서 막지 않고 접는다. 휴대폰의 화면 키보드로 쓰는 것은 확인하지 않으며 지원한다고 적지 않는다.
 
 ---
 
@@ -506,7 +506,7 @@ WCAG 2.1 AA 는 보통 글에 4.5, 입력 칸과 초점 같은 요소에 3 을 �
 
 상태 줄에는 공백을 포함한 글자 수가 나온다. 글자는 서버와 같이 유니코드 코드 포인트로 센다. 단어 수도 서버와 같이 공백으로 나눈 덩어리의 수다.
 
-**부르는 것.** `projects.get`, `chapters.list`, `chapters.getBody`(열 때 한 번), `chapters.currentVersion`(구독), `chapters.save`, `chapters.saveManual`, `chapters.rename`, `chapters.create`, `chapters.setDraft`, `assets.requestUploads`, `assets.register`, `assets.getUrls`.
+**부르는 것.** `projects.get`, `chapters.list`, `chapters.getBody`(열 때 한 번), `chapters.currentVersion`(구독), `chapters.save`, `chapters.saveManual`, `chapters.rename`, `chapters.create`, `chapters.setDraft`, `assets.requestUploads`, `assets.register`, `assets.getUrls`, `projects.colorCover`(표지의 색이 아직 없을 때).
 
 ---
 

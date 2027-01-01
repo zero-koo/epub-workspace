@@ -172,7 +172,7 @@ test("그림이 열리지 않으면 주소를 한 번 새로 받는다", async (
   expect(refused).toHaveLength(1);
 });
 
-test("표지 하나를 끝내 못 받아도 제목으로 대신하고 나머지 책이 보인다", async ({
+test("표지 하나를 끝내 못 받아도 도형 표지로 대신하고 나머지 책이 보인다", async ({
   page,
   author,
 }) => {

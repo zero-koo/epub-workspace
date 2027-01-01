@@ -151,12 +151,11 @@
     --color-line: light-dark(#e1e1e3, #363639);
   }
 
-  /* 아직 색을 모르는 책. 다른 색을 먼저 보이지 않게 막대와 버튼의 바탕을 비운다. */
+  /* 아직 색을 모르는 책. 다른 색을 먼저 보이지 않게 막대와 버튼의 바탕을 비운다. `selected` 는 불러오는 중의 회색 판이 쓴다. */
   [data-book-color="unknown"] {
     --color-primary: var(--color-bg);
     --color-on-primary: var(--color-text);
     --color-panel: var(--color-bg);
-    --color-selected: var(--color-bg);
     --color-book: var(--color-text);
   }
 

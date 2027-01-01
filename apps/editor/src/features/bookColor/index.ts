@@ -1,9 +1,10 @@
 /** 책마다의 색(docs/SCREENS.md §2.1, ADR-0028). */
 
 import { api } from "@epub/backend/convex/_generated/api.js";
-import type { Doc } from "@epub/backend/convex/_generated/dataModel.js";
+import type { Doc, Id } from "@epub/backend/convex/_generated/dataModel.js";
 import type { BookColor } from "@epub/backend/convex/lib/bookColors.js";
-import { useConvex } from "convex/react";
+import { type ConvexReactClient, useConvex } from "convex/react";
+import type { FunctionArgs } from "convex/server";
 import { useEffect, useEffectEvent, useLayoutEffect, useState } from "react";
 import { looksOf } from "./palette.js";
 import { colorOfImage, colorOfUrl } from "./readCover.js";
@@ -23,10 +24,7 @@ export function useColorCover(): (book: Book, image: HTMLImageElement) => void {
   return ({ _id: projectId, coverAssetId, coverColor: known }, image) => {
     const coverColor = known === undefined ? colorOfImage(image) : null;
     if (coverAssetId !== undefined && coverColor !== null) {
-      // 적지 못하면 다음에 서재나 책을 열 때 다시 한다.
-      convex
-        .mutation(api.projects.colorCover, { projectId, coverAssetId, coverColor })
-        .catch(() => undefined);
+      storeColor(convex, { projectId, coverAssetId, coverColor });
     }
   };
 }
@@ -45,33 +43,37 @@ export function useBookColor(book: Book | undefined): void {
   }, [color]);
 }
 
-/** 색이 적히지 않은 표지는 한 번 읽어 적는다. 읽지 못하면 이번에는 표지가 없는 책의 색으로 둔다. */
+/** 색이 적히지 않은 표지는 한 번 읽어 쓰고 적는다. 읽지 못하면 이번에는 표지가 없는 책의 색으로 둔다. */
 function useColor(book: Book | undefined): BookColor | null {
   const convex = useConvex();
-  const [unreadable, setUnreadable] = useState<Book["coverAssetId"]>();
+  const [read, setRead] = useState<{ assetId: Id<"assets">; color: BookColor }>();
   const known = book === undefined ? null : knownColor(book);
   const coverAssetId = known === null ? book?.coverAssetId : undefined;
 
-  const read = useEffectEvent(async (assetId: NonNullable<typeof coverAssetId>) => {
-    try {
+  const readCover = useEffectEvent(async (id: Id<"projects">, assetId: Id<"assets">) => {
+    const color = await colorOfUrl(async () => {
       const [url = ""] = await convex.action(api.assets.getUrls, { assetIds: [assetId] });
-      const coverColor = await colorOfUrl(url);
-      if (coverColor !== null && book !== undefined) {
-        const args = { projectId: book._id, coverAssetId: assetId, coverColor };
-        await convex.mutation(api.projects.colorCover, args);
-        return;
-      }
-    } catch {
-      // 아래에서 읽지 못한 표지로 둔다.
+      return url;
+    });
+    setRead({ assetId, color: color ?? looksOf(id).color });
+    if (color !== null) {
+      storeColor(convex, { projectId: id, coverAssetId: assetId, coverColor: color });
     }
-    setUnreadable(assetId);
   });
+  const projectId = book?._id;
   useEffect(() => {
-    if (coverAssetId !== undefined) {
-      void read(coverAssetId);
+    if (projectId !== undefined && coverAssetId !== undefined) {
+      void readCover(projectId, coverAssetId);
     }
-  }, [coverAssetId]);
+  }, [projectId, coverAssetId]);
 
-  const isUnreadable = coverAssetId !== undefined && unreadable === coverAssetId;
-  return book !== undefined && isUnreadable ? colorOf(book) : known;
+  return known ?? (read !== undefined && read.assetId === coverAssetId ? read.color : null);
+}
+
+/** 적지 못해도 알리지 않는다. 다음에 서재나 책을 열 때 다시 한다. */
+function storeColor(
+  convex: ConvexReactClient,
+  args: FunctionArgs<typeof api.projects.colorCover>,
+): void {
+  convex.mutation(api.projects.colorCover, args).catch(() => undefined);
 }

@@ -52,11 +52,17 @@ describe("표지에서 고르는 색", () => {
 });
 
 describe("표지가 없는 책", () => {
-  // 실제 Convex 의 id 모양. 여기 적힌 답이 바뀌면 이미 있는 책의 색이 바뀐다.
+  // 실제 Convex 의 id 모양. 아홉 색과 세 도형이 모두 있다. 여기 적힌 답이 바뀌면 이미 있는 책의 색이나 도형이 바뀐다.
   it.each([
-    ["kh7enqdfhq5gedbxszjsgandt18n627j", { color: "indigo", shape: "bands" }],
-    ["kh75hqrfjsn4b7pet8njq0z7vs8mxw7m", { color: "plum", shape: "bands" }],
-    ["j57d3a1m9t3rkz0e8w2qh6ybxs7vn4pc", { color: "blue", shape: "bands" }],
+    ["k84tm4zxsvtvfx8etswpf53chv9tk2ht", { color: "rose", shape: "arcs" }],
+    ["ke017wcjwpmfx4r0f44gxt4ea831n43t", { color: "cocoa", shape: "bands" }],
+    ["krpdpjcs009v38d18dhtjqf3qznycntc", { color: "moss", shape: "tiles" }],
+    ["kvhypv77j2cxyczgekn09gkbnkt2gn78", { color: "teal", shape: "arcs" }],
+    ["kv6c9n3108sa2nz1282pzsscregkvsd2", { color: "ocean", shape: "bands" }],
+    ["k3qeq06j73fxfdh6pec0mt9q0b15774b", { color: "blue", shape: "tiles" }],
+    ["kwm2bkrx50z04t4h2azb91pmce8w6nwz", { color: "indigo", shape: "arcs" }],
+    ["ksf0432n618t7xazmbr08wsj039j253j", { color: "violet", shape: "bands" }],
+    ["kh8a8b419mmphgzxtw1rr0czrs22pg9d", { color: "plum", shape: "tiles" }],
   ])("%s 는 언제나 %o", (id, looks) => {
     expect(looksOf(id as Id<"projects">)).toEqual(looks);
   });
