@@ -2,7 +2,7 @@
 
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import { Link, useParams } from "@tanstack/react-router";
-import { type ReactNode, useId, useState } from "react";
+import { memo, type ReactNode, useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { formatCount } from "../../lib/format.js";
 import { Button } from "../../ui/button.js";
 import { Checkbox } from "../../ui/checkbox.js";
@@ -127,41 +127,93 @@ function Rows({
   current,
 }: RowsProps) {
   const left = excludedIn(excluded, chapterId, places);
+  const latest = useRef({ chapterId, places, onToggle, onGo });
+  useLayoutEffect(() => {
+    latest.current = { chapterId, places, onToggle, onGo };
+  });
+  const go = useCallback((index: number) => {
+    const { places: now, ...target } = latest.current;
+    const place = now[index];
+    if (place !== undefined) {
+      target.onGo(target.chapterId, place);
+    }
+  }, []);
+  const toggle = useCallback((index: number) => {
+    const { places: now, ...target } = latest.current;
+    target.onToggle(target.chapterId, { places: now, index });
+  }, []);
   return (
     <ul className="-mx-2 flex flex-col">
       {places.slice(0, count).map((place, index) => {
-        const context = contextOf(place);
         const effect = replacement === null ? null : effectOf(place, replacement);
         return (
-          <li className="flex items-start gap-1" key={place.from}>
-            {effect !== null && (
-              <span className="flex h-8 w-7 shrink-0 items-center justify-center">
-                <Checkbox
-                  disabled={effect.kind !== "change"}
-                  isOn={effect.kind === "change" && !left.has(index)}
-                  label={`${context.before}${context.match}${context.after} 바꾸기`}
-                  onChange={() => onToggle(chapterId, { places, index })}
-                />
-              </span>
-            )}
-            <button
-              aria-current={place === current || undefined}
-              className={`${ROW} min-h-8 min-w-0 flex-1 px-2 py-1 text-left aria-[current=true]:bg-selected ${effect === null ? "" : "pl-1"}`}
-              onClick={() => onGo(chapterId, place)}
-              type="button"
-            >
-              <Preview
-                context={context}
-                replacement={effect?.kind === "change" ? replacement : null}
-              />
-              {effect !== null && <Note effect={effect} />}
-            </button>
-          </li>
+          <Row
+            {...contextOf(place)}
+            canChange={effect?.kind === "change"}
+            index={index}
+            isCurrent={place === current}
+            isLeft={left.has(index)}
+            // biome-ignore lint/suspicious/noArrayIndexKey: 자리로 하면 앞에 글자를 칠 때마다 모든 줄을 새로 만든다
+            key={index}
+            note={effect && noteOf(effect)}
+            onGo={go}
+            onToggle={toggle}
+            replacement={replacement}
+          />
         );
       })}
     </ul>
   );
 }
+
+interface RowProps extends Context {
+  index: number;
+  replacement: string | null;
+  canChange: boolean;
+  isLeft: boolean;
+  note: string | null;
+  isCurrent: boolean;
+  onGo: (index: number) => void;
+  onToggle: (index: number) => void;
+}
+
+/** 글자를 칠 때마다 자리가 밀려도 보이는 것이 같으면 다시 그리지 않는다. 모두 그리면 긴 챕터에서 입력이 늦는다. */
+const Row = memo(function PlaceRow({
+  index,
+  replacement,
+  canChange,
+  isLeft,
+  note,
+  isCurrent,
+  onGo,
+  onToggle,
+  ...context
+}: RowProps) {
+  const isReplacing = replacement !== null;
+  return (
+    <li className="flex items-start gap-1">
+      {isReplacing && (
+        <span className="flex h-8 w-7 shrink-0 items-center justify-center">
+          <Checkbox
+            disabled={!canChange}
+            isOn={canChange && !isLeft}
+            label={`${context.before}${context.match}${context.after} 바꾸기`}
+            onChange={() => onToggle(index)}
+          />
+        </span>
+      )}
+      <button
+        aria-current={isCurrent || undefined}
+        className={`${ROW} min-h-8 min-w-0 flex-1 px-2 py-1 text-left aria-[current=true]:bg-selected ${isReplacing ? "pl-1" : ""}`}
+        onClick={() => onGo(index)}
+        type="button"
+      >
+        <Preview context={context} replacement={canChange ? replacement : null} />
+        {note !== null && <span className="block text-muted text-status">{note}</span>}
+      </button>
+    </li>
+  );
+});
 
 /** 앞뒤의 글과 바뀔 모습. */
 function Preview({
@@ -187,11 +239,6 @@ function Preview({
       {after}
     </span>
   );
-}
-
-function Note({ effect }: { effect: Effect }) {
-  const note = noteOf(effect);
-  return note !== null && <span className="block text-muted text-status">{note}</span>;
 }
 
 function noteOf(effect: Effect): string | null {

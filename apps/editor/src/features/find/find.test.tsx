@@ -174,6 +174,31 @@ it("챕터를 옮겨 본문이 닫히면 앞 챕터에서 찾은 것을 남기�
   expect(body()).not.toContain("1 / 2");
 });
 
+it("앞에 글자를 쳐 자리가 밀려도 목록을 다시 그리지 않고, 누르면 밀린 자리로 간다", async () => {
+  server.latest = chapters(1);
+  const paragraph = (text: string) =>
+    ({ type: "paragraph", content: [{ type: "text", text }] }) as const;
+  const editor = createManuscriptEditor(
+    { type: "doc", content: [paragraph("첫 줄"), paragraph("봄 그리고 봄")] },
+    createImageUrls(() => Promise.resolve([])),
+  );
+  await open("find", editor);
+  await type("봄");
+  const rows = [...document.querySelectorAll<HTMLButtonElement>("li button")];
+  expect(rows).toHaveLength(2);
+  const changes = new MutationObserver(() => undefined);
+  changes.observe(rows[0]!.closest("ul")!, { subtree: true, childList: true, attributes: true });
+
+  await settle(() => editor.commands.insertContentAt(1, "글"));
+
+  expect(changes.takeRecords()).toEqual([]);
+  await settle(() => rows[1]?.click());
+  const { from } = editor.state.selection;
+  expect(from).toBe(editor.state.doc.content.size - 1);
+  expect(rows[1]?.getAttribute("aria-current")).toBe("true");
+  editor.destroy();
+});
+
 it("본문이 열리지 않았으면 통계가 그렇다고 알린다", async () => {
   await open("stats");
   expect(body()).toContain("본문이 열리면 셉니다.");
