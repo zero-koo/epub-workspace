@@ -9,6 +9,8 @@ const MARK_ORDER: Record<Mark["type"], number> = {
   ruby: 4,
   link: 5,
   footnote: 6,
+  superscript: 7,
+  subscript: 8,
 };
 
 /**
@@ -26,7 +28,7 @@ function normalizeNode(node: ChapterNode): ChapterNode {
   const content = mergeTexts(children.map(normalizeNode));
   return {
     type: node.type,
-    ...("attrs" in node ? { attrs: sortKeys(node.attrs) } : {}),
+    ...("attrs" in node && node.attrs !== undefined ? { attrs: sortKeys(node.attrs) } : {}),
     ...(content.length > 0 ? { content } : {}),
   } as ChapterNode;
 }

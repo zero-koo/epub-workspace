@@ -108,9 +108,30 @@ describe("chapters.create", () => {
     ]);
     const { doc, ...rest } = await author.as.query(api.chapters.getBody, { chapterId: second });
     expect(JSON.parse(doc)).toEqual({ type: "doc", content: [{ type: "paragraph" }] });
-    expect(rest).toEqual({ docSchemaVersion: 1, version: 1 });
+    expect(rest).toEqual({ docSchemaVersion: 2, version: 1 });
     expect(await projectVersionOf(t, projectId)).toBe(before + 1);
   });
+});
+
+it("스키마 버전 1 로 저장된 본문도 그대로 열리고, 정렬과 첨자를 넣어 저장하면 버전 2 가 된다", async () => {
+  const { t, author, chapterId } = await setUp();
+  const old = paragraphs("옛 글");
+  await author.as.mutation(api.chapters.save, { chapterId, doc: old, baseVersion: 1 });
+  await t.run(async ({ db }) => {
+    for (const { _id } of await db.query("chapterVersions").take(10)) {
+      await db.patch("chapterVersions", _id, { docSchemaVersion: 1 });
+    }
+  });
+  const bodyOf = async () => await author.as.query(api.chapters.getBody, { chapterId });
+  expect(await bodyOf()).toEqual({ doc: old, docSchemaVersion: 1, version: 2 });
+
+  const styled = docOf({
+    type: "paragraph",
+    attrs: { align: "center" },
+    content: [{ type: "text", marks: [{ type: "superscript" }], text: "새 글" }],
+  });
+  await author.as.mutation(api.chapters.save, { chapterId, doc: styled, baseVersion: 2 });
+  expect(await bodyOf()).toEqual({ doc: styled, docSchemaVersion: 2, version: 3 });
 });
 
 describe("본문을 준 chapters.create", () => {
@@ -124,7 +145,7 @@ describe("본문을 준 chapters.create", () => {
     });
 
     expect(await author.as.query(api.chapters.getBody, { chapterId })).toEqual({
-      ...{ doc, docSchemaVersion: 1, version: 1 },
+      ...{ doc, docSchemaVersion: 2, version: 1 },
     });
     const { versions, chapters } = await stateOf(t, projectId);
     expect(versions.at(-1)).toMatchObject({ chapterId, version: 1, source: "manual" });
@@ -334,7 +355,7 @@ describe("저장", () => {
       );
       expect(await author.as.query(api.chapters.getBody, { chapterId })).toEqual({
         doc: paragraphs(text),
-        docSchemaVersion: 1,
+        docSchemaVersion: 2,
         version: baseVersion + 1,
       });
       expect(await projectVersionOf(t, projectId)).toBe(startVersion + baseVersion);
@@ -510,7 +531,7 @@ describe("본문 검사", () => {
     expect(bodies.at(-1)!.doc).toBe(
       '{"type":"doc","content":[{"type":"heading","attrs":{"level":1},"content":[{"type":"text","marks":[{"type":"bold"}],"text":"𠮷 끝"}]}]}',
     );
-    expect(versions.at(-1)).toMatchObject({ docSchemaVersion: 1, wordCount: 2 });
+    expect(versions.at(-1)).toMatchObject({ docSchemaVersion: 2, wordCount: 2 });
   });
 
   it("새 챕터의 빈 본문은 올바른 챕터 문서다", async () => {

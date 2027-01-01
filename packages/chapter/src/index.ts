@@ -1,3 +1,4 @@
+export { alignFrom } from "./align.js";
 export type * from "./document.js";
 export { ChapterError, type ChapterErrorCode } from "./error.js";
 export type { ImportWarning, ImportWarningCode } from "./importContext.js";

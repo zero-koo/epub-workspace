@@ -1,5 +1,6 @@
 import { attributeOf, type XmlElement } from "@epub/xml";
-import type { Block, ChapterDoc, FootnoteBlock, ListItem, Mark } from "./document.js";
+import { ALIGN_CLASSES, alignFrom } from "./align.js";
+import type { Align, Block, ChapterDoc, FootnoteBlock, ListItem, Mark } from "./document.js";
 import { ChapterError } from "./error.js";
 import type { FootnoteIndex } from "./importFootnotes.js";
 import { isInvisible, isRubyBase, type Piece, type Ruby, toInlines } from "./inlines.js";
@@ -23,7 +24,7 @@ export type ImportWarningCode =
   | "table-lowered"
   /** 문서가 나타낼 수 없는 구조를 문단으로 낮췄다. */
   | "structure-lowered"
-  /** 위 첨자처럼 문서가 나타낼 수 없는 글자 서식을 뺐다. */
+  /** 형광펜처럼 문서가 나타낼 수 없는 글자 서식을 뺐다. */
   | "formatting-removed";
 
 /** 챕터마다 코드 하나에 많아야 한 건이다. 원고 글자를 담지 않는다. */
@@ -45,8 +46,7 @@ export interface Chapter extends FootnoteIndex {
   readonly warnings: Map<ImportWarningCode, { count: number; block?: Placeable }>;
   readonly fileName: string;
   readonly imageSrc: (address: string) => string | undefined;
-  /** 지금까지 만난 각주 표시의 수. */
-  references: number;
+  readonly styleOf: (element: XmlElement) => string;
   /** 글자 조각마다 되풀이해 적은 주소와 읽기의 길이. */
   markSize: number;
 }
@@ -75,20 +75,22 @@ export interface Context {
   readonly marks: readonly Mark[];
   readonly keepsWhitespace: boolean;
   readonly heading: 1 | 2 | 3 | undefined;
+  readonly align: Align | undefined;
   readonly ruby: Ruby | undefined;
 }
 
 /** 모인 글자를 블록 하나로 만든다. 들여쓰기뿐이면 버린다. */
 export function flush(context: Context, { isLine = false } = {}): void {
-  const { flow, heading } = context;
+  const { flow, heading, align } = context;
   const { pieces } = flow;
   flow.pieces = [];
   if (isLine || !isInvisible(pieces)) {
     const content = toInlines(pieces);
+    const attrs = align === undefined ? {} : { align };
     emit(
       heading === undefined
-        ? { type: "paragraph", content }
-        : { type: "heading", attrs: { level: heading }, content },
+        ? { type: "paragraph", ...(align !== undefined && { attrs }), content }
+        : { type: "heading", attrs: { level: heading, ...attrs }, content },
       context,
     );
   }
@@ -160,14 +162,51 @@ const BOLD = /^(?:bold|bolder|[6-9]\d\d|1000)$/u;
 const NOT_BOLD = /^(?:normal|lighter|[1-5]\d\d)$/u;
 const ITALIC = /^(?:italic|oblique)/u;
 
-/** `style` 속성이 안쪽 글자에 정하는 것. 클래스는 스타일시트를 읽지 않으므로 모른다. */
+/** `align` 속성이 안의 글을 맞추는 요소. 표와 이미지의 `align` 은 그것이 놓이는 자리다. */
+const ALIGNABLE: ReadonlySet<string> = new Set("p div h1 h2 h3 h4 h5 h6 td th".split(" "));
+const INLINE: ReadonlySet<string> = new Set(
+  "a abbr b big cite code del dfn em font i ins kbd mark q s samp small span strike strong sub sup tt u var".split(
+    " ",
+  ),
+);
+const SPACES = /\s+/u;
+const CLASS_ALIGNS: ReadonlyMap<string, string> = new Map(
+  Object.entries(ALIGN_CLASSES).map(([align, name]) => [name, align]),
+);
+
+/** `writeChapter` 가 적은 클래스. 다른 클래스의 뜻은 스타일시트를 읽은 쪽이 `styleOf` 로 준다. */
+const writtenAlign = (element: XmlElement): string | undefined =>
+  (attributeOf(element, "class") ?? "")
+    .split(SPACES)
+    .map((name) => CLASS_ALIGNS.get(name))
+    .find((align) => align !== undefined);
+
+/** 요소의 속성, 스타일시트, `style` 이 안쪽 글자에 정하는 것. 뒤의 것이 이긴다. */
 export function withStyles(element: XmlElement, context: Context): Context {
+  const attribute = ALIGNABLE.has(element.name) ? attributeOf(element, "align") : undefined;
+  const align = element.name === "center" ? "center" : attribute;
+  const own = writtenAlign(element);
+  return [
+    ...(align === undefined ? [] : [`text-align:${align}`]),
+    context.chapter.styleOf(element),
+    ...(own === undefined ? [] : [`text-align:${own}`]),
+    attributeOf(element, "style") ?? "",
+  ].reduce(
+    (inner, declarations) => withDeclarations(declarations, inner, INLINE.has(element.name)),
+    context,
+  );
+}
+
+function withDeclarations(declarations: string, context: Context, isInline: boolean): Context {
   let inner = context;
-  for (const declaration of (attributeOf(element, "style") ?? "").toLowerCase().split(";")) {
+  for (const declaration of declarations.toLowerCase().split(";")) {
     const [property = "", value = ""] = declaration.split(":");
     // `!important` 를 뗀다.
     const [setting = ""] = value.split("!");
-    inner = withStyle(property.trim(), setting.trim(), inner);
+    // 표의 칸 같은 블록의 `vertical-align` 은 그 안의 글자를 올리거나 내리지 않는다.
+    if (isInline || property.trim() !== "vertical-align") {
+      inner = withStyle(property.trim(), setting.trim(), inner);
+    }
   }
   return inner;
 }
@@ -176,16 +215,19 @@ function withStyle(property: string, value: string, context: Context): Context {
   switch (property) {
     case "white-space":
       return { ...context, keepsWhitespace: PRESERVING.has(value) };
+    case "text-align": {
+      const align = alignFrom(value);
+      return align === undefined ? context : { ...context, align: align ?? undefined };
+    }
+    case "vertical-align":
+      if (value === "super") {
+        return withMark(context, { type: "superscript" });
+      }
+      return value === "sub" ? withMark(context, { type: "subscript" }) : context;
     case "font-weight":
-      if (BOLD.test(value)) {
-        return withMark(context, { type: "bold" });
-      }
-      return NOT_BOLD.test(value) ? withoutMarks(context, ["bold"]) : context;
+      return toggled("bold", context, { isOn: BOLD.test(value), isOff: NOT_BOLD.test(value) });
     case "font-style":
-      if (ITALIC.test(value)) {
-        return withMark(context, { type: "italic" });
-      }
-      return value === "normal" ? withoutMarks(context, ["italic"]) : context;
+      return toggled("italic", context, { isOn: ITALIC.test(value), isOff: value === "normal" });
     case "text-decoration":
     case "text-decoration-line": {
       const underlined = value.includes("underline")
@@ -200,14 +242,38 @@ function withStyle(property: string, value: string, context: Context): Context {
   }
 }
 
-/** 같은 마크를 바꿔 단다. 링크와 각주는 서로를 밀어낸다. */
+export const SCRIPTS = ["superscript", "subscript"] as const satisfies readonly Mark["type"][];
+
+function toggled(
+  type: "bold" | "italic",
+  context: Context,
+  { isOn, isOff }: { isOn: boolean; isOff: boolean },
+): Context {
+  if (isOn) {
+    return withMark(context, { type });
+  }
+  return isOff ? withoutMarks(context, [type]) : context;
+}
+
+/** 새 마크를 달 때 떼는 마크. 적지 않은 것은 저만 뗀다. */
+const REPLACED: Partial<Record<Mark["type"], readonly Mark["type"][]>> = {
+  link: ["link", "footnote"],
+  footnote: ["link", "footnote", ...SCRIPTS],
+  superscript: SCRIPTS,
+  subscript: SCRIPTS,
+};
+
+/** 같은 마크를 바꿔 단다. 각주의 참조 표시에는 첨자를 달지 않는다. */
 export function withMark(context: Context, mark: Mark): Context {
-  const isAnchor = mark.type === "link" || mark.type === "footnote";
-  const { marks } = withoutMarks(context, isAnchor ? ["link", "footnote"] : [mark.type]);
+  const isScript = mark.type === "superscript" || mark.type === "subscript";
+  if (isScript && context.marks.some(({ type }) => type === "footnote")) {
+    return context;
+  }
+  const { marks } = withoutMarks(context, REPLACED[mark.type] ?? [mark.type]);
   return { ...context, marks: [...marks, mark] };
 }
 
-const withoutMarks = (context: Context, types: readonly Mark["type"][]): Context => ({
+export const withoutMarks = (context: Context, types: readonly Mark["type"][]): Context => ({
   ...context,
   marks: context.marks.filter(({ type }) => !types.includes(type)),
 });

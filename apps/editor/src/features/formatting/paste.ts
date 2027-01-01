@@ -3,6 +3,7 @@
 import { Extension } from "@tiptap/core";
 import { Plugin } from "@tiptap/pm/state";
 import { notify } from "../../ui/notices.js";
+import { readAlign } from "./alignment.js";
 
 /** ProseMirror 편집기가 복사한 HTML 에 붙는 표시. 다른 사이트의 편집기도 붙인다. */
 const SLICE = "[data-pm-slice]";
@@ -43,7 +44,36 @@ export function cleanHtml(html: string): PastedHtml {
   for (const ruby of body.querySelectorAll("ruby")) {
     joinRuby(ruby);
   }
+  if (!isSlice) {
+    for (const container of body.querySelectorAll<HTMLElement>(CONTAINERS)) {
+      if (readAlign(container) !== null) {
+        wrapLines(container);
+      }
+    }
+  }
   return { html: body.innerHTML, images: images.length };
+}
+
+/** 글을 `<p>` 없이 바로 담기도 하는 요소. */
+const CONTAINERS = "div, center, section, article, blockquote, li, h4, h5, h6";
+const BLOCKS = `${CONTAINERS}, p, h1, h2, h3, ul, ol, dl, table, figure, pre, hr, aside`;
+
+/** ProseMirror 는 `<p>` 없는 글의 문단을 스스로 만들고 정렬을 읽지 않는다. 문단을 적어 두면 읽는다. */
+function wrapLines(container: HTMLElement): void {
+  let line: HTMLElement | null = null;
+  for (const child of [...container.childNodes]) {
+    const isBlock =
+      child instanceof Element && (child.matches(BLOCKS) || child.querySelector(BLOCKS) !== null);
+    if (isBlock) {
+      line = null;
+    } else if (line !== null) {
+      line.append(child);
+    } else if (child instanceof Element || child.textContent?.trim()) {
+      line = document.createElement("p");
+      child.replaceWith(line);
+      line.append(child);
+    }
+  }
 }
 
 /** 글자마다 읽기가 있는 루비(`東とう京きょう`)를 읽기마다 하나로 가른다. 스키마는 루비 하나에서 읽기를 하나만 읽는다. */

@@ -32,8 +32,10 @@ import {
   passWarnings,
   placeWarnings,
   release,
+  SCRIPTS,
   warn,
   withMark,
+  withoutMarks,
   withStyles,
 } from "./importContext.js";
 import { findFootnotes, footnoteIdOf, hasRole, isInsideBook } from "./importFootnotes.js";
@@ -49,6 +51,8 @@ export interface ChapterFile {
   fileName: string;
   /** XHTML 에 적힌 주소를 `image.src` 로 바꾼다. 책에 없는 이미지면 `undefined` 를 주고, 그러면 빼고 경고한다. 없으면 그대로 둔다. */
   imageSrc?: (address: string) => string | undefined;
+  /** 스타일시트가 요소에 정한 CSS 선언(`text-align: center`). `style` 속성과 같은 규칙으로 읽는다. 없으면 `style` 만 본다. */
+  styleOf?: (element: XmlElement) => string;
 }
 
 export interface ImportedChapter {
@@ -65,17 +69,17 @@ export interface ImportedChapter {
  */
 export function readChapter(
   source: string,
-  { xml, fileName, imageSrc = (address) => address }: ChapterFile,
+  { xml, fileName, imageSrc = (address) => address, styleOf = () => "" }: ChapterFile,
 ): ImportedChapter {
   const root = xml.parseXML(source);
   const chapter: Chapter = {
     ...findFootnotes(root),
     fileName,
     imageSrc,
+    styleOf,
     title: undefined,
     footnotes: new Map(),
     warnings: new Map(),
-    references: 0,
     markSize: 0,
   };
   const page: Context = {
@@ -84,6 +88,7 @@ export function readChapter(
     marks: [],
     keepsWhitespace: false,
     heading: undefined,
+    align: undefined,
     ruby: undefined,
   };
   const [first = emptyParagraph(), ...rest] = readBlocks([root], page);
@@ -141,7 +146,9 @@ const readLine: Reader = (element, context) => {
 const heading = (level: 1 | 2 | 3, warning?: ImportWarningCode) =>
   block((element, context) => readLine(element, { ...context, heading: level }), warning);
 
-const marked = (type: "bold" | "italic" | "underline" | "strikethrough"): Rule => ({
+type PlainMark = Exclude<Mark["type"], "ruby" | "link" | "footnote">;
+
+const marked = (type: PlainMark): Rule => ({
   ...inline(readInline),
   mark: { type },
 });
@@ -284,7 +291,6 @@ const readAnchor: Reader = (element, context) => {
   }
   const id = footnoteIdOf(href, context.chapter);
   if (id !== undefined) {
-    context.chapter.references += 1;
     readInline(element, withMark(context, { type: "footnote", attrs: { id } }));
   } else if (writableHref(href) === undefined) {
     warn(hasRole(element, ["noteref"]) ? "footnote-removed" : "link-removed", context);
@@ -294,14 +300,19 @@ const readAnchor: Reader = (element, context) => {
   }
 };
 
-/** 각주 번호를 위 첨자로 둔 것은 잃는 뜻이 없다. */
-const readScript: Reader = (element, context) => {
-  const { chapter, marks } = context;
-  const before = chapter.references;
-  readInline(element, context);
-  if (chapter.references === before && !marks.some(({ type }) => type === "footnote")) {
-    warn("formatting-removed", context);
-  }
+/** 각주로 가는 참조 표시가 들었는가. */
+const hasReference = (element: XmlElement, chapter: Chapter): boolean =>
+  (element.name === "a" &&
+    footnoteIdOf(attributeOf(element, "href") ?? "", chapter) !== undefined) ||
+  childElements(element).some((child) => hasReference(child, chapter));
+
+/** `<sup>[<a href="#fn1">1</a>]</sup>` 의 첨자는 각주 표시의 모양이라, 괄호에만 첨자가 남지 않게 통째로 뺀다. */
+const withoutReferenceScript = (element: XmlElement, inner: Context, outer: Context): Context => {
+  const isScript = ({ marks }: Context) =>
+    marks.some(({ type }) => type === "superscript" || type === "subscript");
+  return isScript(inner) && !isScript(outer) && hasReference(element, inner.chapter)
+    ? withoutMarks(inner, SCRIPTS)
+    : inner;
 };
 
 const readRuby: Reader = (element, context) => {
@@ -427,7 +438,7 @@ function readFootnote(element: XmlElement, id: string, context: Context): void {
   };
   // 안에 든 각주보다 먼저 놓는다. 여기 있으면 `readNodes` 가 보통 요소로 읽는다.
   context.chapter.footnotes.set(id, footnote);
-  const [first, ...rest] = readBlocks([element], { ...context, marks: [] });
+  const [first, ...rest] = readBlocks([element], { ...context, marks: [], align: undefined });
   if (first !== undefined) {
     footnote.content = [first, ...rest];
   }
@@ -479,7 +490,8 @@ const RULES: ReadonlyMap<string, Rule> = new Map([
   ...each("s strike del", marked("strikethrough")),
   ["a", inline(readAnchor)],
   ["ruby", inline(readRuby)],
-  ...each("sub sup", inline(readScript)),
+  ["sup", marked("superscript")],
+  ["sub", marked("subscript")],
   ...each("q mark", inline(readInline, "formatting-removed")),
   [
     "br",
@@ -551,7 +563,8 @@ function readElement(element: XmlElement, context: Context): void {
     warn("script-removed", context);
   }
   // `<b style="font-weight: normal">` 은 굵지 않다.
-  read(element, withStyles(element, mark === undefined ? context : withMark(context, mark)));
+  const styled = withStyles(element, mark === undefined ? context : withMark(context, mark));
+  read(element, withoutReferenceScript(element, styled, context));
 }
 
 const MATHML = "http://www.w3.org/1998/Math/MathML";

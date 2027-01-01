@@ -1,3 +1,4 @@
+import { isAlign } from "./align.js";
 import type { Block, ChapterDoc, ChapterNode, Mark, Text } from "./document.js";
 import { ChapterError } from "./error.js";
 
@@ -55,13 +56,19 @@ const blocksThenFootnotes: ContentRule = (types) => {
 
 interface NodeRule {
   attrs?: Record<string, AttrRule>;
+  /** 없어도 되는 속성. ProseMirror 는 정하지 않은 것을 `null` 로 적으므로 받아서 뺀다. */
+  optional?: Record<string, AttrRule>;
   content: ContentRule;
 }
 
 const NODES: Record<Exclude<NodeType, "text">, NodeRule> = {
   doc: { content: blocksThenFootnotes },
-  paragraph: { content: inlines },
-  heading: { attrs: { level: (value) => [1, 2, 3].includes(value as number) }, content: inlines },
+  paragraph: { optional: { align: isAlign }, content: inlines },
+  heading: {
+    attrs: { level: (value) => [1, 2, 3].includes(value as number) },
+    optional: { align: isAlign },
+    content: inlines,
+  },
   hard_break: { content: nothing },
   horizontal_rule: { content: nothing },
   blockquote: { content: blocks },
@@ -88,11 +95,24 @@ const MARKS: Record<Mark["type"], Record<string, AttrRule>> = {
   italic: {},
   underline: {},
   strikethrough: {},
+  superscript: {},
+  subscript: {},
   ruby: { reading: isFilled },
   // 스킴은 따로 본다. 다른 잘못과 구별되는 코드를 준다.
   link: { href: (value) => typeof value === "string" },
   footnote: { id: isFootnoteId },
 };
+
+/**
+ * 한 글자에 함께 붙을 수 없는 마크. 링크와 각주는 둘 다 `<a>` 가 되고 `<a>` 안에는 `<a>` 를 넣을 수 없다. 각주의 참조 표시는
+ * 편집기가 늘 위첨자로 보인다.
+ */
+const CONFLICTS: readonly (readonly [Mark["type"], Mark["type"]])[] = [
+  ["link", "footnote"],
+  ["superscript", "subscript"],
+  ["footnote", "superscript"],
+  ["footnote", "subscript"],
+];
 
 const hasKey = <T extends object>(table: T, key: unknown): key is keyof T =>
   typeof key === "string" && Object.hasOwn(table, key);
@@ -167,7 +187,7 @@ function readNode(value: unknown, path: readonly number[], found: Found): Chapte
   if ("text" in rest || ("marks" in rest && type !== "hard_break" && !isEmptyArray(rest.marks))) {
     throw new ChapterError("invalid-node", path);
   }
-  const attrs = readAttrs(rest.attrs, rule.attrs ?? {}, path);
+  const attrs = readAttrs(rest.attrs, rule, path);
   if (type === "footnote_block") {
     addFootnote(attrs?.id as string, path, found);
   }
@@ -207,8 +227,10 @@ function readText(
 function readMarks(value: unknown, path: readonly number[]): Mark[] {
   const marks = readArray(value, path).map((mark) => readMark(mark, path));
   const types = new Set(marks.map(({ type }) => type));
-  // 링크와 각주는 둘 다 `<a>` 가 된다. `<a>` 안에는 `<a>` 를 넣을 수 없다.
-  if (types.size < marks.length || (types.has("link") && types.has("footnote"))) {
+  if (
+    types.size < marks.length ||
+    CONFLICTS.some(([one, other]) => types.has(one) && types.has(other))
+  ) {
     throw new ChapterError("conflicting-marks", path);
   }
   return marks;
@@ -219,37 +241,38 @@ function readMark(value: unknown, path: readonly number[]): Mark {
   if (!hasKey(MARKS, type)) {
     throw new ChapterError(typeof type === "string" ? "unknown-mark" : "invalid-node", path);
   }
-  const mark = record<Mark>({ type, attrs: readAttrs(attrs, MARKS[type], path) });
+  const mark = record<Mark>({ type, attrs: readAttrs(attrs, { attrs: MARKS[type] }, path) });
   if (mark.type === "link" && !LINK.test(mark.attrs.href.toLowerCase())) {
     throw new ChapterError("forbidden-link", path);
   }
   return mark;
 }
 
-/** 규칙에 있는 속성은 모두 있어야 한다. 기본값을 채우지 않는다. ProseMirror 는 언제나 모두 적는다. */
+/** `optional` 말고는 모두 있어야 한다. 기본값을 채우지 않는다. ProseMirror 는 언제나 모두 적는다. */
 function readAttrs(
   value: unknown,
-  rules: Record<string, AttrRule>,
+  { attrs: required = {}, optional = {} }: Pick<NodeRule, "attrs" | "optional">,
   path: readonly number[],
 ): Fields | undefined {
+  const rules = { ...required, ...optional };
   const names = Object.keys(rules);
   const given = readFields(value === undefined ? {} : value, names, {
     path,
     otherwise: "invalid-attribute",
   });
-  if (names.length === 0) {
-    return;
-  }
   const attrs = record({});
   for (const name of names) {
     const attr = given[name];
+    if (Object.hasOwn(optional, name) && (attr === undefined || attr === null)) {
+      continue;
+    }
     const read = typeof attr === "string" ? readString(attr, path) : attr;
     if (!rules[name]?.(read)) {
       throw new ChapterError("invalid-attribute", path);
     }
     attrs[name] = read;
   }
-  return attrs;
+  return Object.keys(attrs).length > 0 ? attrs : undefined;
 }
 
 function addFootnote(id: string, path: readonly number[], { footnotes }: Found): void {

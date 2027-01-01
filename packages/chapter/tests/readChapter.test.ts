@@ -1,7 +1,7 @@
 import { XmlError } from "@epub/xml";
 import { describe, expect, it } from "vitest";
 import { ChapterError, readChapter } from "../src/index.js";
-import { BREAK, FILE, page, paragraph, read, ruby, text } from "./xhtml.js";
+import { BREAK, FILE, page, paragraph, plain, read, ruby, text } from "./xhtml.js";
 
 const contentOf = (body: string) => read(body).content;
 const codesOf = (body: string) => read(body).warnings.map(({ code }) => code);
@@ -192,7 +192,7 @@ describe("이미지", () => {
 
   it("캡션의 문단은 줄바꿈으로 잇는다", () => {
     const { content, warnings } = read(
-      '<figure><figcaption><p>가</p><p>나<sub>2</sub></p></figcaption><div><img src="a.png"/></div></figure>',
+      '<figure><figcaption><p>가</p><p>나<mark>2</mark></p></figcaption><div><img src="a.png"/></div></figure>',
     );
     expect(content).toStrictEqual([image("a.png", "", text("가"), BREAK, text("나2"))]);
     // 캡션의 문단은 없어지므로 경고의 자리는 이미지다.
@@ -401,12 +401,129 @@ it("링크와 각주가 겹치면 안쪽 것만 남는다", () => {
   );
 });
 
+const aligned = (align: string, ...content: unknown[]) => ({
+  type: "paragraph",
+  attrs: { align },
+  content,
+});
+
+describe("정렬", () => {
+  it.each([
+    ['<p style="text-align: center">가</p>', "center"],
+    ['<p style="color: red; TEXT-ALIGN: Justify !important">가</p>', "justify"],
+    ['<p style="text-align: end">가</p>', "right"],
+    ['<p align="right">가</p>', "right"],
+    ['<div align="left">가</div>', "left"],
+    ["<center>가</center>", "center"],
+    ['<div style="text-align: center"><div><p>가</p></div></div>', "center"],
+    ['<p class="x align-justify">가</p>', "justify"],
+    ['<p align="left" class="align-right" style="text-align: center">가</p>', "center"],
+  ])("%s", (body, align) => {
+    const { content, warnings } = read(body);
+    expect(content).toStrictEqual([aligned(align, text("가"))]);
+    expect(warnings).toStrictEqual([]);
+  });
+
+  it.each([
+    '<p style="text-align: middle">가</p>',
+    '<div align="center"><p style="text-align: start">가</p></div>',
+    '<p><span style="text-align: center">가</span></p>',
+    '<table align="center"><tr><td>가</td></tr></table>',
+  ])("정하지 않은 것으로 읽는다: %s", (body) => {
+    expect(contentOf(body)).toStrictEqual([paragraph(text("가"))]);
+  });
+
+  it("제목, 인용, 목록 안에도 걸리고 각주에는 따라가지 않는다", () => {
+    expect(
+      contentOf(
+        `<div style="text-align: center"><h2>가</h2><blockquote><p>나</p></blockquote>
+         <ul><li>다<a href="#n1">1</a></li></ul><aside epub:type="footnote" id="n1">라</aside></div><p>마</p>`,
+      ),
+    ).toStrictEqual([
+      { type: "heading", attrs: { align: "center", level: 2 }, content: [text("가")] },
+      { type: "blockquote", content: [aligned("center", text("나"))] },
+      {
+        type: "bullet_list",
+        content: [
+          {
+            type: "list_item",
+            content: [aligned("center", text("다"), text("1", footnote("n1")))],
+          },
+        ],
+      },
+      paragraph(text("마")),
+      { type: "footnote_block", attrs: { id: "n1" }, content: [paragraph(text("라"))] },
+    ]);
+  });
+
+  it("스타일시트의 선언은 속성보다 세고 style 보다 약하다", () => {
+    const { doc } = readChapter(
+      page('<p align="left">가</p><p style="text-align: right">나</p><p>다<i>2</i></p>'),
+      {
+        ...FILE,
+        styleOf: ({ name }) => (name === "i" ? "vertical-align: sub" : "text-align: center"),
+      },
+    );
+    expect(plain(doc).content).toStrictEqual([
+      aligned("center", text("가")),
+      aligned("right", text("나")),
+      aligned("center", text("다"), text("2", { type: "italic" }, { type: "subscript" })),
+    ]);
+  });
+});
+
+describe("첨자", () => {
+  const Sup = { type: "superscript" };
+  const Sub = { type: "subscript" };
+
+  it.each([
+    ["x<sup>2</sup>", [text("x"), text("2", Sup)]],
+    ["H<sub>2</sub>O", [text("H"), text("2", Sub), text("O")]],
+    ['x<span style="vertical-align: super">2</span>', [text("x"), text("2", Sup)]],
+    ['<div style="vertical-align: super">x</div>', [text("x")]],
+    ["<sup>가<sub>나</sub></sup>", [text("가", Sup), text("나", Sub)]],
+    [
+      '<sup><a href="https://e.com">가</a></sup>',
+      [text("가", { type: "link", attrs: { href: "https://e.com" } }, Sup)],
+    ],
+    [
+      "<ruby>漢<sup>字</sup><rt>한자</rt></ruby>",
+      [text("漢", ruby("한자")), text("字", ruby("한자"), Sup)],
+    ],
+  ])("%s", (body, content) => {
+    const { content: blocks, warnings } = read(`<p>${body}</p>`);
+    expect(blocks).toStrictEqual([paragraph(...content)]);
+    expect(warnings).toStrictEqual([]);
+  });
+
+  it.each([
+    '<sup><a href="#n1">1</a></sup>',
+    '<a href="#n1"><sup>1</sup></a>',
+    '<span style="vertical-align: super"><b/><a href="#n1">1</a></span>',
+    '<sup><a href="#n1" style="vertical-align: super">1</a></sup>',
+  ])("각주의 참조 표시에는 남지 않는다: %s", (reference) => {
+    const { content, warnings } = read(
+      `<p>${reference}</p><aside epub:type="footnote" id="n1">풀이</aside>`,
+    );
+    expect(content[0]).toStrictEqual(paragraph(text("1", footnote("n1"))));
+    expect(warnings).toStrictEqual([]);
+  });
+
+  it("참조 표시를 감싼 괄호에만 남지 않는다", () => {
+    expect(
+      contentOf(
+        '<p><sup>[<a href="#n1">1</a>]</sup></p><aside epub:type="footnote" id="n1">풀이</aside>',
+      )[0],
+    ).toStrictEqual(paragraph(text("["), text("1", footnote("n1")), text("]")));
+  });
+});
+
 describe("스키마 밖의 마크업", () => {
   it.each([
     ["<table><caption>제목</caption><tr><td>가</td><td>나</td></tr></table>", "table-lowered", 3],
     ["<dl><dt>가</dt><dd>나</dd></dl>", "structure-lowered", 2],
     ["<widget>가</widget>", "structure-lowered", 1],
-    ["<p>x<sup>2</sup></p>", "formatting-removed", 1],
+    ["<p>x<mark>2</mark></p>", "formatting-removed", 1],
     ["<video src='a.mp4'><p>볼 수 없음</p></video>", "media-removed", 1],
     ["<math xmlns='http://www.w3.org/1998/Math/MathML'><mi>x</mi></math>", "drawing-removed", 1],
     ["<svg xmlns='http://www.w3.org/2000/svg'><text>가</text></svg>", "drawing-removed", 1],
@@ -428,13 +545,13 @@ describe("스키마 밖의 마크업", () => {
     ['가<p onclick="steal()">나</p>', "script-removed", [1]],
     ['<p>가<a href="https://e.com"><img src="a.png"/></a></p>', "link-removed", [1]],
     [
-      '<p>x<sub>2</sub></p><aside epub:type="footnote" id="n1">나</aside><p>다</p>',
+      '<p>x<mark>2</mark></p><aside epub:type="footnote" id="n1">나</aside><p>다</p>',
       "formatting-removed",
       [0],
     ],
     ['<p>가</p><figure onclick="steal()"><p>나</p><p>다</p></figure>', "script-removed", [1]],
     [
-      '<p>가</p><figure><img src="a.png"/><figcaption>x<sup>2</sup></figcaption></figure>',
+      '<p>가</p><figure><img src="a.png"/><figcaption>x<mark>2</mark></figcaption></figure>',
       "formatting-removed",
       [1],
     ],
@@ -539,6 +656,10 @@ describe("실패", () => {
 it.each([
   ["긴 스타일", `<p style="color:${" ".repeat(400_000)}x">가</p>`],
   ["겹친 위 첨자", `<p>${"<sup>".repeat(240)}${"가<br/>".repeat(5000)}${"</sup>".repeat(240)}</p>`],
+  [
+    "겹친 위 첨자 안의 많은 각주 표시",
+    `<p>${"<sup>".repeat(240)}${"<b/>".repeat(20_000)}<a href="#n">1</a>${"</sup>".repeat(240)}</p><aside epub:type="footnote" id="n"/>`,
+  ],
 ])("적대적인 입력도 길이에 비례하는 시간에 읽는다: %s", (_, body) => {
   const start = performance.now();
   read(body);

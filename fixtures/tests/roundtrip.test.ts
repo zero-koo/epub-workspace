@@ -104,7 +104,6 @@ const EXPECTED: Record<string, Expected> = {
     warnings: {
       "structure-lowered": 2,
       "table-lowered": 2,
-      "formatting-removed": 20,
       "link-removed": 9,
     },
     text: "異乎中國",
@@ -116,7 +115,6 @@ const EXPECTED: Record<string, Expected> = {
     warnings: {
       "structure-lowered": 2,
       "table-lowered": 12,
-      "formatting-removed": 4,
       "link-removed": 270,
     },
     text: "나 보기가 역겨워",

@@ -9,7 +9,16 @@ type NodeName =
   | "list_item"
   | "ordered_list"
   | "paragraph";
-type MarkName = "footnote" | "link" | "ruby";
+type MarkName =
+  | "bold"
+  | "footnote"
+  | "italic"
+  | "link"
+  | "ruby"
+  | "strikethrough"
+  | "subscript"
+  | "superscript"
+  | "underline";
 
 /** 원고의 스키마에 늘 있는 노드(docs/ARCHITECTURE.md §5.4). */
 export function nodeType(schema: Schema, name: NodeName): NodeType {
