@@ -15,6 +15,17 @@ const link = (title: string, chapter: number, ...children: BookTocEntry[]): Book
 });
 const heading = (title: string, ...children: BookTocEntry[]): BookTocEntry => ({ title, children });
 
+const headed = (...headings: string[]) =>
+  JSON.stringify({
+    type: "doc",
+    content: [
+      ...headings.map((text) => ({
+        ...{ type: "heading", attrs: { level: 2 }, content: [{ type: "text", text }] },
+      })),
+      { type: "paragraph", content: [{ type: "text", text: "글" }] },
+    ],
+  });
+
 /** 제목이 `titles` 인 챕터가 있고 목차가 `toc` 인 책. */
 async function setUp(titles: readonly string[], toc?: readonly BookTocEntry[]) {
   const { t, author } = await twoAuthors();
@@ -48,13 +59,33 @@ async function setUp(titles: readonly string[], toc?: readonly BookTocEntry[]) {
     await author.as.mutation(api.chapterOps.move, { chapterId, after });
   const remove = async (chapterId: Id<"chapters">) =>
     await author.as.mutation(api.chapters.remove, { chapterId });
+  /** 본문이 `head` 와 `tail` 의 제목들인 챕터를 나눈다. */
+  const split = async (
+    chapterId: Id<"chapters">,
+    title: string,
+    headings: { head: string[]; tail: string[] },
+  ) =>
+    await author.as.mutation(api.chapterOps.split, {
+      ...{ chapterId, baseVersion: 1, title },
+      ...{ head: headed(...headings.head), tail: headed(...headings.tail) },
+    });
+  const merge = async (
+    chapterId: Id<"chapters">,
+    into: Id<"chapters">,
+    headings: string[] = [],
+  ) => {
+    await author.as.mutation(api.chapters.save, {
+      ...{ chapterId, baseVersion: 1, doc: headed(...headings) },
+    });
+    await author.as.mutation(api.chapterOps.merge, { chapterId, into });
+  };
   const setDraft = async (chapterId: Id<"chapters">) =>
     await author.as.mutation(api.chapters.setDraft, { chapterId, isDraft: true });
   const projectVersion = async () =>
     await t.run(async ({ db }) => (await db.query("projectRevisions").unique())!.projectVersion);
   return {
     ...{ author, projectId, ids, create, save, chapters, stored, bookToc },
-    ...{ move, remove, setDraft, projectVersion },
+    ...{ move, remove, split, merge, setDraft, projectVersion },
   };
 }
 
@@ -284,6 +315,86 @@ describe("챕터를 고친 뒤의 목차", () => {
 
     await remove(ids[1]!);
     expect(await stored()).toBeNull();
+  });
+
+  it("나누면 절의 항목은 그 제목이 있는 챕터를 가리킨다", async () => {
+    const { ids, split, bookToc } = await setUp(partTitles, parts);
+
+    await split(ids[2]!, "2-2", { head: ["둘째  이야기", "2-1"], tail: ["2-2"] });
+
+    expect(await bookToc()).toEqual([
+      heading("1부", link("1화", 1), link("둘째 이야기", 2, link("2-1", 2), link("2-2", 3))),
+      heading("2부", heading("상", link("3화", 4))),
+    ]);
+  });
+
+  it("새 챕터의 제목이 목차에 없으면 원래 챕터의 항목 뒤에 넣는다", async () => {
+    const { ids, split, bookToc } = await setUp(partTitles, parts);
+
+    await split(ids[2]!, "2화 (2)", { head: ["2-1", "2-2"], tail: [] });
+
+    expect(await bookToc()).toEqual([
+      heading(
+        "1부",
+        ...[link("1화", 1), link("둘째 이야기", 2, link("2-1", 2), link("2-2", 2))],
+        link("2화 (2)", 3),
+      ),
+      heading("2부", heading("상", link("3화", 4))),
+    ]);
+  });
+
+  it("본문에서 찾지 못한 절은 앞 항목을 따라가고, 같은 제목은 차례로 짝짓는다", async () => {
+    const { ids, split, bookToc } = await setUp(
+      ["1화"],
+      [link("1화", 0), link("막간", 0), link("막간", 0), link("그림만 있는 절", 0)],
+    );
+
+    await split(ids[0]!, "막간", { head: ["막간"], tail: ["막간"] });
+
+    expect(await bookToc()).toEqual([
+      ...[link("1화", 0), link("막간", 0), link("막간", 1), link("그림만 있는 절", 1)],
+    ]);
+  });
+
+  it("합치면 절의 항목은 앞 챕터를 가리키고, 챕터 이름만 적힌 항목은 빠진다", async () => {
+    const { ids, merge, bookToc } = await setUp(partTitles, parts);
+
+    await merge(ids[2]!, ids[1]!);
+    await merge(ids[3]!, ids[1]!);
+
+    expect(await bookToc()).toEqual([
+      heading("1부", link("1화", 1), link("둘째 이야기", 1, link("2-1", 1), link("2-2", 1))),
+    ]);
+  });
+
+  it("합친 챕터의 제목이 본문에 남거나 다른 챕터를 묶으면 그 항목도 남는다", async () => {
+    const toc = [link("1화", 0), link("2화", 1), link("2부", 2, link("3화", 3))];
+    const { ids, merge, bookToc } = await setUp(["1화", "2화", "2부", "3화"], toc);
+
+    await merge(ids[1]!, ids[0]!, ["2화"]);
+    await merge(ids[2]!, ids[0]!);
+
+    expect(await bookToc()).toEqual([
+      ...[link("1화", 0), link("2화", 0), link("2부", 0, link("3화", 1))],
+    ]);
+  });
+
+  it("앞 챕터가 목차에 없으면 합친 챕터의 항목이 앞 챕터를 가리킨다", async () => {
+    const { ids, merge, bookToc } = await setUp(["표지 뒤", "1화"], [link("1화", 1)]);
+
+    await merge(ids[1]!, ids[0]!);
+
+    expect(await bookToc()).toEqual([link("1화", 0)]);
+  });
+
+  it("목차가 없는 책은 나누고 합쳐도 없다", async () => {
+    const { ids, merge, stored } = await setUp(["1화", "2화"]);
+
+    await merge(ids[1]!, ids[0]!);
+    const { ids: others, ...other } = await setUp(["1화"]);
+    await other.split(others[0]!, "뒤", { head: [], tail: [] });
+
+    expect([await stored(), await other.stored()]).toEqual([null, null]);
   });
 
   it("초안을 빼면 번호가 당겨지고 빈 묶음도 빠지며, 초안을 넣으면 그대로다", async () => {
