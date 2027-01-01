@@ -1,11 +1,13 @@
-import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import type { Editor } from "@tiptap/core";
+import { useState } from "react";
 import type { PanelProps } from "../../contracts.js";
 import { formatCount } from "../../lib/format.js";
 import { ProgressBar } from "../../ui/progressBar.js";
+import { Segments } from "../../ui/segments.js";
 import { SidePanel } from "../find/sidePanel.js";
 import { useDocValue } from "../writing/editorValue.js";
 import { type Counts, countsOf } from "./count.js";
+import { WholeBook, type WholeBookProps } from "./wholeBook.js";
 
 /** 한 챕터의 글자 수 상한(docs/REQUIREMENTS.md §7.2). */
 export const MAX_CHARACTERS = 250_000;
@@ -18,14 +20,16 @@ const ROWS: { key: keyof Counts; label: string }[] = [
   { key: "images", label: "이미지 수" },
 ];
 
-export interface StatsProps extends PanelProps {
-  /** 열려 있는 챕터가 없으면 `null` 이다. */
-  editor: Editor | null;
-  projectId: Id<"projects">;
-}
+const SCOPES = [
+  { value: "chapter", label: "이 챕터" },
+  { value: "book", label: "책 전체" },
+] as const;
+
+export interface StatsProps extends PanelProps, WholeBookProps {}
 
 /** 통계(docs/SCREENS.md §9.9). */
-export function Stats({ open, editor, onClose }: StatsProps) {
+export function Stats({ open, book, bodies, onClose }: StatsProps) {
+  const editor = book.current?.editor ?? null;
   return (
     <SidePanel
       onClose={onClose}
@@ -33,12 +37,27 @@ export function Stats({ open, editor, onClose }: StatsProps) {
       open={open}
       title="통계"
     >
-      <Numbers editor={editor} />
+      <Scoped bodies={bodies} book={book} />
     </SidePanel>
   );
 }
 
-function Numbers({ editor }: Pick<StatsProps, "editor">) {
+function Scoped({ book, bodies }: WholeBookProps) {
+  const [scope, setScope] = useState<"chapter" | "book">("chapter");
+  return (
+    <>
+      <Segments label="셀 곳" onChange={setScope} options={SCOPES} value={scope} />
+      {scope === "chapter" ? (
+        <Numbers editor={book.current?.editor ?? null} />
+      ) : (
+        <WholeBook bodies={bodies} book={book} />
+      )}
+    </>
+  );
+}
+
+/** 열려 있는 챕터가 없으면 `editor` 가 `null` 이다. */
+function Numbers({ editor }: { editor: Editor | null }) {
   const counts = useDocValue(editor, countsOf);
   if (counts === null) {
     return <p className="text-muted">본문이 열리면 셉니다.</p>;

@@ -1,8 +1,10 @@
 import { X } from "lucide-react";
 import { type ReactNode, useId, useLayoutEffect, useRef } from "react";
+import { flushSync } from "react-dom";
 import type { PanelProps } from "../../contracts.js";
+import { formatCount } from "../../lib/format.js";
 import { isComposing } from "../../lib/shortcuts.js";
-import { IconButton } from "../../ui/button.js";
+import { Button, IconButton } from "../../ui/button.js";
 import { useReturnFocus } from "../../ui/returnFocus.js";
 
 export interface SidePanelProps extends PanelProps {
@@ -81,5 +83,47 @@ export function PanelFooter({ children }: { children: ReactNode }) {
     <div className="-mx-4 -mb-4 [@media(min-height:32rem)]:sticky bottom-0 mt-auto flex min-h-14 items-center justify-between gap-2 border-line border-t bg-panel px-4 py-3">
       {children}
     </div>
+  );
+}
+
+interface GroupProps {
+  title: string;
+  /** 제목의 오른쪽에 두는 것. */
+  aside?: ReactNode;
+  children?: ReactNode;
+}
+
+export function Group({ title, aside, children }: GroupProps) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className="flex flex-col gap-2">
+      <div className="flex min-h-5 items-center justify-between gap-2">
+        <h3 className="min-w-0 truncate font-semibold" id={id}>
+          {title}
+        </h3>
+        {aside}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** 긴 목록의 나머지를 잇는 버튼. 남은 것이 없으면 없다. */
+export function More({ left, unit, onMore }: { left: number; unit: string; onMore: () => void }) {
+  const placeRef = useRef<HTMLDivElement>(null);
+  /** 버튼이 사라져도 초점을 잃지 않게, 버튼이 있던 자리에 새로 나온 줄로 옮긴다. */
+  const showMore = () => {
+    const section = placeRef.current?.closest("section");
+    const controls = () => [...(section?.querySelectorAll<HTMLElement>("a[href], button") ?? [])];
+    const index = controls().findIndex((control) => placeRef.current?.contains(control));
+    flushSync(onMore);
+    controls()[index]?.focus();
+  };
+  return (
+    left > 0 && (
+      <div ref={placeRef}>
+        <Button onClick={showMore}>{`더 보기 · ${formatCount(left)}${unit} 남음`}</Button>
+      </div>
+    )
   );
 }

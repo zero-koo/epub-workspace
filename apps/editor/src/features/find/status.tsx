@@ -3,11 +3,10 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { formatCount } from "../../lib/format.js";
 import { IconButton } from "../../ui/button.js";
-import { ProgressBar } from "../../ui/progressBar.js";
-import { Failure, Loading } from "../../ui/states.js";
+import { ScanStatus } from "../writing/scanStatus.js";
 import type { BookSearch } from "./bookSearch.js";
 import type { Found } from "./extensions.js";
-import { Group } from "./results.js";
+import { Group } from "./sidePanel.js";
 
 const NOT_FOUND = "찾는 말이 없습니다.";
 
@@ -48,35 +47,19 @@ export function InChapter({ found, onStep }: InChapterProps) {
   );
 }
 
+const WORDS = {
+  loading: "책 전체에서 찾는 중",
+  counting: "에서 찾는 중",
+  bar: "찾은 챕터",
+  skipped: "빼고 찾았습니다",
+};
+
 /** 책 전체를 읽고 찾는 동안과, 다 찾지 못한 까닭. */
 export function InBook({ search, count }: { search: BookSearch; count: number }) {
-  const { searched, total, isDone, unreadable, hasFailed, retry } = search;
-  if (hasFailed && !isDone) {
-    return (
-      <Failure
-        message="책 전체의 글을 불러오지 못했습니다. 쓴 글은 그대로 있습니다."
-        onRetry={retry}
-      />
-    );
-  }
   return (
     <>
-      {isDone ? null : (
-        <Loading label="책 전체에서 찾는 중">
-          <div className="flex flex-col gap-2">
-            <p aria-hidden={true}>
-              {`챕터 ${formatCount(searched)} / ${formatCount(total)}에서 찾는 중`}
-            </p>
-            <ProgressBar label="찾은 챕터" ratio={total === 0 ? null : searched / total} />
-          </div>
-        </Loading>
-      )}
-      {isDone && count === 0 ? <p className="text-muted">{NOT_FOUND}</p> : null}
-      {unreadable > 0 ? (
-        <p className="text-muted text-status">
-          {`${formatCount(unreadable)}개 챕터는 이 화면에서 읽을 수 없어 빼고 찾았습니다.`}
-        </p>
-      ) : null}
+      {search.isDone && count === 0 ? <p className="text-muted">{NOT_FOUND}</p> : null}
+      <ScanStatus scan={search} words={WORDS} />
     </>
   );
 }

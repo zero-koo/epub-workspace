@@ -2,14 +2,14 @@
 
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import { Link, useParams } from "@tanstack/react-router";
-import { memo, type ReactNode, useCallback, useId, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { formatCount } from "../../lib/format.js";
-import { Button } from "../../ui/button.js";
 import { Checkbox } from "../../ui/checkbox.js";
 import type { FoundChapter } from "./bookSearch.js";
 import { type Excluded, excludedIn } from "./choice.js";
 import { type Context, contextOf, type Place } from "./places.js";
 import { type Effect, effectOf } from "./replace.js";
+import { Group, More } from "./sidePanel.js";
 
 type ChapterId = Id<"chapters">;
 
@@ -20,28 +20,6 @@ const MORE_TITLES = 50;
 const ROW = "scroll-my-16 rounded-row hover:bg-selected";
 
 export const titleOf = (title: string): string => (title.trim() === "" ? "제목 없음" : title);
-
-interface GroupProps {
-  title: string;
-  /** 제목의 오른쪽에 두는 것. */
-  aside?: ReactNode;
-  children?: ReactNode;
-}
-
-export function Group({ title, aside, children }: GroupProps) {
-  const id = useId();
-  return (
-    <section aria-labelledby={id} className="flex flex-col gap-2">
-      <div className="flex min-h-5 items-center justify-between gap-2">
-        <h3 className="min-w-0 truncate font-semibold" id={id}>
-          {title}
-        </h3>
-        {aside}
-      </div>
-      {children}
-    </section>
-  );
-}
 
 export interface PlacesProps {
   chapters: readonly FoundChapter[];
@@ -96,16 +74,6 @@ export function Places({ chapters, isGrouped, ...rows }: PlacesProps) {
       })}
       <More left={total - limit} onMore={() => setLimit(limit + FIRST_ROWS)} unit="곳" />
     </>
-  );
-}
-
-function More({ left, unit, onMore }: { left: number; unit: string; onMore: () => void }) {
-  return (
-    left > 0 && (
-      <div>
-        <Button onClick={onMore}>{`더 보기 · ${formatCount(left)}${unit} 남음`}</Button>
-      </div>
-    )
   );
 }
 
