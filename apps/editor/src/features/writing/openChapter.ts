@@ -233,10 +233,11 @@ export function openChapter({
     bodyRejection: bodySaver.rejection(),
     titleRejection: titleSaver.rejection(),
   });
+  const isUnsaved = () => savers.some((saver) => saver.isUnsaved());
   type Look = ReturnType<typeof look>;
   const sessionOf = ({ status, baseVersion: version, title }: Look): ChapterSession => ({
     ...{ chapterId, editor, status, baseVersion: version, titleDraft: title },
-    ...{ flush, replaceBody, pause, resume },
+    ...{ isUnsaved, flush, replaceBody, pause, resume },
   });
   let shown = look();
   let session = sessionOf(shown);
@@ -262,7 +263,7 @@ export function openChapter({
       hurry: titleSaver.hurry,
     },
     isPaused: () => isPaused,
-    isUnsaved: () => savers.some((saver) => saver.isUnsaved()),
+    isUnsaved,
     hurry: () => {
       for (const saver of savers) {
         saver.hurry();

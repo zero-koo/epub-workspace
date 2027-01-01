@@ -40,6 +40,16 @@ export async function lastPosition(
   return (last?.position ?? 0) + POSITION_GAP;
 }
 
+/** `chapter` 가 `previous` 의 바로 다음 챕터다. */
+export async function isRightAfter(
+  ctx: Pick<QueryCtx, "db">,
+  chapter: Doc<"chapters">,
+  previous: Doc<"chapters">,
+): Promise<boolean> {
+  const next = await chaptersOf(ctx, previous.projectId).after(previous.position).first();
+  return next?._id === chapter._id;
+}
+
 /** `chapter` 를 `previous` 바로 뒤로, `null` 이면 맨 앞으로 옮긴다. 이미 그 자리면 `null` 을, 아니면 옮긴 챕터를 준다. */
 export async function moveChapter(
   ctx: Pick<MutationCtx, "db">,

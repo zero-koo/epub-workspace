@@ -3,7 +3,8 @@ import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { type RefObject, useEffect, useEffectEvent, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { BookSession } from "../../contracts.js";
-import type { Chapter, ChapterActions } from "./actions.js";
+import type { ChapterActions } from "./actions.js";
+import type { Chapter } from "./chapter.js";
 import { RemoveDialog, RenameDialog } from "./dialogs.js";
 import { useChapterDrop } from "./dragging.js";
 import { stepFrom } from "./order.js";
@@ -76,6 +77,13 @@ export function Rows({ book, chapters, currentId, actions, areaRef, headerRef }:
       ?.focus({ preventScroll: true });
     virtualizer.scrollToIndex(index);
   };
+  /** 합친 줄은 없어진다. 그 사이 원고나 다른 칸에서 쓰고 있지 않으면 앞 줄로 간다. */
+  const merge = async (index: number, chapter: Chapter) => {
+    const isMerged = await actions.merge(chapter);
+    if (isMerged && !document.activeElement?.matches("input, textarea, [contenteditable=true]")) {
+      focusRow(index - 1);
+    }
+  };
   const ask = (kind: Asking["kind"], chapter: Chapter) =>
     setAsking({ kind, chapter, isOpen: true });
   const closeDialog = () => setAsking((last) => last && { ...last, isOpen: false });
@@ -111,6 +119,7 @@ export function Rows({ book, chapters, currentId, actions, areaRef, headerRef }:
                 onFocus={() => setFocusedId(chapter._id)}
                 onFocusStep={(step) => focusRow(stepFrom(index, step, chapters.length))}
                 onHistory={() => book.openHistory(chapter._id)}
+                onMerge={() => void merge(index, chapter)}
                 onMove={(step) => {
                   const to = stepFrom(index, step, chapters.length);
                   // 메뉴가 닫히며 초점이 돌아올 때까지 멀리 간 줄을 남긴다.

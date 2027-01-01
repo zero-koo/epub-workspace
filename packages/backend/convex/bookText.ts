@@ -1,4 +1,4 @@
-/** 책 전체의 본문을 다루는 일. 찾아 바꾸기가 쓴다(docs/ARCHITECTURE.md §9.5). */
+/** 책 전체의 본문을 다루는 일. 찾아 바꾸기가 쓴다(docs/ARCHITECTURE.md §9.6). */
 
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel.js";
@@ -86,7 +86,7 @@ export const replace = ownerMutation({
   handler: async (ctx, edit): Promise<SaveResult> => {
     const { stale, version } = await saveBody(ctx, {
       ...{ ...edit, source: "autosave" },
-      keepsReplacedAs: "pre-replace",
+      keep: { source: "pre-replace" },
     });
     return { stale, version };
   },

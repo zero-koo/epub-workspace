@@ -1,4 +1,4 @@
-/** 책 전체에서 바꾸기와 그 되돌리기(docs/ARCHITECTURE.md §9.5). 챕터마다 따로 저장해 하나가 막혀도 나머지는 바뀐다. */
+/** 책 전체에서 바꾸기와 그 되돌리기(docs/ARCHITECTURE.md §9.6). 챕터마다 따로 저장해 하나가 막혀도 나머지는 바뀐다. */
 
 import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
@@ -14,8 +14,8 @@ import type { Node } from "@tiptap/pm/model";
 import { Transform } from "@tiptap/pm/transform";
 import type { ConvexReactClient } from "convex/react";
 import type { BookSession } from "../../contracts.js";
+import { isOnline } from "../../lib/connection.js";
 import { errorCode } from "../../lib/messages.js";
-import { isOffline } from "../history/actions.js";
 import { holdChapter, type UnsavedReason } from "../history/hold.js";
 import type { StoredBody } from "../writing/body.js";
 import type { BookBodies } from "../writing/bookBodies.js";
@@ -219,7 +219,7 @@ async function onChapter<Done>(
     // 쓰다가 옮겨 온 챕터에 저장하지 못한 글이 남아 있을 수 있다.
     const isSaved = (statuses.get(chapterId)?.kind ?? "saved") === "saved";
     const reason = isSaved ? null : await unsavedReason(flushAll, chapterId);
-    return reason ?? (isOffline(convex) ? "offline" : await rewrite(null));
+    return reason ?? (isOnline(convex) ? await rewrite(null) : "offline");
   }
   if (!editor.isEditable) {
     return "locked";
@@ -235,7 +235,7 @@ async function onChapter<Done>(
       return UNSAVED[settled];
     }
     const version = hold.version();
-    return isOffline(convex) || version === null
+    return !isOnline(convex) || version === null
       ? "offline"
       : await rewrite({ doc: editor.state.doc, version, show: hold.show });
   } finally {

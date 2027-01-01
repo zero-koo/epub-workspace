@@ -327,10 +327,12 @@ test("빈 문단에서 Alt+F10 으로 넣기 메뉴를 열고 목록을 넣는�
     "인용>",
     "번호 목록1.",
     "글머리 목록-",
+    /^여기서 챕터 나누기(?:⌘|Ctrl\+)Enter$/u,
   ]);
   // 초점이 들어오기 전에 누른 키는 「+」가 받는다.
   await expect(page.getByRole("menuitem", { name: "이미지" })).toBeFocused();
   await page.keyboard.press("End");
+  await page.keyboard.press("ArrowUp");
   await page.keyboard.press("Enter");
   await expect(manuscript(page)).toBeFocused();
   await page.keyboard.type("one");

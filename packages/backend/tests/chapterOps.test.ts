@@ -240,6 +240,281 @@ describe("chapterOps.move", () => {
   });
 });
 
+describe("chapterOps.split", () => {
+  const whole = docOf(paragraph("앞"), paragraph("뒤"));
+  const halves = { head: docOf(paragraph("앞")), tail: docOf(paragraph("뒤")) };
+
+  it("뒤쪽 글이 제목과 초안 표시를 받은 바로 다음 챕터가 되고, 나누기 전의 글은 기록에 남는다", async () => {
+    const { author, create, save, body, list, versions, projectVersion } = await setUp();
+    const chapterId = await create("1화");
+    await create("2화");
+    await author.as.mutation(api.chapters.setDraft, { chapterId, isDraft: true });
+    await save(chapterId, whole, 1);
+    const startVersion = await projectVersion();
+
+    const result = await author.as.mutation(api.chapterOps.split, {
+      ...{ chapterId, baseVersion: 2, ...halves, title: "1화 (2)" },
+    });
+
+    const chapters = await list();
+    expect(chapters.map(({ title, isDraft }) => [title, isDraft])).toEqual([
+      ["1화", true],
+      ["1화 (2)", true],
+      ["2화", false],
+    ]);
+    expect(result).toEqual({ stale: false, version: 3, chapterId: chapters[1]!._id });
+    expect(await body(chapterId)).toMatchObject({ doc: halves.head, version: 3 });
+    expect(await body(chapters[1]!._id)).toMatchObject({ doc: halves.tail, version: 1 });
+    const [, before] = await versions(chapterId);
+    expect(before).toMatchObject({ version: 2, source: "manual", memo: "나누기 전의 글" });
+    expect(
+      await author.as.query(api.chapterOps.getVersionBody, { versionId: before!._id }),
+    ).toMatchObject({ doc: whole });
+    expect(await projectVersion()).toBe(startVersion + 1);
+  });
+
+  it("다른 탭이 먼저 저장했으면 아무것도 쓰지 않고 현재 버전을 알린다", async () => {
+    const { author, create, save, rows } = await setUp();
+    const chapterId = await create("1화");
+    await save(chapterId, docOf(paragraph("다른 탭")), 1);
+    const before = await rows();
+
+    const result = await author.as.mutation(api.chapterOps.split, {
+      ...{ chapterId, baseVersion: 1, ...halves, title: "새 챕터" },
+    });
+
+    expect(result).toEqual({ stale: true, version: 2 });
+    expect(await rows()).toEqual(before);
+  });
+
+  it.each([
+    { name: "앞쪽", code: "unknown-node", bodies: { ...halves, head: docOf({ type: "없음" }) } },
+    { name: "뒤쪽", code: "unknown-node", bodies: { ...halves, tail: docOf({ type: "없음" }) } },
+  ])("$name 글을 저장할 수 없으면 둘 다 그대로다", async ({ code, bodies }) => {
+    const { author, create, rows } = await setUp();
+    const chapterId = await create("1화");
+    const before = await rows();
+
+    await expect(
+      author.as.mutation(api.chapterOps.split, {
+        ...{ chapterId, baseVersion: 1, ...bodies, title: "새 챕터" },
+      }),
+    ).rejects.toMatchObject({ data: { code } });
+
+    expect(await rows()).toEqual(before);
+  });
+
+  it("이미지는 보이는 챕터의 것이 되고 나누기 전의 기록에서도 이어진다", async () => {
+    const { author, create, save, versions, addImages, shownBy } = await setUp();
+    const [first, second] = await addImages(2);
+    const chapterId = await create("1화");
+    await save(chapterId, docOf(image(first!), image(second!)), 1);
+
+    const result = await author.as.mutation(api.chapterOps.split, {
+      ...{ chapterId, baseVersion: 2, title: "뒤" },
+      ...{ head: docOf(image(first!)), tail: docOf(image(second!)) },
+    });
+
+    expect(await shownBy(chapterId)).toEqual([first]);
+    expect(await shownBy(result.stale ? chapterId : result.chapterId)).toEqual([second]);
+    const [, before] = await versions(chapterId);
+    expect(new Set(await shownBy(before!._id))).toEqual(new Set([first, second]));
+  });
+});
+
+describe("chapterOps.merge", () => {
+  const setUpTwo = async () => {
+    const book = await setUp();
+    const into = await book.create("1화");
+    const chapterId = await book.create("2화");
+    const merge = async () =>
+      await book.author.as.mutation(api.chapterOps.merge, { chapterId, into });
+    return { ...book, into, chapterId, merge };
+  };
+
+  it("두 글이 순서대로 이어지고 합친 챕터는 목록에서 빠진다", async () => {
+    const { into, chapterId, merge, save, body, titles, create, projectVersion } = await setUpTwo();
+    await create("3화");
+    await save(into, docOf(paragraph("하나")), 1);
+    await save(chapterId, docOf(paragraph("둘")), 1);
+    const startVersion = await projectVersion();
+
+    const result = await merge();
+
+    expect(await titles()).toEqual(["1화", "3화"]);
+    const merged = await body(into);
+    expect(JSON.parse(merged.doc)).toEqual(JSON.parse(docOf(paragraph("하나"), paragraph("둘"))));
+    expect(result).toEqual({ version: merged.version, at: 1 });
+    await expect(body(chapterId)).rejects.toMatchObject(notFound);
+    expect(await projectVersion()).toBe(startVersion + 1);
+  });
+
+  it("합치기 전의 두 글과 합친 챕터의 기록을 앞 챕터의 기록에서 되돌린다", async () => {
+    const { t, author, into, chapterId, merge, save, body, versions } = await setUpTwo();
+    const named = docOf(paragraph("둘의 초고"));
+    await save(into, docOf(paragraph("하나")), 1);
+    await author.as.mutation(api.chapters.saveManual, {
+      ...{ chapterId, doc: named, baseVersion: 1, memo: "초고" },
+    });
+    await save(chapterId, docOf(paragraph("둘")), 2);
+
+    const { version } = await merge();
+    // 지운 챕터의 정리가 옮긴 기록을 건드리지 않는다.
+    vi.setSystemTime(NOW + 31 * DAY);
+    await t.mutation(internal.cleanup.chapters.run, {});
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+
+    const history = await versions(into);
+    expect(history[0]).toMatchObject({ version, source: "autosave" });
+    expect(history[0]).not.toHaveProperty("supersededAt");
+    expect(history.slice(1).every(({ supersededAt }) => supersededAt !== undefined)).toBe(true);
+    expect(new Set(history.map((row) => row.version)).size).toBe(history.length);
+    const textOf = async (memo: string) => {
+      const { _id } = history.find((row) => row.memo === memo)!;
+      return (await author.as.query(api.chapterOps.getVersionBody, { versionId: _id })).doc;
+    };
+    expect(await textOf("합치기 전의 글")).toBe(docOf(paragraph("하나")));
+    expect(await textOf("『2화』 합치기 전의 글")).toBe(docOf(paragraph("둘")));
+    expect(await textOf("초고")).toBe(named);
+
+    const versionId = history.find(({ memo }) => memo === "합치기 전의 글")!._id;
+    await author.as.mutation(api.chapterOps.restore, { versionId, baseVersion: version });
+    expect(await body(into)).toMatchObject({ doc: docOf(paragraph("하나")) });
+  });
+
+  it("합친 챕터의 찾아 바꾸기 전 글도 앞 챕터의 기록으로 남는다", async () => {
+    const { author, into, chapterId, merge, save, versions } = await setUpTwo();
+    const before = docOf(paragraph("바꾸기 전"));
+    await save(chapterId, before, 1);
+    await author.as.mutation(api.bookText.replace, {
+      ...{ chapterId, doc: docOf(paragraph("바꾼 뒤")), baseVersion: 2 },
+    });
+
+    await merge();
+
+    const kept = (await versions(into)).find(({ source }) => source === "pre-replace")!;
+    const { doc } = await author.as.query(api.chapterOps.getVersionBody, { versionId: kept._id });
+    expect(doc).toBe(before);
+  });
+
+  it("각주의 id 와 번호가 겹치지 않고 이미지는 앞 챕터의 것이 된다", async () => {
+    const { t, into, chapterId, merge, save, body, addImages, shownBy } = await setUpTwo();
+    const [first, second] = await addImages(2);
+    const noted = (text: string, src: string) =>
+      docOf(
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text },
+            { type: "text", text: "1", marks: [{ type: "footnote", attrs: { id: "n1" } }] },
+          ],
+        },
+        image(src),
+        { type: "footnote_block", attrs: { id: "n1" }, content: [paragraph(`${text}의 주`)] },
+      );
+    await save(into, noted("하나", first!), 1);
+    await save(chapterId, noted("둘", second!), 1);
+
+    await merge();
+
+    const { content } = JSON.parse((await body(into)).doc);
+    const notes = content.filter(({ type }: { type: string }) => type === "footnote_block");
+    const references = [content[0], content[2]].map(({ content: [, mark] }) => [
+      mark.text,
+      mark.marks[0].attrs.id,
+    ]);
+    expect(references.map(([text]) => text)).toEqual(["1", "2"]);
+    expect(references.map(([, id]) => id)).toEqual(
+      notes.map(({ attrs }: { attrs: { id: string } }) => attrs.id),
+    );
+    expect(new Set(references.map(([, id]) => id)).size).toBe(2);
+    expect(new Set(await shownBy(into))).toEqual(new Set([first, second]));
+    expect(await shownBy(chapterId)).toEqual([]);
+    vi.setSystemTime(NOW + 31 * DAY);
+    await t.mutation(internal.cleanup.orphans.run, {});
+    expect(await t.run(async ({ db }) => await db.get("assets", second!))).not.toBeNull();
+  });
+
+  it.each([
+    [true, false],
+    [false, true],
+  ])("하나라도 초안이면 초안이 된다(앞 %s, 뒤 %s)", async (first, second) => {
+    const { author, into, chapterId, merge, list } = await setUpTwo();
+    await author.as.mutation(api.chapters.setDraft, { chapterId: into, isDraft: first });
+    await author.as.mutation(api.chapters.setDraft, { chapterId, isDraft: second });
+
+    await merge();
+
+    expect(await list()).toMatchObject([{ isDraft: true }]);
+  });
+
+  it("바로 앞 챕터가 아니면 아무것도 쓰지 않는다", async () => {
+    const { author, into, chapterId, move, create, merge, rows } = await setUpTwo();
+    await move(await create("사이"), into);
+    const before = await rows();
+
+    await expect(merge()).rejects.toMatchObject({ data: { code: "chapter-moved" } });
+    await expect(
+      author.as.mutation(api.chapterOps.merge, { chapterId: into, into: chapterId }),
+    ).rejects.toMatchObject({ data: { code: "chapter-moved" } });
+
+    expect(await rows()).toEqual(before);
+  });
+
+  it("합친 글이 챕터 상한을 넘으면 아무것도 바꾸지 않는다", async () => {
+    const { into, chapterId, merge, save, rows } = await setUpTwo();
+    await save(into, docOf(paragraph("가".repeat(150_000))), 1);
+    await save(chapterId, docOf(paragraph("나".repeat(150_000))), 1);
+    const before = await rows();
+
+    await expect(merge()).rejects.toMatchObject({ data: { code: "text-too-long" } });
+
+    expect(await rows()).toEqual(before);
+  });
+
+  it("합친 글의 이미지가 상한을 넘으면 아무것도 바꾸지 않는다", async () => {
+    const { into, chapterId, merge, save, addImages, rows } = await setUpTwo();
+    const images = await addImages(501);
+    await save(into, docOf(...images.slice(0, 250).map((src) => image(src))), 1);
+    await save(chapterId, docOf(...images.slice(250).map((src) => image(src))), 1);
+    const before = await rows();
+
+    await expect(merge()).rejects.toMatchObject({ data: { code: "too-many-images" } });
+
+    expect(await rows()).toEqual(before);
+  });
+
+  it("이미지가 250장씩인 두 챕터와 기록 300개도 한도 안에서 합친다", async () => {
+    const { t, author, projectId, into, chapterId, save, addImages, versions, shownBy } =
+      await setUpTwo();
+    const images = await addImages(500);
+    await save(into, docOf(...images.slice(0, 250).map((src) => image(src))), 1);
+    await t.run(async ({ db }) => {
+      for (let version = 2; version <= 300; version += 1) {
+        const bodyId = await db.insert("chapterBodies", { projectId, doc: docOf(paragraph("옛")) });
+        await db.insert("chapterVersions", {
+          ...{ projectId, chapterId, version, bodyId, docSchemaVersion: 1, wordCount: 1 },
+          ...{ savedAt: NOW, source: "manual", supersededAt: NOW },
+        });
+      }
+    });
+    await save(chapterId, docOf(...images.slice(250).map((src) => image(src))), 300);
+
+    await author.as.run(
+      async (ctx) =>
+        await ctx.runMutation(
+          api.chapterOps.merge,
+          { chapterId, into },
+          { transactionLimits: limits },
+        ),
+    );
+
+    expect(await shownBy(into)).toHaveLength(500);
+    // 앞 챕터의 둘, 옮긴 300개, 합친 글.
+    expect((await versions(into, 400)).length).toBe(303);
+  });
+});
+
 describe("버전 기록", () => {
   it("최신 버전부터 한 쪽씩 주고 옛 본문을 미리 본다", async () => {
     const { author, create, save, versions, versionId } = await setUp();

@@ -118,7 +118,7 @@ function toStored(
   if (chapter === undefined) {
     throw new ConvexError({ code: "invalid-toc" });
   }
-  return { depth, chapterId: chapter._id, ...(title !== chapter.title && { title }) };
+  return linkTo(chapter, depth, title);
 }
 
 async function write(
@@ -182,6 +182,102 @@ export async function removeFromToc(
   );
   await write(ctx, projectId, toc, entries);
 }
+
+/**
+ * 나눈 챕터의 목차. 한 챕터를 절마다 가리킨 항목은 그 절의 제목이 있는 쪽을 가리키게 한다. 목차에는 챕터까지만 있고 챕터
+ * 안의 자리는 없어, 본문의 제목 블록과 글이 같은 것으로 찾는다(`isInTail`). 첫 항목은 원래 챕터에 남는다.
+ *
+ * 새 챕터의 제목과 같은 항목이 없으면 원래 챕터의 항목 뒤에 새로 넣는다. `projectVersion` 은 부르는 쪽이 올린다.
+ */
+export async function splitInToc(
+  ctx: Writer,
+  from: Doc<"chapters">,
+  added: Doc<"chapters">,
+  headings: { head: readonly string[]; tail: readonly string[] },
+): Promise<void> {
+  const toc = await getToc(ctx, from.projectId);
+  if (toc === null) {
+    return;
+  }
+  const titleOf = (entry: StoredTocEntry) => entry.title ?? from.title;
+  const own = toc.entries.filter((entry) => chapterIdOf(entry) === from._id);
+  const sides = isInTail(own.map(titleOf), headings);
+  const moved = new Set(own.filter((_, index) => sides[index]));
+  const rest = toc.entries.map((entry) =>
+    moved.has(entry) ? linkTo(added, entry.depth, titleOf(entry)) : entry,
+  );
+  const isListed = [...moved].some((entry) => plain(titleOf(entry)) === plain(added.title));
+  if (isListed || rest.length >= MAX_ENTRIES) {
+    await write(ctx, from.projectId, toc, rest);
+  } else {
+    await place(ctx, toc, added, { own: [linkTo(added, 0, added.title)], rest });
+  }
+}
+
+/**
+ * 항목마다 그 제목이 뒤쪽 글에 있는지. 같은 제목이 여럿일 수 있어 차례로 짝짓고, 차례에서 벗어난 것은 본문에 하나뿐일 때만
+ * 짝짓는다. 찾지 못한 항목은 앞 항목을 따라간다.
+ */
+function isInTail(
+  titles: readonly string[],
+  { head, tail }: { head: readonly string[]; tail: readonly string[] },
+): boolean[] {
+  const inBody = [...head, ...tail].map(plain);
+  let last = -1;
+  return titles.map(plain).map((title, order) => {
+    const next = inBody.indexOf(title, last + 1);
+    const only = inBody.indexOf(title) === inBody.lastIndexOf(title) ? inBody.indexOf(title) : -1;
+    const found = next === -1 ? only : next;
+    if (found !== -1 && !(order === 0 && found >= head.length)) {
+      last = found;
+    }
+    return last >= head.length;
+  });
+}
+
+/**
+ * 합친 챕터의 항목을 앞 챕터로 돌린다. 챕터 제목과 같은 항목은, 그 글이 본문의 제목 블록으로 남거나 다른 항목을 묶거나 앞
+ * 챕터에 항목이 없을 때만 남기고 뺀다. `projectVersion` 은 부르는 쪽이 올린다.
+ */
+export async function mergeInToc(
+  ctx: Writer,
+  merged: Doc<"chapters">,
+  into: Doc<"chapters">,
+  headings: readonly string[],
+): Promise<void> {
+  const toc = await getToc(ctx, into.projectId);
+  if (toc === null) {
+    return;
+  }
+  const { entries } = toc;
+  const isHeading = headings.map(plain).includes(plain(merged.title));
+  const isIntoListed = entries.some((entry) => chapterIdOf(entry) === into._id);
+  const isKept = (entry: StoredTocEntry, index: number) =>
+    !isIntoListed ||
+    entry.title !== undefined ||
+    isHeading ||
+    (entries[index + 1]?.depth ?? 0) > entry.depth;
+  await write(
+    ctx,
+    into.projectId,
+    toc,
+    entries.flatMap((entry, index) => {
+      if (chapterIdOf(entry) !== merged._id) {
+        return entry;
+      }
+      return isKept(entry, index) ? linkTo(into, entry.depth, entry.title ?? merged.title) : [];
+    }),
+  );
+}
+
+/** 제목이 챕터 제목과 같으면 적지 않는다. */
+const linkTo = ({ _id, title: own }: Chapter, depth: number, title: string): StoredTocEntry => ({
+  ...{ depth, chapterId: _id },
+  ...(title !== own && { title }),
+});
+
+/** 견줄 때 쓰는 제목의 글. 한글의 정규형과 공백의 수는 가리지 않는다. */
+const plain = (title: string) => title.normalize("NFC").replaceAll(/\s+/gu, " ").trim();
 
 /**
  * `own` 을 `rest` 에서 `chapter` 바로 앞 챕터의 항목 뒤에 넣는다. 앞 챕터에 항목이 없으면 그 앞의 것을 찾는다.

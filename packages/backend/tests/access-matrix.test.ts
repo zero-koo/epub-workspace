@@ -18,6 +18,7 @@ import { ConvexError, type GenericValidator } from "convex/values";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../convex/_generated/api.js";
 import type { Doc, Id } from "../convex/_generated/dataModel.js";
+import type { DatabaseWriter } from "../convex/_generated/server.js";
 import schema from "../convex/schema.js";
 import { backendFiles, declaredArgs, isJobFunction, publicFunctions } from "./audit.js";
 import { unwrappedFunctions } from "./audit-exceptions.js";
@@ -96,6 +97,20 @@ const matrix: readonly Row[] = [
   row(api.chapters.remove, ({ chapters }) => ({ chapterId: chapters })),
 
   row(api.chapterOps.move, ({ chapters }) => ({ chapterId: chapters, after: chapters })),
+  row(api.chapterOps.split, ({ chapters }) => ({
+    ...{ chapterId: chapters, baseVersion: 1, head: doc, tail: doc, title: "2화" },
+  })),
+  row(
+    api.chapterOps.split,
+    ({ chapters }) => ({
+      ...{ chapterId: chapters, baseVersion: 0, head: doc, tail: doc, title: "2화" },
+    }),
+    { note: "오래된 저장" },
+  ),
+  row(api.chapterOps.merge, ({ chapters, nextChapter }) => ({
+    chapterId: nextChapter,
+    into: chapters,
+  })),
   row(api.chapterOps.listVersions, ({ chapters }) => ({
     chapterId: chapters,
     paginationOpts: { numItems: 10, cursor: null },
@@ -224,6 +239,7 @@ async function seedShelf(
           validation: { status: "pass", issues: [], omittedIssues: 0 },
         },
       }),
+      nextChapter: await addNextChapter(db, projectId),
       uploaded: await db.insert("files", {
         ...{ ...file, pathname, kind: "image", contentType: "image/png" },
         state: { kind: "reserved" },
@@ -231,6 +247,18 @@ async function seedShelf(
     };
   });
   return { ...book, ...others };
+}
+
+async function addNextChapter(db: DatabaseWriter, projectId: Id<"projects">) {
+  const chapterId = await db.insert("chapters", {
+    ...{ projectId, position: 2048, title: "2화", isDraft: false },
+  });
+  const bodyId = await db.insert("chapterBodies", { projectId, doc });
+  await db.insert("chapterVersions", {
+    ...{ projectId, chapterId, bodyId, version: 1, docSchemaVersion: 1 },
+    ...{ wordCount: 0, savedAt: 0, source: "manual" },
+  });
+  return chapterId;
 }
 
 /** 앱의 모든 행과 예약된 함수. */

@@ -1,4 +1,4 @@
-/** 책 전체의 저장된 본문(docs/ARCHITECTURE.md §9.5). 한 번 다 읽고, 다음부터는 바뀐 챕터만 읽는다. */
+/** 책 전체의 저장된 본문(docs/ARCHITECTURE.md §9.6). 한 번 다 읽고, 다음부터는 바뀐 챕터만 읽는다. */
 
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import type { BookBodies as Page } from "@epub/backend/convex/bookText.js";

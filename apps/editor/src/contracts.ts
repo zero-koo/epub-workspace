@@ -34,6 +34,8 @@ export interface ChapterSession {
   readonly baseVersion: number;
   /** 서버가 아직 받지 않은 챕터 제목. 고친 것이 없으면 `null` 이다. */
   readonly titleDraft: string | null;
+  /** 서버가 아직 받지 않은 글이나 제목이 지금 있는지. 챕터를 닫은 뒤에도 답한다. */
+  isUnsaved: () => boolean;
   /** 기다리지 않고 바로 저장하고, 끝난 결과를 준다. */
   flush: () => Promise<FlushResult>;
   /** 챕터의 본문을 서버에서 온 글로 바꾼다. 저장할 것으로 세지 않는다. */

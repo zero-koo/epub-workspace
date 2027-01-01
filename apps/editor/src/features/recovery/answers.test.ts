@@ -37,6 +37,7 @@ beforeEach(() => {
   session = {
     ...{ chapterId: CHAPTER, editor, baseVersion: 1, titleDraft: null },
     status: { kind: "stale" },
+    isUnsaved: () => true,
     flush: async () => await Promise.resolve(flushed),
     replaceBody: (doc, version) => {
       did.push(`replace ${version}`);
