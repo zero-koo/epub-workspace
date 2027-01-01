@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import process from "node:process";
 import { buffer } from "node:stream/consumers";
 import { deflateRawSync } from "node:zlib";
-import { type Block, validateShape } from "@epub/chapter";
+import { type Block, normalize, validateShape } from "@epub/chapter";
 import { XmlError } from "@epub/xml";
 import { describe, expect, it } from "vitest";
 import {
@@ -19,7 +19,7 @@ import {
 } from "../src/index.js";
 import { bytes, CONTAINER, type EpubParts, epub, item, page, zip } from "./epubFile.js";
 import { deflated, rawZip, stored } from "./rawZip.js";
-import { bookOf, doc, image, OPTIONS, png } from "./sampleBook.js";
+import { bookOf, doc, image, OPTIONS, png, STYLED } from "./sampleBook.js";
 
 const read = async (parts: EpubParts) => await parseEpub(await epub(parts));
 
@@ -604,6 +604,65 @@ describe("세로쓰기", () => {
   });
 });
 
+describe("스타일시트의 정렬과 첨자", () => {
+  const styledDoc = async (css: string, body: string, head = "") => {
+    const { book } = await read({
+      chapters: {
+        "c1.xhtml": page(body, `<link rel="stylesheet" href="a.css"/>${head}`),
+      },
+      files: { "OEBPS/a.css": css },
+    });
+    return JSON.parse(JSON.stringify(book.chapters[0]?.doc)).content;
+  };
+  const line = (align?: string) => ({
+    type: "paragraph",
+    ...(align && { attrs: { align } }),
+    content: [{ type: "text", text: "가" }],
+  });
+
+  it.each<[string, string, string, string | undefined]>([
+    ["클래스", ".c { color: red; text-align: center }", '<p class="a c">가</p>', "center"],
+    ["요소와 클래스", "p.c, h1 { text-align: RIGHT !important }", '<p class="c">가</p>', "right"],
+    ["요소", "div { text-align: center }", "<div><p>가</p></div>", "center"],
+    ["구체적인 것", "p.c{text-align:center} .c{text-align:right}", '<p class="c">가</p>', "center"],
+    ["뒤의 것", ".c{text-align:center} .d{text-align:right}", '<p class="d c">가</p>', "right"],
+    ["@media", "@media screen { .c { text-align: center } }", '<p class="c">가</p>', "center"],
+    ["우리 클래스의 왼쪽", ".align-left{text-align:left}", '<p class="align-left">가</p>', "left"],
+    ["본문의 양쪽", "body, p { text-align: justify }", "<p>가</p>", undefined],
+    [
+      "되돌린 왼쪽",
+      ".c{text-align:center} p{text-align:left}",
+      '<div class="c"><p>가</p></div>',
+      undefined,
+    ],
+    ["인쇄용", "@media print { p { text-align: center } }", "<p>가</p>", undefined],
+    ["조상이 필요한 선택자", "div p, p:first-child { text-align: center }", "<p>가</p>", undefined],
+    ["다른 속성", "p { text-align-last: center; x-text-align: center }", "<p>가</p>", undefined],
+  ])("%s", async (_, css, body, align) => {
+    expect(await styledDoc(css, body)).toEqual([line(align)]);
+  });
+
+  it("vertical-align 을 첨자로 읽고 각주의 참조 표시에는 남기지 않는다", async () => {
+    const content = await styledDoc(
+      ".up { vertical-align: super } .down { vertical-align: sub }",
+      `<p><span class="up">가</span><span class="down">나</span><span class="up"><a href="#n">1</a></span></p>
+       <aside epub:type="footnote" id="n">다</aside>`,
+    );
+    expect(content[0].content).toEqual([
+      { type: "text", marks: [{ type: "superscript" }], text: "가" },
+      { type: "text", marks: [{ type: "subscript" }], text: "나" },
+      { type: "text", marks: [{ type: "footnote", attrs: { id: "n" } }], text: "1" },
+    ]);
+  });
+
+  it("챕터의 style 요소가 앞에 건 스타일시트를 이긴다", async () => {
+    const style = "<style>.c { text-align: right }</style>";
+    expect(await styledDoc(".c { text-align: center }", '<p class="c">가</p>', style)).toEqual([
+      line("right"),
+    ]);
+  });
+});
+
 describe("챕터 하나의 실패", () => {
   it.each<[BookWarningCode, string, string]>([
     ["chapter-broken", "깨진 XML", "<html><p>비밀원고</html>"],
@@ -755,6 +814,15 @@ describe("buildEpub 이 만든 책", () => {
       attrs: { src: once.book.assets[1]?.id },
     });
     expect(await roundTrip(once.book)).toEqual(once);
+  });
+
+  it("정렬과 첨자가 그대로 돌아온다", async () => {
+    const { book, warnings } = await roundTrip(
+      bookOf({ chapters: [{ title: "1화", doc: doc(...STYLED) }] }),
+    );
+    const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
+    expect(plain(book.chapters[0]?.doc)).toEqual(plain(normalize(doc(...STYLED))));
+    expect(warnings).toEqual([]);
   });
 
   it("제목 없는 챕터는 본문에 제목이 있어도 제목이 없는 채로 돌아온다", async () => {
@@ -985,6 +1053,18 @@ describe("크기를 두 배로 늘리면 제곱으로 느려지는 입력", () =
     [
       "규칙이 많은 스타일시트",
       { files: { "OEBPS/a.css": ".a.b{writing-mode:vertical-rl}".repeat(count / 2) } },
+    ],
+    [
+      "정렬 규칙이 많은 스타일시트",
+      {
+        chapters: {
+          "c1.xhtml": page(
+            '<p class="a b">가</p>'.repeat(count / 100),
+            '<link rel="stylesheet" href="a.css"/>',
+          ),
+        },
+        files: { "OEBPS/a.css": ".a,p.b{text-align:center}".repeat(count / 2) },
+      },
     ],
     ["되풀이한 스파인", { spine: '<itemref idref="c1.xhtml"/>'.repeat(count / 2) }],
     [

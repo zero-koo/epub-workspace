@@ -3,6 +3,7 @@ import { Bold as BaseBold } from "@tiptap/extension-bold";
 import { Italic as BaseItalic } from "@tiptap/extension-italic";
 import { Strike } from "@tiptap/extension-strike";
 import { Underline as BaseUnderline } from "@tiptap/extension-underline";
+import { toggleScript } from "../../formatting/marks.js";
 
 /** `validateShape` 가 받는 스킴. 다른 주소는 붙여 넣을 때 글만 남는다. */
 const LINK = /^(?:https?:|mailto:)/iu;
@@ -61,10 +62,30 @@ const Link = Mark.create({
   renderHTML: ({ HTMLAttributes }) => ["a", { ...HTMLAttributes, rel: "noreferrer" }, 0],
 });
 
+const SCRIPTS = "superscript subscript";
+
+/** 하나를 켜면 다른 하나가 꺼진다. 각주의 참조 표시에는 걸리지 않는다(`Footnote` 의 `excludes`). */
+const script = (name: "superscript" | "subscript", tag: "sup" | "sub", key: string) =>
+  Mark.create({
+    name,
+    excludes: SCRIPTS,
+    parseHTML: () => [
+      { tag: `${tag}:not([data-footnote])` },
+      { style: `vertical-align=${tag === "sup" ? "super" : "sub"}` },
+    ],
+    renderHTML: () => [tag, 0],
+    addKeyboardShortcuts() {
+      return { [key]: () => toggleScript(this.editor, name) };
+    },
+  });
+
+const Superscript = script("superscript", "sup", "Mod-.");
+const Subscript = script("subscript", "sub", "Mod-,");
+
 /** 본문의 각주 참조 표시. */
 const Footnote = Mark.create({
   name: "footnote",
-  excludes: "footnote link",
+  excludes: `footnote link ${SCRIPTS}`,
   inclusive: false,
   addAttributes: () => ({ id: { isRequired: true, rendered: false } }),
   parseHTML: () => [
@@ -77,4 +98,14 @@ const Footnote = Mark.create({
  * 앞의 것이 화면에서 바깥에 온다. 루비가 가장 밖이라야 일부만 굵어도 읽기가 한 번 보인다. 저장할 때는 `normalize` 가
  * 순서를 맞춘다.
  */
-export const marks = [Ruby, Bold, Italic, Underline, Strikethrough, Link, Footnote];
+export const marks = [
+  Ruby,
+  Bold,
+  Italic,
+  Underline,
+  Strikethrough,
+  Link,
+  Footnote,
+  Superscript,
+  Subscript,
+];

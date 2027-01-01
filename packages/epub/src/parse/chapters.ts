@@ -13,8 +13,8 @@ import { resolveHref } from "../href.js";
 import { cleanTitle } from "../nav/toc.js";
 import { type Archive, type ArchiveFile, readText } from "./archive.js";
 import { EpubError } from "./error.js";
+import type { Stylesheets } from "./stylesheets.js";
 import type { BookWarning, BookWarningCode } from "./warnings.js";
-import type { WritingModes } from "./writingMode.js";
 
 /** 스파인의 문서 하나를 읽은 것. */
 export interface SpineDocument {
@@ -32,7 +32,7 @@ const SIZE_ERRORS: ReadonlySet<string> = new Set(["body-too-large", "text-too-lo
 
 export interface BookContext {
   archive: Archive;
-  writingModes: WritingModes;
+  stylesheets: Stylesheets;
   /** 책에 이미지로 담은 파일인가. 아카이브 안 경로를 받는다. */
   hasImage: (path: string) => boolean;
 }
@@ -52,7 +52,7 @@ export function readSpineDocument(file: ArchiveFile, context: BookContext): Spin
   }
   try {
     const html = nodeXmlAdapter.parseXML(source.text);
-    if (context.writingModes.isVertical(html, file.path)) {
+    if (context.stylesheets.isVertical(html, file.path)) {
       throw new EpubError("vertical-writing");
     }
     const { doc, title, warnings } = readChapter(source.text, {
@@ -60,6 +60,7 @@ export function readSpineDocument(file: ArchiveFile, context: BookContext): Spin
       xml: { parseXML: () => html },
       fileName: file.path.split("/").at(-1) ?? "",
       imageSrc: (address) => imagePath(address, file, context),
+      styleOf: context.stylesheets.textStyles(html, file.path),
     });
     return {
       file,

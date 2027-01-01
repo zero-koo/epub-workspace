@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
+import { ALIGNS, alignmentOf, setAlignment } from "./alignment.js";
 import { emptyParagraph, INSERTS, KINDS, kindOf, setKind } from "./blocks.js";
 import { insertFootnote } from "./footnotes.js";
+import { clearMarks, isMarkOn, toggleScript } from "./marks.js";
 import { hrefFrom, linkTarget, rubyTarget, setLink, setRuby } from "./rubyAndLink.js";
 import { open, paste, pasteText, press, saved, select, type } from "./testEditor.js";
 
@@ -164,6 +166,152 @@ describe("문단 종류", () => {
     editor.commands.selectAll();
     setKind(editor, "heading1");
     expect(saved(editor)).toEqual([heading(1, "가"), image, heading(1, "나")]);
+  });
+});
+
+const aligned = (align: string, node: object) => ({
+  ...node,
+  attrs: { ...("attrs" in node ? (node.attrs as object) : {}), align },
+});
+
+describe("정렬", () => {
+  it.each(ALIGNS)("문단과 제목을 한 번에 「$label」로 맞추고 한 번에 되돌린다", ({ value }) => {
+    const before = [aligned("right", heading(1, "가")), paragraph(text("나"))];
+    const editor = open(...before);
+    editor.commands.selectAll();
+    expect(alignmentOf(editor.state)).toBe("mixed");
+    setAlignment(editor, value);
+    const plain = [heading(1, "가"), paragraph(text("나"))];
+    expect(saved(editor)).toEqual(
+      value === "auto" ? plain : plain.map((node) => aligned(value, node)),
+    );
+    expect(alignmentOf(editor.state)).toBe(value);
+    expect(editor.state.selection.empty).toBe(false);
+    editor.commands.undo();
+    expect(saved(editor)).toEqual(before);
+  });
+
+  it("목록과 인용 안의 문단도 맞추고 이미지와 각주는 그대로 둔다", () => {
+    const image = { type: "image", attrs: { src: "asset", alt: "" }, content: [text("설명")] };
+    const note = { type: "footnote_block", attrs: { id: "a" }, content: [paragraph(text("각주"))] };
+    const editor = open(
+      bullets(item(paragraph(text("가")))),
+      quote(paragraph(text("나"))),
+      image,
+      note,
+    );
+    editor.commands.selectAll();
+    setAlignment(editor, "center");
+    expect(saved(editor)).toEqual([
+      bullets(item(aligned("center", paragraph(text("가"))))),
+      quote(aligned("center", paragraph(text("나")))),
+      image,
+      note,
+    ]);
+    select(editor, "설명");
+    expect(alignmentOf(editor.state)).toBeNull();
+  });
+
+  it("문단 종류를 바꾸거나 표시를 쳐도 정렬이 남는다", () => {
+    const editor = open(aligned("center", paragraph(text("글"))));
+    select(editor, "글");
+    for (const { value } of [...KINDS, ...KINDS.toReversed()]) {
+      setKind(editor, value);
+      expect(alignmentOf(editor.state)).toBe("center");
+    }
+    const typed = open(aligned("center", paragraph()));
+    type(typed, "## 장");
+    expect(saved(typed)).toEqual([aligned("center", heading(2, "장"))]);
+  });
+});
+
+describe("첨자", () => {
+  const [sup, sub] = [{ type: "superscript" }, { type: "subscript" }];
+
+  it("켜고 끄고, 하나를 켜면 다른 하나가 꺼진다", () => {
+    const editor = open(paragraph(text("x2")));
+    select(editor, "2");
+    toggleScript(editor, "superscript");
+    expect(saved(editor)).toEqual([paragraph(text("x"), text("2", sup))]);
+    toggleScript(editor, "subscript");
+    expect(saved(editor)).toEqual([paragraph(text("x"), text("2", sub))]);
+    toggleScript(editor, "subscript");
+    expect(saved(editor)).toEqual([paragraph(text("x2"))]);
+  });
+
+  it("고른 글이 없어도 이어 칠 글에 걸고 바꾼다", () => {
+    const editor = open(paragraph());
+    toggleScript(editor, "subscript");
+    type(editor, "가");
+    toggleScript(editor, "superscript");
+    type(editor, "나");
+    toggleScript(editor, "superscript");
+    type(editor, "다");
+    expect(saved(editor)).toEqual([paragraph(text("가", sub), text("나", sup), text("다"))]);
+  });
+
+  it("각주의 참조 표시에는 걸리지 않고 각주가 남는다", () => {
+    const reference = text("1", { type: "footnote", attrs: { id: "a" } });
+    const note = { type: "footnote_block", attrs: { id: "a" }, content: [paragraph(text("각주"))] };
+    const editor = open(paragraph(text("가"), reference), note);
+    editor.commands.setTextSelection({ from: 1, to: 3 });
+    toggleScript(editor, "superscript");
+    expect(saved(editor)).toEqual([paragraph(text("가", sup), reference), note]);
+    toggleScript(editor, "superscript");
+    expect(saved(editor)).toEqual([paragraph(text("가"), reference), note]);
+  });
+});
+
+describe("글자 서식 지우기", () => {
+  it("글자의 서식만 지우고 글, 루비, 링크, 각주, 이미지, 정렬, 문단 종류는 남긴다", () => {
+    const keep = [ruby("무림"), link("https://example.com")];
+    const reference = { type: "footnote", attrs: { id: "a" } };
+    const image = {
+      type: "image",
+      attrs: { src: "asset", alt: "" },
+      content: [text("설명", bold)],
+    };
+    const note = {
+      type: "footnote_block",
+      attrs: { id: "a" },
+      content: [paragraph(text("각주", italic))],
+    };
+    const editor = open(
+      aligned("center", {
+        ...heading(1, ""),
+        content: [
+          text("武林", bold, italic, { type: "underline" }, ...keep),
+          text("2", { type: "strikethrough" }, { type: "superscript" }),
+          text("1", bold, reference),
+        ],
+      }),
+      image,
+      bullets(item(paragraph(text("가", { type: "subscript" })))),
+      note,
+    );
+    editor.commands.selectAll();
+    clearMarks(editor);
+    expect(saved(editor)).toEqual([
+      aligned("center", {
+        ...heading(1, ""),
+        content: [text("武林", ...keep), text("2"), text("1", reference)],
+      }),
+      { ...image, content: [text("설명")] },
+      bullets(item(paragraph(text("가")))),
+      { ...note, content: [paragraph(text("각주"))] },
+    ]);
+  });
+
+  it("고른 글에서만 지우고 한 번에 되돌린다", () => {
+    const before = [paragraph(text("무림의 고수", bold, italic))];
+    const editor = open(...before);
+    select(editor, "의 ");
+    clearMarks(editor);
+    expect(saved(editor)).toEqual([
+      paragraph(text("무림", bold, italic), text("의 "), text("고수", bold, italic)),
+    ]);
+    editor.commands.undo();
+    expect(saved(editor)).toEqual(before);
   });
 });
 
@@ -354,6 +502,110 @@ describe("붙여 넣기", () => {
     expect(notify).toHaveBeenLastCalledWith(
       "밖에 있는 이미지 2장은 붙이지 않았습니다. 파일로 넣어 주세요.",
     );
+  });
+
+  it.each([
+    ['<p style="text-align: center">글</p>', "center"],
+    ['<p align="right">글</p>', "right"],
+    ['<div style="text-align: justify"><p>글</p></div>', "justify"],
+    ["<center><p>글</p></center>", "center"],
+    ['<div style="text-align: center"> <b></b>글</div>', "center"],
+    ["<center>글</center>", "center"],
+    ['<h5 align="center">글</h5>', "center"],
+    ['<div align="right"><div>글</div><p>아래</p></div>', "right"],
+    ['<div align="center"><p style="text-align: start">글</p></div>', undefined],
+    ["<p>글</p>", undefined],
+  ])("정렬을 읽는다: %s", (html, align) => {
+    const editor = open(paragraph());
+    paste(editor, `${html}<p>뒤</p>`);
+    const plain = paragraph(text("글"));
+    expect(saved(editor)[0]).toEqual(align === undefined ? plain : aligned(align, plain));
+  });
+
+  it("첨자를 읽고, 이 편집기에서 복사한 정렬과 첨자도 남는다", () => {
+    const editor = open(paragraph());
+    paste(
+      editor,
+      '<p align="center">x<sup>2</sup>H<span style="vertical-align: sub">3</span></p><p>뒤</p>',
+    );
+    const expected = [
+      aligned(
+        "center",
+        paragraph(
+          text("x"),
+          text("2", { type: "superscript" }),
+          text("H"),
+          text("3", { type: "subscript" }),
+        ),
+      ),
+      paragraph(text("뒤")),
+    ];
+    expect(saved(editor)).toEqual(expected);
+    editor.commands.selectAll();
+    const { view } = editor;
+    const html = view.serializeForClipboard(view.state.selection.content()).dom.innerHTML;
+    const other = open(paragraph());
+    paste(other, html);
+    expect(saved(other)).toEqual(expected);
+  });
+
+  it("정렬한 문단 하나를 빈 문단에 붙이면 정렬이 남고, 글 가운데에 붙이면 글만 들어간다", () => {
+    const html = '<p style="text-align: center">가</p>';
+    const empty = open(paragraph());
+    paste(empty, html);
+    type(empty, "나");
+    expect(saved(empty)).toEqual([aligned("center", paragraph(text("가나")))]);
+    const middle = open(paragraph(text("앞뒤")));
+    middle.commands.setTextSelection(2);
+    paste(middle, html);
+    expect(saved(middle)).toEqual([paragraph(text("앞가뒤"))]);
+  });
+
+  it("인용과 목록에 바로 적힌 글의 정렬을 읽고, 줄바꿈으로 문단을 나누지 않는다", () => {
+    const editor = open(paragraph());
+    paste(
+      editor,
+      '<p>앞</p><blockquote style="text-align: right">가<br>나</blockquote><ul><li style="text-align: center">다<ul><li>라</li></ul></li></ul>',
+    );
+    expect(saved(editor)).toEqual([
+      paragraph(text("앞")),
+      {
+        type: "blockquote",
+        content: [aligned("right", paragraph(text("가"), { type: "hard_break" }, text("나")))],
+      },
+      bullets(
+        item(
+          aligned("center", paragraph(text("다"))),
+          bullets(item(aligned("center", paragraph(text("라"))))),
+        ),
+      ),
+    ]);
+  });
+
+  it("커서가 빈 문단에 있어도 정렬한 글을 놓은 자리에 넣는다", () => {
+    const editor = open(paragraph(), paragraph(text("앞뒤")));
+    editor.commands.setTextSelection(1);
+    editor.view.posAtCoords = () => ({ pos: 4, inside: 0, affinity: 1 });
+    const html = '<p style="text-align: center">가</p>';
+    const event = new Event("drop", { bubbles: true, cancelable: true });
+    const getData = (kind: string) => (kind === "text/html" ? html : "");
+    editor.view.dom.dispatchEvent(
+      Object.assign(event, { clientX: 0, clientY: 0, dataTransfer: { getData, files: [] } }),
+    );
+    expect(saved(editor)).toEqual([paragraph(), paragraph(text("앞가뒤"))]);
+  });
+
+  it("위첨자와 아래첨자를 함께 고르면 어느 쪽도 켜지지 않은 것이다", () => {
+    const up = text("가", { type: "superscript" });
+    const down = text("나", { type: "subscript" });
+    const editor = open(paragraph(up, down));
+    select(editor, "가나");
+    expect(["superscript", "subscript"].map((name) => isMarkOn(editor, name))).toEqual([
+      false,
+      false,
+    ]);
+    select(editor, "가");
+    expect(isMarkOn(editor, "superscript")).toBe(true);
   });
 
   it("읽기가 같은 루비가 맞붙어 있으면 읽기도 잇는다", () => {

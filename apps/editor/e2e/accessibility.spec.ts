@@ -345,6 +345,16 @@ const WINDOWS: Record<string, Surface[]> = {
       shown: (page) => page.getByRole("menuitemradio", { name: "본문" }),
     },
     {
+      name: "정렬 메뉴",
+      open: async (page) => {
+        await selectText(page);
+        await page.keyboard.press("Alt+F10");
+        await page.keyboard.press("ArrowRight");
+        await page.keyboard.press("Enter");
+      },
+      shown: (page) => page.getByRole("menuitemradio", { name: "가운데" }),
+    },
+    {
       name: "루비 칸",
       open: async (page) => {
         await selectText(page);

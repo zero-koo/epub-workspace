@@ -3,6 +3,7 @@ import type { ChapterDoc } from "@epub/chapter";
 import type { Editor } from "@tiptap/core";
 import { array, assert, constantFrom, nat, property, record } from "fast-check";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { writeBody } from "../writing/body.js";
 import { createImageUrls } from "../writing/imageUrls.js";
 import { createManuscriptEditor, replaceDoc } from "../writing/manuscriptEditor.js";
 import { clearSearch, foundOf, MAX_MARKS, searchFor, showCurrent, stepTo } from "./extensions.js";
@@ -69,7 +70,7 @@ it("여러 마크에 걸친 말을 찾고, 저장되는 문서는 바뀌지 않�
   expect(texts()).toEqual(["봄밤에 만난 사"]);
   expect(shown("bg-found-current")).toBe("봄밤에 만난 사");
   expect(editor.state.doc).toBe(before);
-  expect(editor.getJSON()).toEqual(doc);
+  expect(JSON.parse(writeBody(editor))).toEqual(doc);
   // 자동 저장은 이것을 듣는다.
   expect(onUpdate).not.toHaveBeenCalled();
 });

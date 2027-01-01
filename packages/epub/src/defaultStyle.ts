@@ -37,6 +37,28 @@ ul, ol {
   padding-left: 2em;
 }
 
+sub, sup {
+  line-height: 0;
+}
+
+.align-left {
+  text-align: left;
+}
+
+.align-center {
+  text-align: center;
+  text-indent: 0;
+}
+
+.align-right {
+  text-align: right;
+  text-indent: 0;
+}
+
+.align-justify {
+  text-align: justify;
+}
+
 li > p, figcaption, aside p {
   text-indent: 0;
 }
