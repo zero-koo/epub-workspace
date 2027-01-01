@@ -13,6 +13,7 @@ export const PUBLIC_ERROR_CODES = [
   "field-too-long",
   "too-many-items",
   "chapter-moved",
+  "toc-full",
   "memo-too-long",
   "invalid-cover",
   "too-many-images",

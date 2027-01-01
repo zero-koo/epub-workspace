@@ -48,16 +48,21 @@ export const importWarningValidator = v.object({
   location: v.optional(v.string()),
 });
 
-/** 목차 항목 하나. `depth` 는 맨 위가 0 이고, 바로 앞 항목보다 한 단계까지만 깊어진다. */
+/**
+ * 목차 항목 하나. `depth` 는 맨 위가 0 이고, 바로 앞 항목보다 한 단계까지만 깊어진다.
+ *
+ * 맨 위의 묶음은 부이고 `partId` 로 가리킨다. 가져온 뒤 고치지 않은 목차에는 없다(`lib/toc.ts`).
+ */
 export const tocEntryValidator = v.union(
   v.object({
     depth: v.number(),
+    partId: v.optional(v.string()),
     chapterId: v.id("chapters"),
     // 없으면 챕터 제목이다. 챕터 이름을 바꾸면 따라간다.
     title: v.optional(v.string()),
   }),
   // 하위 항목을 묶기만 하는 제목.
-  v.object({ depth: v.number(), title: v.string() }),
+  v.object({ depth: v.number(), partId: v.optional(v.string()), title: v.string() }),
 );
 
 export const exportOptionsValidator = v.object({
@@ -83,7 +88,7 @@ export const exportPartValidator = v.union(
       v.object({ assetId: v.id("assets"), fileId: v.id("files"), contentType: v.string() }),
     ),
   }),
-  // 가져온 목차가 있는 책에만 있다.
+  // 저장한 목차가 있는 책에만 있다.
   v.object({ kind: v.literal("toc"), entries: v.array(tocEntryValidator) }),
   v.object({
     kind: v.literal("chapters"),
@@ -135,7 +140,7 @@ export default defineSchema({
     isDraft: v.boolean(),
   }).index("by_project_and_position", ["projectId", "position"]),
 
-  // 가져온 책의 목차. 없으면 챕터 제목으로 만든다. 영구 삭제 말고 다루는 곳은 lib/toc.ts 하나다.
+  // 가져온 책이나 부가 있는 책의 목차. 없으면 챕터 제목으로 만든다. 영구 삭제 말고 다루는 곳은 lib/toc.ts 하나다.
   tocs: defineTable({
     projectId: v.id("projects"),
     entries: v.array(tocEntryValidator),
