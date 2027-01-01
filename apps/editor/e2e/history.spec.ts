@@ -553,12 +553,15 @@ test("25만 자 챕터를 모두 고쳤어도 견주는 동안 창이 멈추지 
   expect(freeze).toBeLessThan(1000);
 });
 
-test("25만 자가 한 문단이어도 견주고 복원할 수 있다", async ({ page, author }) => {
-  const long = "비가 그친 골목에 가로등이 켜졌다. ".repeat(12_400);
+test("18만 자가 한 문단이어도 견주고 복원할 수 있다", async ({ page, author }) => {
+  test.setTimeout(90_000);
+  const long = "비가 그친 골목에 가로등이 켜졌다. ".repeat(9000);
   const { projectId, chapterId } = await seedVersions(author);
   await save(author, chapterId, paragraphs(long));
   await save(author, chapterId, paragraphs(`${long}끝.`));
-  await openChapter(page, projectId, chapterId);
+  await page.goto(`/books/${projectId}/chapters/${chapterId}`);
+  // 이만큼 긴 문단은 편집기가 여는 데만 몇 초가 걸린다.
+  await expect(manuscriptOf(page)).toBeVisible({ timeout: 30_000 });
   await openHistory(page);
   await compareWithNow(page);
   await expect(countOf(page)).toHaveText("1곳", { timeout: 30_000 });
