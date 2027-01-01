@@ -31,7 +31,7 @@ export interface WritingFrameProps {
   chapters: ReactNode;
   manuscript: ReactNode;
   preview: ReactNode;
-  /** 찾기와 통계. 닫혀 있으면 아무것도 그리지 않는다. */
+  /** 찾기, 상용구, 통계. 닫혀 있으면 아무것도 그리지 않는다. */
   sidePanels: ReactNode;
   /** 내보내는 동안 위 막대에 붙는 점. */
   exportingMark?: ReactNode;

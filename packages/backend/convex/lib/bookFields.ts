@@ -1,5 +1,5 @@
 /**
- * 프로젝트와 챕터에 적는 글자의 상한(docs/REQUIREMENTS.md §7.2). 문서가 가장 커도 프로젝트 200개와 챕터 8 192개의 목록이
+ * 프로젝트와 챕터와 상용구에 적는 글자의 상한(docs/REQUIREMENTS.md §7.2). 문서가 가장 커도 프로젝트 200개와 챕터 8 192개의 목록이
  * 한 트랜잭션의 읽기 한도(16 MiB)에 든다. 늘리려면 그 셈을 다시 한다(docs/ARCHITECTURE.md §5.1).
  */
 
@@ -43,6 +43,7 @@ const languageTag = text("language", 35);
 const contributorName = text("contributors.name", 120);
 const contributorRole = text("contributors.role", 50);
 const chapterTitle = text("title", 300);
+const clipName = text("clip.name", 50);
 
 /** 메타데이터에 필드를 더하고 여기서 빠뜨리면 타입 검사가 막는다. */
 const rules: { [Field in keyof BookFields]: Rule<BookFields[Field]> } = {
@@ -108,4 +109,5 @@ function fitField<Field extends keyof BookFields>(
 }
 
 export const checkChapterTitle = (title: string): void => chapterTitle.check(title);
+export const checkClipName = (name: string): void => clipName.check(name);
 export const fitChapterTitle = (title: string): string => chapterTitle.fit(title);
