@@ -29,10 +29,16 @@ export function colorOfImage(image: HTMLImageElement): BookColor | null {
 /** 주소를 받는 시간까지 함께 센다. */
 export async function colorOfUrl(getUrl: () => Promise<string>): Promise<BookColor | null> {
   const read = async () => {
+    const url = await getUrl();
     const image = new Image();
     image.crossOrigin = "anonymous";
-    image.src = await getUrl();
-    await image.decode();
+    // `decode()` 는 쓰지 않는다. 리눅스의 WebKit 에서 머리말만 있는 그림을 만나면 끝나지 않는다.
+    const loaded = new Promise((open, fail) => {
+      image.addEventListener("load", open);
+      image.addEventListener("error", fail);
+    });
+    image.src = url;
+    await loaded;
     return colorOfImage(image);
   };
   const { promise: gaveUp, resolve } = Promise.withResolvers<null>();

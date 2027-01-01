@@ -98,16 +98,15 @@ export function useCoverUpload(
     }
     const label = "표지를 올리는 중";
     const send = async () => {
-      const [answer, coverColor] = await Promise.all([
-        register(convex, projectId, file, (ratio) =>
-          setStep({ kind: "working", label, ratio: ratio < 1 ? ratio : null }),
-        ),
-        colorOfFile(file),
-      ]);
+      const reading = colorOfFile(file);
+      const answer = await register(convex, projectId, file, (ratio) =>
+        setStep({ kind: "working", label, ratio: ratio < 1 ? ratio : null }),
+      );
       if ("error" in answer) {
         return answer.error;
       }
       // 색과 함께 저장해야 바꾼 표지의 색이 늦게 따라오지 않는다.
+      const coverColor = await reading;
       await convex.mutation(api.projects.save, {
         ...{ projectId, coverAssetId: answer.assetId },
         ...(coverColor !== null && { coverColor }),
