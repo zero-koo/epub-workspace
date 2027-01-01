@@ -1,5 +1,6 @@
 import { X } from "lucide-react";
 import { type ReactNode, useId, useLayoutEffect, useRef } from "react";
+import { flushSync } from "react-dom";
 import type { PanelProps } from "../../contracts.js";
 import { formatCount } from "../../lib/format.js";
 import { isComposing } from "../../lib/shortcuts.js";
@@ -107,10 +108,19 @@ export function Group({ title, aside, children }: GroupProps) {
 
 /** 긴 목록의 나머지를 잇는 버튼. 남은 것이 없으면 없다. */
 export function More({ left, unit, onMore }: { left: number; unit: string; onMore: () => void }) {
+  const placeRef = useRef<HTMLDivElement>(null);
+  /** 버튼이 사라져도 초점을 잃지 않게, 버튼이 있던 자리에 새로 나온 줄로 옮긴다. */
+  const showMore = () => {
+    const section = placeRef.current?.closest("section");
+    const controls = () => [...(section?.querySelectorAll<HTMLElement>("a[href], button") ?? [])];
+    const index = controls().findIndex((control) => placeRef.current?.contains(control));
+    flushSync(onMore);
+    controls()[index]?.focus();
+  };
   return (
     left > 0 && (
-      <div>
-        <Button onClick={onMore}>{`더 보기 · ${formatCount(left)}${unit} 남음`}</Button>
+      <div ref={placeRef}>
+        <Button onClick={showMore}>{`더 보기 · ${formatCount(left)}${unit} 남음`}</Button>
       </div>
     )
   );

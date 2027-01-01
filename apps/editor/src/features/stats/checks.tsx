@@ -122,7 +122,7 @@ function Check<Item>({ label, unit, items, row }: CheckProps<Item>) {
 
 function Warning({ isOpen = false, children }: { isOpen?: boolean; children: ReactNode }) {
   return (
-    <span className="flex items-center gap-0.5 font-semibold text-warning">
+    <span className="flex items-center gap-1 font-semibold text-warning">
       {children}
       <ChevronRight aria-hidden={true} className={isOpen ? "rotate-90" : ""} size={14} />
     </span>

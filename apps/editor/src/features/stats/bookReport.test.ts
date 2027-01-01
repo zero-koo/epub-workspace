@@ -16,13 +16,14 @@ interface Written {
 }
 
 /** 저장된 챕터를 읽어 센다. 챕터의 id 는 순서다. */
-const reportOn = (chapters: Written[]) =>
+const reportOn = (chapters: Written[], parts: Record<number, string> = {}) =>
   bookReportOf(
     chapters.map(({ title = "", doc = textDoc("글") }, index) => {
       const body = { doc: JSON.stringify(doc), docSchemaVersion: 1, version: 1 };
       const chapter = { _id: `${index}` as Id<"chapters">, title, isDraft: false };
       return { chapter, body, result: read(body) };
     }),
+    new Map(Object.entries(parts).map(([index, part]) => [index as Id<"chapters">, part])),
   );
 
 const textDoc = (text: string): ChapterDoc => ({
@@ -98,4 +99,10 @@ it("목차에서 같아 보이는 제목을 모은다. 비운 제목끼리도 �
   const { sameTitle } = reportOn(titles.map((title) => ({ title })));
   expect(sameTitle.map(({ nth }) => nth)).toEqual([1, 3, 2, 5, 4, 6]);
   expect(reportOn([{ title: "" }, { title: "가을" }]).sameTitle).toEqual([]);
+});
+
+it("다른 부에 있는 같은 제목은 겹친 것이 아니다", () => {
+  const titles = ["1장", "2장", "1장", "1장", "1장"].map((title) => ({ title }));
+  const { sameTitle } = reportOn(titles, { 0: "1부", 1: "1부", 2: "2부", 3: "2부" });
+  expect(sameTitle.map(({ nth }) => nth)).toEqual([3, 4]);
 });

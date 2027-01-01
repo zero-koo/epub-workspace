@@ -55,7 +55,7 @@ export function useBookSearch({ query, ...options }: BookSearchOptions): BookSea
           },
     [query],
   );
-  const { chapters, ...progress } = useBookScan({ ...options, read });
+  const { chapters, ...progress } = useBookScan({ ...options, read, readName: query });
   return {
     ...progress,
     found: chapters.flatMap(({ chapter: { _id: chapterId, title }, result: places, body }) =>

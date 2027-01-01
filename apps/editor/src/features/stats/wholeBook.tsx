@@ -2,6 +2,7 @@
 
 import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
+import { arrange, isPart, type Outline } from "@epub/backend/convex/lib/outline.js";
 import { useNavigate } from "@tanstack/react-router";
 import type { Editor } from "@tiptap/core";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
@@ -17,6 +18,7 @@ import { Bars } from "./bars.js";
 import {
   type BookReport,
   bookReportOf,
+  type Chapter,
   chapterReportOf,
   type UndescribedImage,
 } from "./bookReport.js";
@@ -30,6 +32,7 @@ const WORDS = {
   skipped: "빼고 셌습니다",
 };
 
+const NO_PARTS: Outline = [];
 const readReport = oncePerBody(chapterReportOf);
 
 export interface WholeBookProps {
@@ -51,16 +54,22 @@ export function WholeBook({ book, bodies }: WholeBookProps) {
         : { chapterId: openId, result: openReport },
     [openId, openReport],
   );
-  const { chapters: scanned, ...progress } = useBookScan({
+  const partOf = usePartOf(projectId, chapters);
+  const {
+    chapters: scanned,
+    isFresh,
+    ...progress
+  } = useBookScan({
     ...{ store: bodies, book, chapters, open },
-    read: readReport,
+    ...{ read: readReport, readName: "report" },
     isOn: true,
   });
+  const isCounted = progress.isDone && isFresh && !progress.hasFailed;
   const report = useMemo(
-    () => (progress.isDone ? bookReportOf(scanned) : null),
-    [progress.isDone, scanned],
+    () => (isCounted && partOf !== null ? bookReportOf(scanned, partOf) : null),
+    [isCounted, scanned, partOf],
   );
-  // 챕터를 옮기면 잠깐 다시 센다. 그동안 비우면 누른 줄과 함께 초점이 사라진다.
+  // 챕터를 옮기면 그 글이 저장되고 다시 올 때까지 옛 글이 섞인다. 그동안 비우면 누른 줄과 함께 초점이 사라진다.
   const [kept, setKept] = useState<BookReport | null>(null);
   if (report !== null && report !== kept) {
     setKept(report);
@@ -70,7 +79,14 @@ export function WholeBook({ book, bodies }: WholeBookProps) {
 
   return (
     <>
-      <ScanStatus scan={progress} words={WORDS} />
+      <ScanStatus
+        scan={{
+          ...progress,
+          isDone: shown !== null && !progress.hasFailed,
+          unreadable: shown?.unreadable ?? progress.unreadable,
+        }}
+        words={WORDS}
+      />
       {shown !== null && (
         <>
           <Totals report={shown} />
@@ -102,6 +118,26 @@ export function WholeBook({ book, bodies }: WholeBookProps) {
       )}
     </>
   );
+}
+
+/** 챕터가 든 부. 아직 모르면 `null` 이고, 받지 못하면 부가 없는 책으로 본다. */
+function usePartOf(
+  projectId: Id<"projects">,
+  chapters: readonly Chapter[] | undefined,
+): ReadonlyMap<Id<"chapters">, string> | null {
+  const { value, error } = useLiveQuery(api.parts.list, { projectId });
+  const listed = value ?? (error === null ? null : NO_PARTS);
+  return useMemo(() => {
+    if (listed === null || chapters === undefined) {
+      return null;
+    }
+    const order = chapters.map(({ _id }) => _id);
+    return new Map(
+      arrange(order, listed)
+        .filter(isPart)
+        .flatMap(({ partId, chapterIds }) => chapterIds.map((id) => [id, partId] as const)),
+    );
+  }, [listed, chapters]);
 }
 
 function Totals({ report }: { report: BookReport }) {

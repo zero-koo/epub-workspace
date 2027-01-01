@@ -55,20 +55,25 @@ export interface BookReport {
   characters: number;
   charactersWithoutSpaces: number;
   images: number;
+  /** 읽을 수 없어 빼고 센 챕터의 수. */
+  unreadable: number;
   chapters: readonly ReportedChapter[];
   /** 가장 긴 챕터의 글자 수. */
   longest: number;
   /** 글도 이미지도 없는 챕터. */
   empty: readonly ReportedChapter[];
   undescribed: readonly UndescribedImage[];
-  /** 제목이 같은 챕터. 같은 것끼리 붙어 있다. */
+  /** 한 부에서, 또는 부 밖에서 제목이 같은 챕터. 같은 것끼리 붙어 있다. */
   sameTitle: readonly ReportedChapter[];
 }
 
-/** `scanned` 는 책의 모든 챕터다. */
+/** `scanned` 는 책의 모든 챕터이고, `partOf` 는 챕터가 든 부의 id 다. */
 export function bookReportOf(
   scanned: readonly ScannedChapter<Chapter, ChapterReport>[],
+  partOf: ReadonlyMap<Chapter["_id"], string>,
 ): BookReport {
+  const placeInToc = ({ _id, title }: Chapter) =>
+    JSON.stringify([partOf.get(_id) ?? null, plainTitle(title)]);
   const sum = (key: "characters" | "charactersWithoutSpaces" | "images") =>
     scanned.reduce((total, { result }) => total + (result?.counts[key] ?? 0), 0);
   const chapters = scanned.map(({ chapter, result }, index) => ({
@@ -79,13 +84,14 @@ export function bookReportOf(
     characters: sum("characters"),
     charactersWithoutSpaces: sum("charactersWithoutSpaces"),
     images: sum("images"),
+    unreadable: scanned.filter(({ result }) => result === null).length,
     chapters,
     longest: chapters.reduce((longest, { characters }) => Math.max(longest, characters ?? 0), 0),
     empty: chapters.filter((_, index) => isEmpty(scanned[index]?.result ?? null)),
     undescribed: scanned.flatMap(({ chapter, result }) =>
       (result?.undescribed ?? []).map((nth) => ({ chapter, nth })),
     ),
-    sameTitle: [...Map.groupBy(chapters, ({ chapter }) => plainTitle(chapter.title)).values()]
+    sameTitle: [...Map.groupBy(chapters, ({ chapter }) => placeInToc(chapter)).values()]
       .filter((same) => same.length > 1)
       .flat(),
   };

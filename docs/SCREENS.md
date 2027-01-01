@@ -584,18 +584,19 @@ WCAG 2.1 AA 는 보통 글에 4.5, 입력 칸과 초점 같은 요소에 3 을 �
 |---|---|---|
 | 빈 챕터 | 글도 이미지도 없는 챕터. 빈칸, 빈 문단, 장면 전환뿐이어도 비었다. 읽는 사람에게는 빈 쪽이다 | 챕터를 연다 |
 | 설명이 없는 이미지 | 이미지 설명이 비었거나 빈칸뿐인 본문 이미지. 장식이라고 표시하는 기능이 없어 모두 센다 | 챕터를 열고 그 이미지를 고른다. 초점이 원고로 가고 설명을 적는 메뉴가 뜬다 |
-| 같은 제목의 챕터 | 목차에서 같아 보이는 제목. NFC 로 맞추고 앞뒤와 이어진 빈칸을 무시한다. 비운 제목끼리도 같다. 목차에 모두 「제목 없음」으로 나온다. 수는 겹친 챕터를 모두 센 것이고, 줄에 몇 번째 챕터인지 적는다 | 챕터를 연다 |
+| 같은 제목의 챕터 | 같은 부 안에서, 또는 부 밖에서 목차에 같아 보이는 제목. 「1부」와 「2부」에 「1장」이 하나씩 있는 것은 겹친 것이 아니다. NFC 로 맞추고 앞뒤와 이어진 빈칸을 무시한다. 비운 제목끼리도 같다. 목차에 모두 「제목 없음」으로 나온다. 수는 겹친 챕터를 모두 센 것이고, 줄에 몇 번째 챕터인지 적는다 | 챕터를 연다 |
 | 표지 | 표지가 없으면 「없음」이 버튼이다. 있으면 「있음」이다 | 책 정보(§13.1)를 연다 |
 
 | 상태 | 화면 |
 |---|---|
-| 세는 중 | 200ms 가 지나면 「챕터 340 / 1,000까지 세는 중」과 막대. 다 세기 전의 합은 틀린 수라 보이지 않는다. 한 번 다 센 뒤에 다시 세는 동안에는 앞의 수를 둔다 |
+| 세는 중 | 200ms 가 지나면 「챕터 340 / 1,000까지 세는 중」과 막대. 다 세기 전의 합은 틀린 수라 보이지 않는다. 한 번 다 센 뒤에 다시 세는 동안에는 앞의 수를 둔다. 고친 챕터를 떠나면 그 글이 저장되고 다시 읽힐 때까지가 그렇다 |
 | 읽을 수 없는 챕터가 있음 | 「2개 챕터는 이 화면에서 읽을 수 없어 빼고 셌습니다.」 막대의 수 자리에 「—」. 챕터 수에는 들어간다 |
-| 실패 | 「책 전체의 글을 불러오지 못했습니다. 쓴 글은 그대로 있습니다.」 「다시 시도」 |
+| 실패 | 「책 전체의 글을 불러오지 못했습니다. 쓴 글은 그대로 있습니다.」 「다시 시도」. 앞에 센 수가 있으면 아래에 둔다 |
+| 저장하지 못한 채 떠난 챕터 | 충돌하거나 거절된 글은 작가가 답하기 전에는 저장되지 않는다. 서버에 있는 글로 센다 |
 
-**부르는 것.** `bookText.read`, `chapters.list`, `projects.get`(모두 책 전체를 볼 때).
+책 전체의 통계는 `bookText.read`, `chapters.list`, `parts.list`, `projects.get` 을 부른다.
 
-**부르는 것.** `projects.get`, `chapters.list`, `chapters.getBody`(열 때 한 번), `chapters.currentVersion`(구독), `chapters.save`, `chapters.saveManual`, `chapters.rename`, `chapters.create`, `chapters.setDraft`, `chapterOps.split`, `assets.requestUploads`, `assets.register`, `assets.getUrls`, `projects.colorCover`(표지의 색이 아직 없을 때).
+**집필 화면이 부르는 것.** `projects.get`, `chapters.list`, `chapters.getBody`(열 때 한 번), `chapters.currentVersion`(구독), `chapters.save`, `chapters.saveManual`, `chapters.rename`, `chapters.create`, `chapters.setDraft`, `chapterOps.split`, `assets.requestUploads`, `assets.register`, `assets.getUrls`, `projects.colorCover`(표지의 색이 아직 없을 때).
 
 ---
 

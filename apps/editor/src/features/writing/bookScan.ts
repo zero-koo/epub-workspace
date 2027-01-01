@@ -4,7 +4,7 @@ import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import { getSchema } from "@tiptap/core";
 import type { Node, Schema } from "@tiptap/pm/model";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { BookSession } from "../../contracts.js";
+import type { BookSession, SaveStatus } from "../../contracts.js";
 import { readBody, type StoredBody } from "./body.js";
 import type { BookBodies } from "./bookBodies.js";
 import { writingExtensions } from "./extensions/index.js";
@@ -47,7 +47,7 @@ export function oncePerBody<Result>(read: (doc: Node) => Result): ReadBody<Resul
 type Results<Result> = ReadonlyMap<StoredBody, Result | null>;
 
 interface Done<Result> {
-  read: ReadBody<Result> | null;
+  readName: string;
   results: Results<Result>;
 }
 
@@ -57,12 +57,13 @@ const NONE: Results<never> = new Map();
 function useResults<Result>(
   bodies: readonly StoredBody[],
   read: ReadBody<Result> | null,
+  readName: string,
 ): Results<Result> {
-  const [done, setDone] = useState<Done<Result>>({ read: null, results: NONE });
+  const [done, setDone] = useState<Done<Result>>({ readName: "", results: NONE });
   const latest = useRef(done);
 
   useEffect(() => {
-    const known = latest.current.read === read ? latest.current.results : NONE;
+    const known = latest.current.readName === readName ? latest.current.results : NONE;
     const missing = read === null ? [] : bodies.filter((body) => !known.has(body));
     if (read === null || missing.length === 0) {
       return;
@@ -77,7 +78,7 @@ function useResults<Result>(
         results.set(body, read(body));
         at += 1;
       }
-      latest.current = { read, results: new Map(results) };
+      latest.current = { readName, results: new Map(results) };
       setDone(latest.current);
       if (at < missing.length) {
         timer = setTimeout(readOn, 0, at);
@@ -85,9 +86,9 @@ function useResults<Result>(
     };
     timer = setTimeout(readOn, 0, 0);
     return () => clearTimeout(timer);
-  }, [bodies, read]);
+  }, [bodies, read, readName]);
 
-  return done.read === read ? done.results : NONE;
+  return done.readName === readName ? done.results : NONE;
 }
 
 function entryOf<Result>(
@@ -121,6 +122,8 @@ export interface ScanProgress {
 export interface BookScan<Chapter, Result> extends ScanProgress {
   /** 셈한 챕터. 책의 순서대로다. */
   chapters: readonly ScannedChapter<Chapter, Result>[];
+  /** 옮겨 온 챕터의 저장과 새로 읽기가 끝났다. 아니면 셈한 것에 옛 글이 섞여 있을 수 있다. */
+  isFresh: boolean;
 }
 
 /** 편집기에 열려 있는 챕터. 저장하기 전의 글을 셈한 것이다. */
@@ -139,8 +142,10 @@ interface BookScanOptions<Chapter, Result> {
   /** 아직 받지 못했으면 `undefined` 다. */
   chapters: readonly Chapter[] | undefined;
   open: OpenResult<Result> | null;
-  /** 셈하는 법이 달라질 때만 새 함수여야 한다. `null` 이면 책을 읽어만 둔다. */
+  /** `null` 이면 책을 읽어만 둔다. */
   read: ReadBody<Result> | null;
+  /** 이것이 같으면 셈하는 법도 같다. 이미 셈한 것을 다시 쓴다. */
+  readName: string;
   /** 꺼져 있으면 책을 읽지도 셈하지도 않는다. */
   isOn: boolean;
 }
@@ -151,6 +156,7 @@ export function useBookScan<Chapter extends { _id: ChapterId }, Result>({
   chapters,
   open,
   read,
+  readName,
   isOn,
 }: BookScanOptions<Chapter, Result>): BookScan<Chapter, Result> {
   const { bodies, isComplete, hasFailed } = useSyncExternalStore(store.subscribe, store.current);
@@ -162,8 +168,8 @@ export function useBookScan<Chapter extends { _id: ChapterId }, Result>({
         : NO_BODIES,
     [isOn, chapters, openId, bodies],
   );
-  const results = useResults(closed, read);
-  useFreshBodies({ store, book, chapters, openId, read, isOn });
+  const results = useResults(closed, read, readName);
+  const isFresh = useFreshBodies({ store, book, chapters, openId, readName, isOn });
 
   const scanned = useMemo(
     () =>
@@ -182,38 +188,58 @@ export function useBookScan<Chapter extends { _id: ChapterId }, Result>({
     chapters: scanned,
     scanned: scanned.length,
     unreadable: scanned.filter(({ result }) => result === null).length,
-    ...{ total, hasFailed },
+    ...{ total, hasFailed, isFresh },
     isDone: chapters !== undefined && isComplete && scanned.length === total,
     retry: () => void store.refresh(),
   };
 }
 
-/** 다른 곳에서 저장한 글까지 보게, 셈하는 법이 달라질 때마다 바뀐 챕터를 받는다. 바뀐 것이 없으면 빈 답 하나다. */
+/** 저장이 끝나기를 기다리는 상태. 나머지는 작가가 답하기 전에는 저장되지 않는다. */
+const SAVING: ReadonlySet<SaveStatus["kind"]> = new Set(["saving", "offline", "retrying"]);
+
+/**
+ * 다른 곳에서 저장한 글까지 보게, 셈하는 법이 달라질 때마다 바뀐 챕터를 받는다. 바뀐 것이 없으면 빈 답 하나다. 다 받았는지를
+ * 준다.
+ */
 function useFreshBodies<Chapter, Result>({
   store,
   book,
   chapters,
   openId,
-  read,
+  readName,
   isOn,
-}: Omit<BookScanOptions<Chapter, Result>, "open"> & { openId: ChapterId | undefined }): void {
-  const [settled, setSettled] = useState({ read });
+}: Omit<BookScanOptions<Chapter, Result>, "open" | "read"> & {
+  openId: ChapterId | undefined;
+}): boolean {
+  const [settled, setSettled] = useState(readName);
   useEffect(() => {
-    const timer = setTimeout(
-      () => setSettled((now) => (now.read === read ? now : { read })),
-      SETTLED_AFTER,
-    );
+    const timer = setTimeout(() => setSettled(readName), SETTLED_AFTER);
     return () => clearTimeout(timer);
-  }, [read]);
+  }, [readName]);
+  const left = [...book.statuses].filter(([chapterId]) => chapterId !== openId);
   /** 옮겨 온 챕터의 저장이 끝나면 그 글을 받는다. */
-  const unsaved = [...book.statuses]
-    .filter(([chapterId, { kind }]) => chapterId !== openId && kind !== "saved")
+  const unsaved = left
+    .filter(([, { kind }]) => kind !== "saved")
     .map(([chapterId]) => chapterId)
     .join(" ");
   // biome-ignore lint/correctness/useExhaustiveDependencies: 이 가운데 하나가 바뀌면 다시 받는다
+  const wanted = useMemo(() => ({}), [store, isOn, settled, chapters, openId, unsaved]);
+  const [received, setReceived] = useState<object | null>(null);
   useEffect(() => {
-    if (isOn) {
-      void store.refresh();
+    if (!isOn) {
+      return;
     }
-  }, [store, isOn, settled, chapters, openId, unsaved]);
+    let isLatest = true;
+    const receive = async () => {
+      await store.refresh();
+      if (isLatest) {
+        setReceived(wanted);
+      }
+    };
+    void receive();
+    return () => {
+      isLatest = false;
+    };
+  }, [store, isOn, wanted]);
+  return received === wanted && !left.some(([, { kind }]) => SAVING.has(kind));
 }

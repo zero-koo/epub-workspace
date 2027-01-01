@@ -1,4 +1,4 @@
-/** 책 전체의 본문을 다루는 일. 찾아 바꾸기가 쓴다(docs/ARCHITECTURE.md §9.7). */
+/** 책 전체의 본문을 다루는 일. 찾아 바꾸기와 통계가 쓴다(docs/ARCHITECTURE.md §9.7). */
 
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel.js";
