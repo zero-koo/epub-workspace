@@ -10,7 +10,7 @@ import { FIXTURES, toEpub } from "../../../fixtures/src/synthetic.js";
 import type { Author } from "./support/authors.js";
 import { paragraphs, seedBook } from "./support/books.js";
 import { type DroppedFile, dragOver } from "./support/dropFile.js";
-import { expectValid, meaningOf, textInReader } from "./support/epubs.js";
+import { expectValid, linksIn, meaningOf, textInReader } from "./support/epubs.js";
 import { PNG, seedImage } from "./support/images.js";
 import { controlNetwork } from "./support/network.js";
 import { test } from "./support/test.js";
@@ -113,6 +113,91 @@ for (const name of ["real/wikisource-kr-poems.epub", "synthetic/with-images.epub
     );
   });
 }
+
+for (const name of ["heavy-footnotes", "with-images", "multi-chapter-korean"]) {
+  test(`가져온 ${name} 을 나눈 책과 다시 합친 책이 epubcheck 를 통과하고, 합친 책은 원본과 같다`, async ({
+    page,
+    author,
+  }) => {
+    test.setTimeout(FLOW_MS);
+    const source = await read(`synthetic/${name}.epub`);
+    await dropIntoLibrary(page, source);
+    await openOnlyBook(page);
+    const { _id: projectId } = await onlyBook(author);
+    const chapters = async () => await author.convex.query(api.chapters.list, { projectId });
+    const before = await chapters();
+
+    await manuscript(page).focus();
+    // 마지막 문단부터 새 챕터가 된다. 각주와 앞뒤의 이미지가 갈라진다.
+    await manuscript(page).evaluate((element) =>
+      getSelection()?.collapse([...element.querySelectorAll(":scope > p")].at(-1) ?? null, 0),
+    );
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect(page.getByRole("textbox", { name: "챕터 제목" })).toBeFocused();
+    expect(await chapters()).toHaveLength(before.length + 1);
+    const split = await exportBook(page);
+    await expectValid(`split/${name}`, split);
+    const original = await linksIn(source.bytes);
+    const { title } = before[0]!;
+    const added = `${title} (2)`;
+    // 나눈 챕터의 항목 바로 뒤에 새 항목이 있고 나머지는 그대로다.
+    expect(await linksIn(split)).toEqual(
+      original.flatMap((link) => (link[1] === title ? [link, [added, added]] : [link])),
+    );
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
+    await chapterList(page).locator("[aria-current=page]").press("Shift+F10");
+    await page.getByRole("menuitem", { name: "앞 챕터에 합치기" }).press("Enter");
+    await expect.poll(async () => await chapters()).toHaveLength(before.length);
+    await expect(manuscript(page)).toBeFocused();
+    const merged = await exportBook(page);
+    await expectValid(`merged/${name}`, merged);
+    expect(await meaningOf(merged)).toEqual(await meaningOf(source.bytes));
+  });
+}
+
+test("각주의 id 와 번호가 같은 두 챕터를 합친 책이 epubcheck 를 통과한다", async ({
+  page,
+  author,
+}) => {
+  test.setTimeout(FLOW_MS);
+  const noted = (text: string) =>
+    ({
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text },
+            { type: "text", text: "1", marks: [{ type: "footnote", attrs: { id: "n1" } }] },
+          ],
+        },
+        {
+          type: "footnote_block",
+          attrs: { id: "n1" },
+          content: paragraphs(`${text}의 주`).content,
+        },
+      ],
+    }) as ReturnType<typeof paragraphs>;
+  const { projectId, chapterIds } = await seedBook(author, {
+    chapters: [
+      { title: "1화", doc: noted("하나") },
+      { title: "2화", doc: noted("둘") },
+    ],
+  });
+  await page.goto(`/books/${projectId}/chapters/${chapterIds[1]}`);
+  await expect(manuscript(page)).toBeVisible();
+  await chapterList(page).locator("[aria-current=page]").press("Shift+F10");
+  await page.getByRole("menuitem", { name: "앞 챕터에 합치기" }).press("Enter");
+  await expect(chapterList(page).getByRole("link")).toHaveText(["1화"]);
+  await expect(manuscript(page)).toBeFocused();
+  const merged = await exportBook(page);
+  await expectValid("merged/notes", merged);
+  const shown = await textInReader(merged);
+  expect(shown).toContain("하나의 주");
+  expect(shown).toContain("둘의 주");
+});
 
 test("정렬과 첨자가 든 책을 내보내고 다시 가져와도 그대로다", async ({ page, author }) => {
   test.setTimeout(FLOW_MS);

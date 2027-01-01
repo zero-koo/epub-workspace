@@ -3,9 +3,15 @@
 import process from "node:process";
 import { textInCalibre } from "./calibre.js";
 
+interface TocEntry {
+  title: string;
+  chapter?: number;
+  children: TocEntry[];
+}
+
 /** `@epub/epub` 의 `ParsedEpub` 가운데 테스트가 보는 것. */
 interface ParsedEpub {
-  book: { title: string; chapters: { title: string; doc: unknown }[] };
+  book: { title: string; chapters: { title: string; doc: unknown }[]; toc: TocEntry[] };
 }
 
 // 편집기의 의존성이 아니고, 정적으로 부르면 타입 검사가 이 프로젝트의 파일로 센다.
@@ -18,6 +24,16 @@ export async function parse(epub: Uint8Array): Promise<ParsedEpub> {
     "packages/epub/src/index.ts",
   );
   return await parseEpub(epub);
+}
+
+/** 목차의 항목마다 제목과, 가리키는 챕터의 제목. 읽는 순서대로다. */
+export async function linksIn(epub: Uint8Array): Promise<(string | undefined)[][]> {
+  const { chapters, toc } = (await parse(epub)).book;
+  const linksOf = ({ title, chapter, children }: TocEntry): (string | undefined)[][] => [
+    [title, chapter === undefined ? undefined : chapters[chapter]?.title],
+    ...children.flatMap(linksOf),
+  ];
+  return toc.flatMap(linksOf);
 }
 
 /** 뜻이 같은 두 책이면 같은 값이다. 내보내기가 새로 짓는 이름과 순서는 견주지 않는다(`fixtures/src/comparable.ts`). */

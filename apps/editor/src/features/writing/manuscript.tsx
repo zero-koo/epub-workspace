@@ -1,9 +1,12 @@
 import "./manuscript.css";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
+import { useNavigate } from "@tanstack/react-router";
 import { EditorContent } from "@tiptap/react";
-import { useEffect } from "react";
+import { useConvex } from "convex/react";
+import { useEffect, useState } from "react";
 import { MANUSCRIPT_FONT, useSetting } from "../../lib/settings.js";
 import { Button, ButtonLink } from "../../ui/button.js";
+import { notify } from "../../ui/notices.js";
 import { Empty, Failure, Loading, Skeleton } from "../../ui/states.js";
 import { Formatting } from "../formatting/index.js";
 import type { ChapterView } from "./book.js";
@@ -12,8 +15,11 @@ import { refresh } from "./newerEditor.js";
 import type { OpenChapter } from "./openChapter.js";
 import { placeCursor } from "./place.js";
 import { RejectedBanner } from "./rejectedBanner.js";
+import { SplitFailure } from "./splitFailure.js";
+import { splitAtCursor } from "./splitting.js";
 
 export interface ManuscriptProps {
+  projectId: Id<"projects">;
   chapterId: Id<"chapters">;
   view: ChapterView;
   /** 서버의 챕터 제목. 아직 받지 못했으면 `null` 이다. */
@@ -27,6 +33,7 @@ export interface ManuscriptProps {
 
 /** 원고(docs/SCREENS.md §9.2, §9.7). */
 export function Manuscript({
+  projectId,
   chapterId,
   view,
   title,
@@ -68,7 +75,13 @@ export function Manuscript({
           {chapter === null ? (
             <LoadingText />
           ) : (
-            <Text at={at} chapter={chapter} onOpenImages={onOpenImages} />
+            <Text
+              at={at}
+              chapter={chapter}
+              onOpenImages={onOpenImages}
+              projectId={projectId}
+              title={title ?? ""}
+            />
           )}
         </div>
       );
@@ -76,13 +89,15 @@ export function Manuscript({
   }
 }
 
-interface TextProps extends Pick<ManuscriptProps, "at" | "onOpenImages"> {
+interface TextProps extends Pick<ManuscriptProps, "at" | "onOpenImages" | "projectId"> {
   chapter: OpenChapter;
+  title: string;
 }
 
-function Text({ chapter, at, onOpenImages }: TextProps) {
+function Text({ projectId, chapter, title, at, onOpenImages }: TextProps) {
   const { editor } = chapter.session();
   const rejection = chapter.bodyRejection();
+  const splitting = useSplitting(projectId, chapter, title);
   useEffect(() => {
     if (at !== undefined) {
       placeCursor(editor, at);
@@ -91,10 +106,50 @@ function Text({ chapter, at, onOpenImages }: TextProps) {
   return (
     <>
       {rejection !== null && <RejectedBanner editor={editor} rejection={rejection} />}
-      <Formatting editor={editor} onOpenImages={onOpenImages} />
+      {splitting.failure !== null && (
+        <SplitFailure message={splitting.failure} onClose={splitting.dismiss} />
+      )}
+      <Formatting editor={editor} onOpenImages={onOpenImages} onSplit={splitting.split} />
       <EditorContent editor={editor} />
     </>
   );
+}
+
+/** 나누면 새 챕터로 간다. 나누지 못하면 까닭을 남기고 커서는 그 자리에 있다. */
+function useSplitting(projectId: Id<"projects">, chapter: OpenChapter, title: string) {
+  const convex = useConvex();
+  const navigate = useNavigate();
+  const [failure, setFailure] = useState<string | null>(null);
+  const { editor } = chapter.session();
+
+  const split = async () => {
+    // 복구 제안이 멈춰 둔 원고이거나 이미 나누는 중이다.
+    if (!editor.isEditable) {
+      return;
+    }
+    setFailure(null);
+    const outcome = await splitAtCursor(convex, chapter, title);
+    if (outcome.kind === "failed") {
+      setFailure(outcome.message);
+      editor.view.focus();
+      return;
+    }
+    await navigate({
+      to: "/books/$projectId/chapters/$chapterId",
+      params: { projectId, chapterId: outcome.chapterId },
+      state: { focusTitle: true },
+    });
+    notify(
+      outcome.hasHistory
+        ? "챕터를 나눴습니다. 나누기 전의 글은 앞 챕터의 버전 기록에 있습니다."
+        : "챕터를 나눴습니다.",
+    );
+  };
+  const dismiss = () => {
+    setFailure(null);
+    editor.view.focus();
+  };
+  return { failure, dismiss, split: () => void split() };
 }
 
 function LoadingText() {

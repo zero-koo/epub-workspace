@@ -10,7 +10,7 @@ import {
 } from "./lib/assetRefs.js";
 import { checkChapterTitle } from "./lib/bookFields.js";
 import { checkBody, dropImages, EMPTY_BODY } from "./lib/chapterBody.js";
-import { lastPosition } from "./lib/chapterOrder.js";
+import { lastPosition, moveChapter } from "./lib/chapterOrder.js";
 import { bumpProjectVersion } from "./lib/projectRevision.js";
 import { addToToc, removeFromToc } from "./lib/toc.js";
 import { record } from "./log.js";
@@ -111,11 +111,15 @@ export const saveManual = ownerMutation({
     memo: v.optional(v.string()),
     keepsReplaced: v.optional(v.boolean()),
   },
-  handler: async (ctx, edit): Promise<SaveResult> => {
+  handler: async (ctx, { keepsReplaced = false, ...edit }): Promise<SaveResult> => {
     if (Array.from(edit.memo ?? "").length > MAX_MEMO_CHARACTERS) {
       throw new ConvexError({ code: "memo-too-long" });
     }
-    const { stale, version } = await saveBody(ctx, { ...edit, source: "manual" });
+    const { stale, version } = await saveBody(ctx, {
+      ...edit,
+      source: "manual",
+      ...(keepsReplaced && { keep: {} }),
+    });
     return { stale, version };
   },
 });
@@ -150,17 +154,24 @@ export const remove = ownerMutation({
   args: { chapterId: v.id("chapters") },
   handler: async (ctx, { chapterId }): Promise<null> => {
     const chapter = await getOwned(ctx, "chapters", chapterId);
-    const { projectId } = chapter;
-    await ctx.db.delete("chapters", chapterId);
+    await deleteChapter(ctx, chapter);
     await removeFromToc(ctx, chapter);
-    await dropRefs(ctx, await refsOf(ctx, chapterId).collect());
-    await ctx.db.insert("chapterPurges", { projectId, chapterId, dueAt: Date.now() + PURGE_DELAY });
-    await bumpProjectVersion(ctx, projectId);
+    await bumpProjectVersion(ctx, chapter.projectId);
     return null;
   },
 });
 
-async function currentVersionOf(
+/** 챕터를 지우고 남은 버전을 정리할 일감을 남긴다. 목차와 `projectVersion` 은 부르는 쪽이 고친다. */
+export async function deleteChapter(
+  ctx: Pick<OwnerMutationCtx, "db">,
+  { _id: chapterId, projectId }: Doc<"chapters">,
+): Promise<void> {
+  await ctx.db.delete("chapters", chapterId);
+  await dropRefs(ctx, await refsOf(ctx, chapterId).collect());
+  await ctx.db.insert("chapterPurges", { projectId, chapterId, dueAt: Date.now() + PURGE_DELAY });
+}
+
+export async function currentVersionOf(
   { db }: Pick<OwnerQueryCtx, "db">,
   chapterId: Id<"chapters">,
 ): Promise<Doc<"chapterVersions">> {
@@ -213,34 +224,54 @@ export async function insertVersion(
   return { omittedImages: missing.size, images: images.length };
 }
 
+type NewChapter = Pick<Doc<"chapters">, "projectId" | "title" | "isDraft">;
+type FirstBody = Pick<NewVersion, "doc" | "source" | "dropsMissingImages">;
+
 /** 책의 맨 끝에 챕터를 만들고 `projectVersion` 을 올린다. 제목은 부르는 쪽이 확인한다. */
 export async function addChapter(
   ctx: OwnerMutationCtx,
-  chapter: Pick<Doc<"chapters">, "projectId" | "title" | "isDraft">,
-  body: Pick<NewVersion, "doc" | "source" | "dropsMissingImages">,
+  chapter: NewChapter,
+  body: FirstBody,
 ): Promise<Inserted & { chapterId: Id<"chapters"> }> {
+  const { added, omittedImages } = await insertChapter(ctx, chapter, body);
+  await addToToc(ctx, added);
+  await bumpProjectVersion(ctx, chapter.projectId);
+  return { omittedImages, chapterId: added._id };
+}
+
+/** 챕터를 `previous` 바로 뒤에, 없으면 책의 맨 끝에 만든다. 목차와 `projectVersion` 은 부르는 쪽이 고친다. */
+export async function insertChapter(
+  ctx: OwnerMutationCtx,
+  chapter: NewChapter,
+  body: FirstBody,
+  previous?: Doc<"chapters">,
+): Promise<Inserted & { added: Doc<"chapters"> }> {
   const { projectId } = chapter;
   const position = await lastPosition(ctx, projectId);
   const chapterId = await ctx.db.insert("chapters", { ...chapter, position });
-  const savedAt = Date.now();
   const { omittedImages } = await insertVersion(ctx, {
     ...body,
-    ...{ projectId, chapterId, version: 1, savedAt },
+    ...{ projectId, chapterId, version: 1, savedAt: Date.now() },
   });
-  await addToToc(ctx, { _id: chapterId, projectId, position });
-  await bumpProjectVersion(ctx, projectId);
-  return { omittedImages, chapterId };
+  const last = await getOwned(ctx, "chapters", chapterId);
+  const moved = previous && (await moveChapter(ctx, last, previous));
+  return { omittedImages, added: moved ?? last };
+}
+
+/** 밀려나는 본문을 지워지지 않는 기록으로 남긴다. `memo` 는 메모가 없을 때만 단다. */
+interface Keep {
+  memo?: string;
 }
 
 type Edit = Omit<NewVersion, "projectId" | "version" | "savedAt"> & {
   baseVersion: number;
-  /** 켜면 밀려나는 자동 저장을 수동 저장으로 바꾼다. 그대로 두면 한 시간 뒤부터 정리 작업이 지울 수 있다. */
-  keepsReplaced?: boolean | undefined;
+  /** 주지 않으면 밀려나는 자동 저장을 한 시간 뒤부터 정리 작업이 지울 수 있다. */
+  keep?: Keep;
 };
 
 export async function saveBody(
   ctx: OwnerMutationCtx,
-  { baseVersion, keepsReplaced = false, ...edit }: Edit,
+  { baseVersion, keep, ...edit }: Edit,
 ): Promise<SaveResult & Inserted> {
   const { projectId } = await getOwned(ctx, "chapters", edit.chapterId);
   const current = await currentVersionOf(ctx, edit.chapterId);
@@ -248,18 +279,28 @@ export async function saveBody(
     record({ event: "chapter.save_stale", userId: ctx.owner._id, projectId });
     return { stale: true, version: current.version, omittedImages: 0 };
   }
-  const isPromoted = keepsReplaced && current.source === "autosave";
-  if (isPromoted) {
-    // 새 본문이 챕터의 참조를 바꾸기 전에 옮긴다.
-    await keepBodyRefs(ctx, current);
-  }
   const version = current.version + 1;
   const savedAt = Date.now();
+  // 새 본문이 챕터의 참조를 바꾸기 전에 한다.
+  await supersede(ctx, current, { savedAt, ...(keep && { keep }) });
   const { omittedImages } = await insertVersion(ctx, { ...edit, projectId, version, savedAt });
+  await bumpProjectVersion(ctx, projectId);
+  return { omittedImages, stale: false, version };
+}
+
+/** 현재 버전을 밀려난 것으로 적는다. */
+export async function supersede(
+  ctx: Pick<OwnerMutationCtx, "db">,
+  current: Doc<"chapterVersions">,
+  { savedAt, keep }: { savedAt: number; keep?: Keep },
+): Promise<void> {
+  const isPromoted = keep !== undefined && current.source === "autosave";
+  if (isPromoted) {
+    await keepBodyRefs(ctx, current);
+  }
   await ctx.db.patch("chapterVersions", current._id, {
     supersededAt: savedAt,
     ...(isPromoted && { source: "manual" }),
+    ...(keep?.memo !== undefined && current.memo === undefined && { memo: keep.memo }),
   });
-  await bumpProjectVersion(ctx, projectId);
-  return { omittedImages, stale: false, version };
 }

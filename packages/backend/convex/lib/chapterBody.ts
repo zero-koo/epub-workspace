@@ -22,7 +22,7 @@ type CheckedBody = Pick<Doc<"chapterBodies">, "doc"> &
 
 /** 챕터 문서가 아니면 `ChapterError` 의 코드와 자리를 담은 `ConvexError` 를 던진다. 이미지가 있는지는 `findImages` 가 본다. */
 export function checkBody(json: string): CheckedBody {
-  const chapter = reportingChapterError(() => parseChapter(json));
+  const chapter = readChapter(json);
   const { text, imageSources } = readNodes(chapter);
   return {
     doc: JSON.stringify(chapter),
@@ -31,6 +31,9 @@ export function checkBody(json: string): CheckedBody {
     imageSources,
   };
 }
+
+export const readChapter = (json: string): ChapterDoc =>
+  reportingChapterError(() => parseChapter(json));
 
 /** 저장된 본문을 지금 버전의 챕터 문서로 옮긴다. 모양은 `checkBody` 가 본다. */
 export function migrateBody({

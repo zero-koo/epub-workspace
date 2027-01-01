@@ -12,6 +12,7 @@ export const PUBLIC_ERROR_CODES = [
   "project-limit-reached",
   "field-too-long",
   "too-many-items",
+  "chapter-moved",
   "memo-too-long",
   "invalid-cover",
   "too-many-images",

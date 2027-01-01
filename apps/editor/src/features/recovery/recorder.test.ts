@@ -42,6 +42,7 @@ const open = (given: Partial<ChapterSession> = {}): ChapterSession => {
       createImageUrls(async () => await Promise.resolve([])),
     ),
     ...{ status: SAVED, baseVersion: 1, titleDraft: null },
+    isUnsaved: () => false,
     flush: async () => await Promise.resolve("saved" as const),
     ...{ replaceBody: nothing, pause: nothing, resume: nothing },
     ...given,
@@ -105,6 +106,41 @@ it("숨은 챕터의 편집기가 닫히면 저장된 것이다", async () => {
   session.editor.destroy();
   await written();
   expect(drafts()).toEqual([]);
+  expect(recorder.hasUnsaved()).toBe(false);
+});
+
+const closeUnsaved = async () => {
+  const session = open({ isUnsaved: () => true });
+  recorder.follow(session, CONTEXT);
+  type(session, "하나 ");
+  await written();
+  return async () => {
+    session.editor.destroy();
+    await written();
+  };
+};
+
+it("저장할 챕터가 없어져 닫히면 답할 때까지 글을 남긴다", async () => {
+  const close = await closeUnsaved();
+  await close();
+  await settle(SAVED, "other" as Id<"chapters">);
+  expect(drafts()).toHaveLength(1);
+  expect(drafts()[0]?.doc).toContain("하나 처음");
+  expect(recorder.hasUnsaved()).toBe(true);
+  recorder.release(CHAPTER);
+  await written();
+  expect(drafts()).toEqual([]);
+  expect(recorder.hasUnsaved()).toBe(false);
+});
+
+it("답한 뒤나 로그아웃한 뒤에 닫히면 남은 글이 없다", async () => {
+  const closeAnswered = await closeUnsaved();
+  recorder.release(CHAPTER);
+  await closeAnswered();
+  expect(drafts()).toEqual([]);
+  const closeLeft = await closeUnsaved();
+  recorder.stop();
+  await closeLeft();
   expect(recorder.hasUnsaved()).toBe(false);
 });
 
