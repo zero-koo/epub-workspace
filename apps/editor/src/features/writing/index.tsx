@@ -126,12 +126,7 @@ export function Writing({ projectId, chapterId, at }: WritingProps) {
               onOpen={() => setSide("find")}
               open={side === "find"}
             />
-            <Stats
-              editor={editor}
-              onClose={closeSide}
-              open={side === "stats"}
-              projectId={projectId}
-            />
+            <Stats bodies={bodies} book={book} onClose={closeSide} open={side === "stats"} />
           </Beside>
         }
         status={current?.status ?? null}
@@ -188,7 +183,7 @@ function SignedOutOnly({ error }: ErrorComponentProps) {
   return null;
 }
 
-/** 책 전체의 글. 찾기가 처음 물을 때 읽고, 집필 화면을 떠나면 함께 사라진다. */
+/** 책 전체의 글. 찾기나 통계가 처음 물을 때 읽고, 집필 화면을 떠나면 함께 사라진다. */
 function useBookBodies(projectId: Id<"projects">): BookBodies {
   const convex = useConvex();
   return useMemo(

@@ -85,7 +85,7 @@ async function open(panel: "find" | "stats", first: Editor | null = null): Promi
             open={isOpen}
           />
         ) : (
-          <Stats editor={editor} onClose={onClose} open={isOpen} projectId={projectId} />
+          <Stats bodies={bodies} book={bookWith(editor)} onClose={onClose} open={isOpen} />
         );
       },
     }),
