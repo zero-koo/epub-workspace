@@ -7,6 +7,7 @@ import { useLiveQuery, valueOrThrow } from "../../lib/liveQuery.js";
 import { errorCode } from "../../lib/messages.js";
 import { MANUSCRIPT_FONT, rememberChapter, useSetting } from "../../lib/settings.js";
 import { ShortcutsDialog } from "../../ui/shortcutsDialog.js";
+import { useBookColor } from "../bookColor/index.js";
 import { BookInfo } from "../bookInfo/index.js";
 import { ChapterList } from "../chapters/index.js";
 import { Exporting } from "../exporting/index.js";
@@ -53,6 +54,7 @@ export function Writing({ projectId, chapterId, at }: WritingProps) {
   const closeWindow = () => setWindow(null);
   const closeSide = () => setSide(null);
 
+  useBookColor(project);
   useManuscriptFont();
   useEffect(() => {
     if (chapterId !== null) {

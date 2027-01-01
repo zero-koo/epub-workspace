@@ -228,7 +228,7 @@ function Shelf({ books, emptyActions, onProblems }: ShelfProps) {
             return (
               <BookTile
                 book={book}
-                coverUrl={coverAssetId && covers.urls.get(coverAssetId)}
+                coverUrl={coverAssetId === undefined ? null : covers.urlOf(coverAssetId)}
                 key={book._id}
                 onCoverBroken={() => coverAssetId && covers.onBroken(coverAssetId)}
                 onInfo={() => setInfo({ projectId: book._id, isOpen: true })}

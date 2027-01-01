@@ -12,6 +12,8 @@ import type { Stack } from "./stack/index.js";
 const DAY_SECONDS = 24 * 60 * 60;
 const NOT_ALPHANUMERIC = /[^a-zA-Z0-9]/gu;
 
+type Backend = Pick<Stack, "adminKey" | "convexUrl">;
+
 interface Tokens {
   accessToken: string;
   refreshToken: string;
@@ -38,18 +40,21 @@ type AdminClient = ConvexHttpClient & {
 const signIn = makeFunctionReference<"mutation">("public:_internal_dangerous_signIn");
 
 /** 부를 때마다 새 작가다. 서로의 책을 보지 못하므로 테스트를 나란히 돌려도 된다. */
-export async function createAuthor({
-  convexUrl,
-  adminKey,
-}: Pick<Stack, "adminKey" | "convexUrl">): Promise<Author> {
-  const admin = new ConvexHttpClient(convexUrl, { logger: false }) as AdminClient;
-  admin.setAdminAuth(adminKey);
+export async function createAuthor(stack: Backend): Promise<Author> {
   const method = { name: "google", profile: { id: "signed-in-tests", emailVerified: false } };
-  const userId = (await admin.function(internal.users.create, undefined, {
+  const userId = (await adminOf(stack).function(internal.users.create, undefined, {
     method,
   })) as Id<"users">;
+  const tokens = await startSession(stack, userId);
+  const convex = new ConvexHttpClient(stack.convexUrl, { logger: false });
+  convex.setAuth(tokens.accessToken);
+  return { userId, convex, tokens };
+}
+
+/** 기기마다 세션이 다르다. 한 세션을 나눠 쓰면 먼저 새로 받은 쪽만 로그인이 남는다. */
+export async function startSession(stack: Backend, userId: Id<"users">): Promise<Tokens> {
   // 두 수명은 배포에 남는 설정이라 앱이 쓰는 기본값과 같게 준다.
-  const tokens = (await admin.function(signIn, "auth", {
+  return (await adminOf(stack).function(signIn, "auth", {
     claims: { method: "google", profile: {} },
     componentPath: "authGoogle",
     userId,
@@ -57,9 +62,12 @@ export async function createAuthor({
     refreshInactivityTimeoutSeconds: 30 * DAY_SECONDS,
     sessionMaxLifetimeSeconds: 30 * DAY_SECONDS,
   })) as Tokens;
-  const convex = new ConvexHttpClient(convexUrl, { logger: false });
-  convex.setAuth(tokens.accessToken);
-  return { userId, convex, tokens };
+}
+
+function adminOf({ convexUrl, adminKey }: Backend): AdminClient {
+  const admin = new ConvexHttpClient(convexUrl, { logger: false }) as AdminClient;
+  admin.setAdminAuth(adminKey);
+  return admin;
 }
 
 /** 이 작가로 로그인한 브라우저의 `storageState`. 열쇠의 이름은 `@convex-dev/auth/browser` 가 짓는 것과 같다. */
