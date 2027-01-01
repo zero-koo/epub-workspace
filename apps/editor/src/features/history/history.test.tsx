@@ -13,6 +13,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BookSession, ChapterSession, FlushResult } from "../../contracts.js";
+import { compare } from "./compare/compare.js";
 import { History } from "./index.js";
 import { byDay, type Version } from "./versions.js";
 
@@ -31,6 +32,13 @@ vi.mock("convex/react", () => {
   };
   return { useConvex: () => convex, useQueries: () => ({}) };
 });
+
+/** jsdom 에는 워커가 없다. 진짜 워커는 `e2e/history.spec.ts` 가 본다. */
+const aside = vi.hoisted(() => ({ isBroken: false }));
+vi.mock("./compare/compareAside.js", () => ({
+  compareAside: async (...docs: Parameters<typeof compare>) =>
+    aside.isBroken ? await Promise.reject(new Error("워커가 죽었다")) : compare(docs[0], docs[1]),
+}));
 
 const OPEN = "open" as Id<"chapters">;
 const OTHER = "other" as Id<"chapters">;
@@ -110,6 +118,7 @@ beforeEach(() => {
   HTMLElement.prototype.checkVisibility = () => true;
   calls = [];
   fake.isConnected = true;
+  aside.isBroken = false;
   answer();
   document.body.innerHTML = "<div></div>";
   root = createRoot(document.querySelector("div")!);
@@ -244,6 +253,60 @@ describe("상태", () => {
     await open(OPEN, { current: createSession() });
     expect(oldText()).toContain("새 버전의 편집기에서 쓴 글입니다. 새로고침해 주세요.");
     expect(oldText()).not.toContain("모르는 글");
+  });
+});
+
+describe("지금 글과 달라진 곳", () => {
+  const flip = async () =>
+    await step(() => document.querySelector<HTMLElement>("[role=switch]")?.click());
+  const choose = async (index: number) =>
+    await step(() => (options()[index] as HTMLElement).click());
+
+  it("기록을 바꾸면 그 기록과 다시 견주고, 지금 글은 한 번만 받는다", async () => {
+    await open(OPEN, { current: createSession() });
+    await flip();
+    expect(oldText()).toBe("v2v3 글");
+    expect(windowText()).toContain("1곳");
+    await choose(2);
+    expect(oldText()).toBe("v1v3 글");
+    await flip();
+    expect(oldText()).toBe("v1 글");
+    const asked = callsOf("chapterOps:getVersionBody").map(
+      ({ args }) => (args as { versionId: string }).versionId,
+    );
+    expect(asked).toEqual(["v2", "v3", "v1"]);
+  });
+
+  it("지금 글이 더 새 버전의 편집기에서 쓴 글이면 견주지 않고 알린다", async () => {
+    answer({
+      "chapterOps:getVersionBody": ({ versionId }: { versionId: string }) => ({
+        ...bodyOf(`${versionId} 글`),
+        docSchemaVersion: versionId === "v3" ? 99 : 1,
+      }),
+    });
+    await open(OPEN, { current: createSession() });
+    expect(oldText()).toBe("v2 글");
+    await flip();
+    expect(oldText()).toContain("새 버전의 편집기에서 쓴 글입니다.");
+    await flip();
+    expect(oldText()).toBe("v2 글");
+    expect(button("현재로 복원").disabled).toBe(false);
+  });
+
+  it("견주지 못하면 알리고 다시 시도한다", async () => {
+    aside.isBroken = true;
+    await open(OPEN, { current: createSession() });
+    await flip();
+    expect(oldText()).toContain("불러오지 못했습니다.");
+    aside.isBroken = false;
+    await press("다시 시도");
+    expect(oldText()).toBe("v2v3 글");
+  });
+
+  it("견줄 기록이 없으면 스위치도 없다", async () => {
+    answer({ "chapterOps:listVersions": () => page(version(3)) });
+    await open(OPEN, { current: createSession() });
+    expect(document.querySelector("[role=switch]")).toBeNull();
   });
 });
 

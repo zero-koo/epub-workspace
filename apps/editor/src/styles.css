@@ -28,6 +28,10 @@
   --color-found: light-dark(#fde68a, #5a4a12);
   --color-found-current: light-dark(#f5b840, #f2b866);
   --color-on-found-current: light-dark(#18181b, #17181a);
+  --color-removed: light-dark(#8f1d14, #ffb4ab);
+  --color-removed-bg: light-dark(#fde3e1, #4a211e);
+  --color-added: light-dark(#0f5a32, #9be0b8);
+  --color-added-bg: light-dark(#d8f0e0, #173a27);
 
   --font-*: initial;
   --font-sans: "Pretendard Variable", system-ui, sans-serif;

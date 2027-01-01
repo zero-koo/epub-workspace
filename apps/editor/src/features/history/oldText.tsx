@@ -1,69 +1,34 @@
 import "../writing/manuscript.css";
-import { api } from "@epub/backend/convex/_generated/api.js";
-import { type ChapterDoc, ChapterError } from "@epub/chapter";
+import "./compare/changes.css";
 import { getSchema } from "@tiptap/core";
 import { DOMSerializer } from "@tiptap/pm/model";
-import { useConvex } from "convex/react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { MANUSCRIPT_FONT, useSetting } from "../../lib/settings.js";
 import { Button } from "../../ui/button.js";
 import { Empty, Failure, Loading, Skeleton } from "../../ui/states.js";
-import { readBody } from "../writing/body.js";
 import { writingExtensions } from "../writing/extensions/index.js";
 import type { ImageUrls } from "../writing/imageUrls.js";
 import { refresh } from "../writing/newerEditor.js";
+import { changeExtensions } from "./compare/extensions.js";
 import { GONE } from "./oldImages.js";
-import type { Version } from "./versions.js";
+import type { ShownText } from "./shownText.js";
 
-/** ↑↓ 를 누르고 있는 동안 지나가는 기록의 본문은 받지 않는다. */
-const PAUSE_MS = 100;
+/** 한 프레임에 넣는 블록의 수. */
+const BLOCKS_PER_FRAME = 200;
 
-type Body = { kind: "loading" } | { kind: "failed" | "newer" } | { kind: "ready"; doc: ChapterDoc };
+type Doc = Extract<ShownText, { kind: "ready" }>["doc"];
 
 export interface OldTextProps {
-  version: Version;
+  text: ShownText;
   images: ImageUrls;
   language: string | undefined;
-  /** 글이 보인다. 보지 못한 글은 되살리지 않는다. */
-  onShown: () => void;
   onRetry: () => void;
 }
 
-/** 고른 기록의 본문. 기록마다, 다시 시도할 때마다 `key` 를 달리해 그린다. */
-export function OldText({ version, images, language, onShown, onRetry }: OldTextProps) {
-  const convex = useConvex();
+/** 고른 기록의 본문. */
+export function OldText({ text, images, language, onRetry }: OldTextProps) {
   const [font] = useSetting(MANUSCRIPT_FONT);
-  const [body, setBody] = useState<Body>({ kind: "loading" });
-  const { _id: versionId, version: number } = version;
-
-  const report = useEffectEvent(onShown);
-  useEffect(() => {
-    let isCurrent = true;
-    const load = async (): Promise<Body> => {
-      try {
-        const stored = await convex.query(api.chapterOps.getVersionBody, { versionId });
-        return { kind: "ready", doc: readBody({ ...stored, version: number }) };
-      } catch (error) {
-        const isNewer = error instanceof ChapterError && error.code === "newer-schema-version";
-        return { kind: isNewer ? "newer" : "failed" };
-      }
-    };
-    const timer = setTimeout(async () => {
-      const next = await load();
-      if (isCurrent) {
-        setBody(next);
-        if (next.kind === "ready") {
-          report();
-        }
-      }
-    }, PAUSE_MS);
-    return () => {
-      isCurrent = false;
-      clearTimeout(timer);
-    };
-  }, [convex, versionId, number]);
-
-  switch (body.kind) {
+  switch (text.kind) {
     case "loading":
       return (
         <Loading label="글을 불러오는 중">
@@ -85,14 +50,14 @@ export function OldText({ version, images, language, onShown, onRetry }: OldText
     case "ready":
       return (
         <div className={font === "serif" ? "font-serif" : ""} lang={language}>
-          <StillText doc={body.doc} images={images} />
+          <StillText doc={text.doc} images={images} />
         </div>
       );
   }
 }
 
 /** 원고와 같은 모양의 고칠 수 없는 글. */
-function StillText({ doc, images }: { doc: ChapterDoc; images: ImageUrls }) {
+function StillText({ doc, images }: { doc: Doc; images: ImageUrls }) {
   const place = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const text = drawText(doc, images);
@@ -102,15 +67,38 @@ function StillText({ doc, images }: { doc: ChapterDoc; images: ImageUrls }) {
         drawImage(figure, images);
       }
     };
-    place.current?.replaceChildren(text);
     drawImages();
-    return images.subscribe(drawImages);
+    const unsubscribe = images.subscribe(drawImages);
+    const stop = place.current === null ? undefined : fill(place.current, text);
+    return () => {
+      unsubscribe();
+      stop?.();
+    };
   }, [doc, images]);
   return <div className="manuscript whitespace-break-spaces" ref={place} />;
 }
 
-function drawText(doc: ChapterDoc, images: ImageUrls): DocumentFragment {
-  const schema = getSchema(writingExtensions(images));
+/** 블록을 프레임마다 나눠 넣는다. 25만 자를 한꺼번에 배치하면 창이 멈춘다. 그만두는 함수를 준다. */
+function fill(place: HTMLElement, text: DocumentFragment): () => void {
+  const blocks = [...text.childNodes];
+  let frame = 0;
+  // 다 넣을 때까지 앞의 글의 높이를 지켜, 스위치를 눌러도 보던 자리가 밀리지 않는다.
+  place.style.minHeight = `${place.offsetHeight}px`;
+  place.replaceChildren();
+  const next = () => {
+    place.append(...blocks.splice(0, BLOCKS_PER_FRAME));
+    if (blocks.length > 0) {
+      frame = requestAnimationFrame(next);
+    } else {
+      place.style.minHeight = "";
+    }
+  };
+  next();
+  return () => cancelAnimationFrame(frame);
+}
+
+function drawText(doc: Doc, images: ImageUrls): DocumentFragment {
+  const schema = getSchema([...writingExtensions(images), ...changeExtensions]);
   const text = document.createDocumentFragment();
   DOMSerializer.fromSchema(schema).serializeFragment(
     schema.nodeFromJSON(doc).content,
