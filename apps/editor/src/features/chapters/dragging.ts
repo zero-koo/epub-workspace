@@ -7,7 +7,7 @@ import { autoScrollForElements } from "@atlaskit/pragmatic-drag-and-drop-auto-sc
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import type { Anchor, Outline, Place } from "@epub/backend/convex/lib/outline.js";
 import { type RefObject, useEffect, useEffectEvent, useState } from "react";
-import { chapterDropAt, type Drop, keyOf, type Line, partDropAt } from "./lines.js";
+import { chapterDropAt, type DropMark, keyOf, type Line, partDropAt } from "./lines.js";
 import { scrollerOf } from "./scroller.js";
 
 const DRAGGED = Symbol("dragged");
@@ -21,7 +21,7 @@ const draggedIn = (data: DragData) => data[DRAGGED] as Anchor;
 export interface Drag {
   key: string;
   /** 목록 밖에 있거나 놓아도 제자리면 `null` 이다. */
-  mark: Drop<object>["mark"] | null;
+  mark: DropMark | null;
 }
 
 interface DropOptions {

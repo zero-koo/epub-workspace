@@ -8,7 +8,7 @@
 import { ConvexError, getConvexSize } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel.js";
 import type { MutationCtx, QueryCtx } from "../_generated/server.js";
-import { arrange, type Outline } from "./outline.js";
+import { arrange, chaptersIn, isPart, type Outline, orderOf, withoutChapter } from "./outline.js";
 import { bumpProjectVersion } from "./projectRevision.js";
 import {
   chapterIdOf,
@@ -96,10 +96,7 @@ export async function saveToc(
   projectId: Id<"projects">,
   toc: readonly FlatTocEntry[],
 ): Promise<void> {
-  const chapters = await ctx.db
-    .query("chapters")
-    .withIndex("by_project_and_position", (q) => q.eq("projectId", projectId))
-    .take(MAX_ENTRIES);
+  const chapters = await chaptersOf(ctx, projectId);
   const entries = toc.map((entry, index) => {
     const deepest = Math.min((toc[index - 1]?.depth ?? -1) + 1, MAX_DEPTH);
     if (!Number.isInteger(entry.depth) || entry.depth < 0 || entry.depth > deepest) {
@@ -111,13 +108,7 @@ export async function saveToc(
     throw new ConvexError({ code: "toc-too-large" });
   }
   const current = await getToc(ctx, projectId);
-  if (!entries.some(chapterIdOf)) {
-    await drop(ctx, current);
-  } else if (current === null) {
-    await ctx.db.insert("tocs", { projectId, entries });
-  } else {
-    await ctx.db.patch("tocs", current._id, { entries });
-  }
+  await write(ctx, projectId, current, entries.some(chapterIdOf) ? entries : []);
   await bumpProjectVersion(ctx, projectId);
 }
 
@@ -135,8 +126,21 @@ function toStored(
   return linkTo(chapter, depth, title);
 }
 
-const drop = async ({ db }: Writer, toc: Doc<"tocs"> | null) =>
-  toc && (await db.delete("tocs", toc._id));
+/** 항목이 없으면 목차를 지운다. */
+async function write(
+  { db }: Writer,
+  projectId: Id<"projects">,
+  current: Doc<"tocs"> | null,
+  entries: StoredTocEntry[],
+): Promise<void> {
+  if (current === null) {
+    await (entries.length > 0 && db.insert("tocs", { projectId, entries }));
+  } else {
+    await (entries.length === 0
+      ? db.delete("tocs", current._id)
+      : db.patch("tocs", current._id, { entries }));
+  }
+}
 
 /** 책의 챕터와 목차를 함께 읽은 것. 목차가 없는 책이면 `entries` 는 챕터마다 한 줄이다. */
 export interface Contents {
@@ -148,9 +152,21 @@ export interface Contents {
   titleOf: (chapterId: Id<"chapters">) => string;
 }
 
-/** 챕터와 그 본문이 아닌 것을 모두 읽으므로 고치는 mutation 만 부른다. */
-export async function readContents(ctx: Writer, projectId: Id<"projects">): Promise<Contents> {
+/** 책의 모든 챕터 행과 목차를 읽는다. 본문은 읽지 않는다. 책이 크면 많이 읽으므로 고치는 mutation 만 부른다. */
+export const readContents = async (ctx: Writer, projectId: Id<"projects">): Promise<Contents> =>
+  await contentsOf(ctx, projectId, await getToc(ctx, projectId));
+
+/** 저장한 목차가 없으면 챕터를 읽지 않고 `null` 이다. */
+export async function readListed(ctx: Writer, projectId: Id<"projects">): Promise<Contents | null> {
   const toc = await getToc(ctx, projectId);
+  return toc && (await contentsOf(ctx, projectId, toc));
+}
+
+async function contentsOf(
+  ctx: Writer,
+  projectId: Id<"projects">,
+  toc: Doc<"tocs"> | null,
+): Promise<Contents> {
   const chapters = await chaptersOf(ctx, projectId);
   const titles = new Map(chapters.map(({ _id, title }) => [_id, title]));
   const titleOf = (chapterId: Id<"chapters">) => titles.get(chapterId) ?? "";
@@ -159,7 +175,7 @@ export async function readContents(ctx: Writer, projectId: Id<"projects">): Prom
   return { toc, entries, chapters, titleOf, outline: outlineOf({ chapters, titleOf }, entries) };
 }
 
-const chaptersOf = async ({ db }: Writer, projectId: Id<"projects">) =>
+const chaptersOf = async ({ db }: Pick<QueryCtx, "db">, projectId: Id<"projects">) =>
   await db
     .query("chapters")
     .withIndex("by_project_and_position", (q) => q.eq("projectId", projectId))
@@ -218,37 +234,80 @@ export async function saveEntries(
   if (entries.length > MAX_ENTRIES || getConvexSize(entries) > MAX_EDITED_BYTES) {
     throw new ConvexError({ code: "toc-full" });
   }
-  if (entries.length === 0) {
-    await drop(ctx, toc);
-  } else if (toc === null) {
-    await ctx.db.insert("tocs", { projectId, entries });
-  } else {
-    await ctx.db.patch("tocs", toc._id, { entries });
-  }
+  await write(ctx, projectId, toc, entries);
 }
 
-/** 새 챕터의 항목을 앞 챕터의 항목 뒤에 넣는다. `projectVersion` 은 부르는 쪽이 올린다. */
-export async function addToToc(ctx: Writer, chapter: Doc<"chapters">): Promise<void> {
-  if ((await getToc(ctx, chapter.projectId)) === null) {
-    return;
+/** 목차에 한 줄을 더 적을 수 있다. */
+export const hasRoom = (entries: readonly StoredTocEntry[]): boolean =>
+  entries.length < MAX_ENTRIES;
+
+/** 챕터마다, 들어 있는 부나 바로 앞에 있는 부. */
+function spotsOf(outline: Outline): Map<Id<"chapters">, string> {
+  const spots = new Map<Id<"chapters">, string>();
+  let behind = "";
+  for (const item of outline) {
+    for (const chapterId of chaptersIn(item)) {
+      spots.set(chapterId, isPart(item) ? `in:${item.partId}` : behind);
+    }
+    behind = isPart(item) ? `behind:${item.partId}` : behind;
   }
-  const contents = await readContents(ctx, chapter.projectId);
-  const { toc, entries, outline, titleOf } = contents;
-  if (entries.length < MAX_ENTRIES) {
-    const own = [linkTo(chapter, 0, chapter.title)];
-    const added = insertChapter(entries, own, { chapter, outline, titleOf });
-    await saveEntries(ctx, chapter.projectId, toc, added);
-  }
+  return spots;
 }
 
-/** 지운 챕터의 항목을 뺀다. 다른 챕터를 묶던 항목은 묶는 제목으로 남는다. `projectVersion` 은 부르는 쪽이 올린다. */
+/**
+ * 목차에 없는 챕터는 바로 앞 챕터를 따라가므로, 앞 챕터가 옮겨지거나 없어지면 다른 부에 보일 수 있다. `outline` 과 달리 보일
+ * 챕터를 제자리에 적는다. 바로 뒤에서 그 챕터를 따르는 것은 적지 않는다. 적을 것이 없으면 `entries` 를 그대로 준다.
+ */
+export function listStrays(
+  { titleOf, outline }: Pick<Contents, "titleOf" | "outline">,
+  entries: StoredTocEntry[],
+): StoredTocEntry[] {
+  const order = orderOf(outline);
+  const wanted = spotsOf(outline);
+  const shown = spotsOf(arrange(order, listedIn(entries, titleOf)));
+  const listed = new Set(entries.map(chapterIdOf));
+  let kept = entries;
+  let leading: string | undefined;
+  for (const _id of order) {
+    const spot = wanted.get(_id);
+    const isStray = !listed.has(_id) && shown.get(_id) !== spot;
+    if (isStray && spot !== leading && hasRoom(kept)) {
+      const chapter = { _id, title: titleOf(_id) };
+      kept = insertChapter(kept, [linkTo(chapter, 0, chapter.title)], {
+        chapter,
+        outline,
+        titleOf,
+      });
+    }
+    leading = isStray ? spot : undefined;
+  }
+  return kept;
+}
+
+/**
+ * 지울 챕터의 항목을 뺀다. 다른 챕터를 묶던 항목은 묶는 제목으로 남는다. 챕터를 지우기 전에 부른다. `projectVersion` 은
+ * 부르는 쪽이 올린다.
+ */
 export async function removeFromToc(ctx: Writer, chapter: Doc<"chapters">): Promise<void> {
-  const toc = await getToc(ctx, chapter.projectId);
-  if (toc !== null) {
-    const { rest } = takeChapter(identify(toc), chapter);
-    await saveEntries(ctx, chapter.projectId, toc, rest);
+  const contents = await readListed(ctx, chapter.projectId);
+  if (contents !== null) {
+    const { rest } = takeChapter(contents.entries, chapter);
+    await saveWithout(ctx, chapter, contents, rest);
   }
 }
+
+const saveWithout = async (
+  ctx: Writer,
+  { _id, projectId }: Doc<"chapters">,
+  { toc, outline, titleOf }: Contents,
+  entries: StoredTocEntry[],
+) =>
+  await saveEntries(
+    ctx,
+    projectId,
+    toc,
+    listStrays({ titleOf, outline: withoutChapter(outline, _id) }, entries),
+  );
 
 /**
  * 나눈 챕터의 항목을 새 챕터와 나눈다(`splitChapter`). 새 챕터의 제목과 같은 항목이 없으면 원래 챕터의 항목 뒤에 새로 넣는다.
@@ -260,14 +319,14 @@ export async function splitInToc(
   added: Doc<"chapters">,
   headings: { head: readonly string[]; tail: readonly string[] },
 ): Promise<void> {
-  if ((await getToc(ctx, from.projectId)) === null) {
+  const contents = await readListed(ctx, from.projectId);
+  if (contents === null) {
     return;
   }
-  const contents = await readContents(ctx, from.projectId);
   const { entries, isListed } = splitChapter(contents.entries, from, added, headings);
   const { titleOf } = contents;
   const split =
-    isListed || entries.length >= MAX_ENTRIES
+    isListed || !hasRoom(entries)
       ? entries
       : insertChapter(entries, [linkTo(added, 0, added.title)], {
           ...{ chapter: added, outline: outlineOf(contents, entries), titleOf },
@@ -275,20 +334,25 @@ export async function splitInToc(
   await saveEntries(ctx, from.projectId, contents.toc, split);
 }
 
-/** 합친 챕터의 항목을 앞 챕터로 돌린다(`mergeChapter`). `projectVersion` 은 부르는 쪽이 올린다. */
+/** 합친 챕터의 항목을 앞 챕터로 돌린다(`mergeChapter`). 챕터를 지우기 전에 부른다. `projectVersion` 은 부르는 쪽이 올린다. */
 export async function mergeInToc(
   ctx: Writer,
   merged: Doc<"chapters">,
   into: Doc<"chapters">,
   headings: readonly string[],
 ): Promise<void> {
-  const toc = await getToc(ctx, into.projectId);
-  if (toc !== null) {
-    await saveEntries(
-      ctx,
-      into.projectId,
-      toc,
-      mergeChapter(identify(toc), merged, into, headings),
-    );
+  const contents = await readListed(ctx, into.projectId);
+  if (contents === null) {
+    return;
   }
+  const { entries, outline, titleOf } = contents;
+  const spots = spotsOf(outline);
+  const isApart = spots.get(into._id) !== spots.get(merged._id);
+  const isListed = entries.some((entry) => chapterIdOf(entry) === into._id);
+  // 앞 챕터가 목차에 없으면 합친 챕터의 항목을 물려받아 그 자리로 간다. 사이에 부가 있으면 먼저 제자리에 적는다.
+  const placed =
+    isApart && !isListed && hasRoom(entries)
+      ? insertChapter(entries, [linkTo(into, 0, into.title)], { chapter: into, outline, titleOf })
+      : entries;
+  await saveWithout(ctx, merged, contents, mergeChapter(placed, merged, into, headings));
 }

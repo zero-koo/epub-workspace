@@ -3,7 +3,7 @@
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel.js";
 import type { MutationCtx } from "../_generated/server.js";
-import { reorder } from "./chapterOrder.js";
+import { moveChapter, reorder } from "./chapterOrder.js";
 import {
   type Anchor,
   chaptersIn,
@@ -19,7 +19,14 @@ import {
   placePart,
   withoutChapter,
 } from "./outline.js";
-import { type Contents, getToc, outlineOf, readContents, saveEntries } from "./toc.js";
+import {
+  type Contents,
+  hasRoom,
+  listStrays,
+  readContents,
+  readListed,
+  saveEntries,
+} from "./toc.js";
 import {
   addPart,
   chapterIdOf,
@@ -52,40 +59,51 @@ async function rearrange(
   if (isSameOutline(next, contents.outline)) {
     return null;
   }
-  const order = orderOf(next);
-  await reorder(ctx, contents.chapters, order);
-  const byId = new Map(contents.chapters.map((chapter) => [chapter._id, chapter]));
-  return { ...contents, outline: next, chapters: order.flatMap((id) => byId.get(id) ?? []) };
+  return {
+    ...contents,
+    outline: next,
+    chapters: await reorder(ctx, contents.chapters, orderOf(next)),
+  };
 }
 
-/** 목차가 있는 책의 챕터를 `placeIn` 이 준 자리로 옮긴다. 이미 그 자리면 `false` 다. */
+/**
+ * 챕터를 `placeIn` 이 준 자리로 옮긴다. 이미 그 자리면 `false` 다. 저장한 목차가 없는 책은 부도 없어 이웃한 챕터만 읽는다.
+ */
 export async function moveChapterTo(
   ctx: Writer,
   chapter: Chapter,
   placeIn: (outline: Outline) => Place,
 ): Promise<boolean> {
-  const { projectId } = chapter;
-  const contents = await readContents(ctx, projectId);
+  const { _id: chapterId, projectId } = chapter;
+  const contents = await readListed(ctx, projectId);
+  const place = placeIn(contents?.outline ?? []);
+  if (place.after && "chapterId" in place.after && place.after.chapterId === chapterId) {
+    return false;
+  }
+  if (contents === null) {
+    return await moveFlat(ctx, chapter, place);
+  }
   const { entries, outline } = contents;
-  const moved = await rearrange(
-    ctx,
-    contents,
-    placeChapter(outline, chapter._id, placeIn(outline)),
-  );
+  const moved = await rearrange(ctx, contents, placeChapter(outline, chapterId, place));
   if (moved === null) {
     return false;
   }
+  const isListed = entries.some((entry) => chapterIdOf(entry) === chapterId);
+  const edited = listStrays(moved, isListed ? relist(moved, chapter) : entries);
   // 목차에 없던 챕터가 그대로도 그 자리에 보이면 가져온 목차를 건드리지 않는다.
-  const isShown =
-    !isListed(entries, chapter._id) && isSameOutline(outlineOf(moved, entries), moved.outline);
-  if (!isShown) {
-    await saveEntries(ctx, projectId, contents.toc, relist(moved, chapter));
+  if (edited !== entries) {
+    await saveEntries(ctx, projectId, contents.toc, edited);
   }
   return true;
 }
 
-const isListed = (entries: readonly StoredTocEntry[], chapterId: Id<"chapters">) =>
-  entries.some((entry) => chapterIdOf(entry) === chapterId);
+async function moveFlat(ctx: Writer, chapter: Chapter, { partId, after }: Place) {
+  if (partId !== null || (after !== null && "partId" in after)) {
+    throw notFound();
+  }
+  const previous = after && (await ctx.db.get("chapters", after.chapterId));
+  return (await moveChapter(ctx, chapter, previous)) !== null;
+}
 
 /** 챕터의 항목을 짜임에서 챕터가 있는 자리로 옮긴다. 목차에 없던 챕터면 새로 적는다. */
 function relist({ entries, outline, titleOf }: Contents, chapter: Chapter): StoredTocEntry[] {
@@ -115,30 +133,30 @@ export function placeBehind(
 }
 
 /**
- * 책의 맨 끝에 만든 챕터를 부의 끝으로, `null` 이면 부 밖으로 옮긴다. 그 사이에 부가 없어졌으면 책의 맨 끝, 부 밖이다.
+ * 책의 맨 끝에 만든 챕터를 `partIn` 이 준 부의 끝으로, `null` 이면 부 밖으로 옮기고 목차에 적는다. 그 사이에 부가 없어졌으면
+ * 책의 맨 끝, 부 밖이다. `partIn` 이 없으면 바로 앞 챕터를 따른다. 목차가 가득 찼으면 적지 않는다.
  */
-export async function moveToEndOf(
+export async function placeNew(
   ctx: Writer,
   chapter: Chapter,
-  partId: string | null,
+  partIn?: (outline: Outline) => string | null,
 ): Promise<void> {
-  if ((await getToc(ctx, chapter.projectId)) === null) {
+  const contents = await readListed(ctx, chapter.projectId);
+  if (contents === null) {
     return;
   }
-  await moveChapterTo(ctx, chapter, (outline) => {
-    const others = withoutChapter(outline, chapter._id);
-    const part = others.filter(isPart).find((each) => each.partId === partId);
-    return part ? endOfPart(part) : endOfBook(others);
-  });
-}
-
-/** 복원한 챕터가 들어갈 부. */
-export async function partIdOf(ctx: Writer, chapter: Chapter): Promise<string | null> {
-  if ((await getToc(ctx, chapter.projectId)) === null) {
-    return null;
+  const { outline } = contents;
+  const partId = partIn?.(outline);
+  const others = withoutChapter(outline, chapter._id);
+  const part = others.filter(isPart).find((each) => each.partId === partId);
+  const next =
+    partIn === undefined
+      ? outline
+      : placeChapter(outline, chapter._id, part ? endOfPart(part) : endOfBook(others));
+  const placed = (await rearrange(ctx, contents, next)) ?? contents;
+  if (hasRoom(contents.entries)) {
+    await saveEntries(ctx, chapter.projectId, contents.toc, relist(placed, chapter));
   }
-  const { outline } = await readContents(ctx, chapter.projectId);
-  return partOf(outline, chapter._id)?.partId ?? null;
 }
 
 /** 부를 만든다. `from` 이 있으면 그 챕터부터 부의 끝이나 다음 부 앞까지를 담고, 없으면 책의 맨 끝에 빈 부를 둔다. */
@@ -208,7 +226,7 @@ export const movePartTo = async (
 ): Promise<boolean> =>
   await editPart(ctx, projectId, partId, async (contents) => {
     const moved = await rearrange(ctx, contents, placePart(contents.outline, partId, after));
-    return moved && movePart(contents.entries, partId, moved.outline);
+    return moved && listStrays(moved, movePart(contents.entries, partId, moved.outline));
   });
 
 /** 부만 없앤다. 챕터는 그 자리에 남는다. */

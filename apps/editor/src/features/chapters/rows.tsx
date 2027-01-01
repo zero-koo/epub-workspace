@@ -74,8 +74,8 @@ export function Rows({
   const listRef = useRef<HTMLUListElement>(null);
   /** 초점이 있는 줄. 초점이 목록을 떠나면 `null` 이고, 다시 들어오면 지금 챕터부터다. */
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
-  /** 그린 뒤에 초점을 줄 줄. */
-  const [pendingKey, setPendingKey] = useState<string | null>(null);
+  /** 그린 뒤에 보이는 곳까지 밀 줄. */
+  const [revealed, setRevealed] = useState<{ key: string; takesFocus: boolean } | null>(null);
   const [collapsed, setCollapsed] = useCollapsedParts(book.projectId);
   const { heights, listTop, headerHeight } = useGeometry(listRef, headerRef);
   const parts = useMemo(() => outline.filter(isPart), [outline]);
@@ -126,20 +126,28 @@ export function Rows({
     }
   }, [madeKey, isMade]);
 
-  const isPendingShown = pendingKey !== null && indexOf(pendingKey) !== -1;
+  const isRevealable = revealed !== null && indexOf(revealed.key) !== -1;
   // 그리지 않은 줄에는 초점을 줄 수 없다. 그린 뒤에 준다.
   useLayoutEffect(() => {
-    if (isPendingShown) {
-      listRef.current
-        ?.querySelector<HTMLElement>(`[data-line="${pendingKey}"] :is(a, button)`)
-        ?.focus({ preventScroll: true });
-      show(pendingKey);
-      setPendingKey(null);
+    if (revealed === null || !isRevealable) {
+      return;
     }
-  }, [pendingKey, isPendingShown]);
+    if (revealed.takesFocus) {
+      listRef.current
+        ?.querySelector<HTMLElement>(`[data-line="${revealed.key}"] :is(a, button)`)
+        ?.focus({ preventScroll: true });
+    }
+    show(revealed.key);
+    setRevealed(null);
+  }, [revealed, isRevealable]);
   const focusLine = (key: string | undefined) => {
     setFocusedKey(key ?? null);
-    setPendingKey(key ?? null);
+    setRevealed(key === undefined ? null : { key, takesFocus: true });
+  };
+  /** 메뉴가 닫히며 초점이 돌아올 때까지 멀리 간 줄을 남기고, 그 줄이 보이게 민다. */
+  const follow = (key: string) => {
+    setFocusedKey(key);
+    setRevealed({ key, takesFocus: false });
   };
 
   const toggle = (partId: string, isOpen: boolean) => {
@@ -159,18 +167,6 @@ export function Rows({
     actions.move(chapter._id, place);
     follow(chapter._id);
   };
-  /** 메뉴가 닫히며 초점이 돌아올 때까지 멀리 간 줄을 남기고, 그 줄이 보이게 민다. */
-  const follow = (key: string) => {
-    setFocusedKey(key);
-    setFollowed({ key });
-  };
-  const [followed, setFollowed] = useState<{ key: string } | null>(null);
-  useEffect(() => {
-    if (followed !== null) {
-      show(followed.key);
-    }
-  }, [followed]);
-
   /** 합친 줄은 없어진다. 그 사이 원고나 다른 칸에서 쓰고 있지 않으면 앞 챕터로 간다. */
   const merge = async (chapter: Chapter) => {
     const previous = chapters[chapters.indexOf(chapter) - 1];
@@ -201,7 +197,7 @@ export function Rows({
     };
   };
   const partRow = (line: PartLine, index: number) => {
-    const { part, isOpen } = line;
+    const { part } = line;
     const { partId } = part;
     const moveBehind = (after: Anchor | null | undefined) => {
       if (after !== undefined) {
@@ -225,7 +221,6 @@ export function Rows({
           actions.removePart(part);
         }}
         onRename={() => onAsk({ kind: "renamePart", part })}
-        onToggle={() => toggle(partId, !isOpen)}
       />
     );
   };

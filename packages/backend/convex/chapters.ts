@@ -11,9 +11,10 @@ import {
 import { checkChapterTitle } from "./lib/bookFields.js";
 import { checkBody, dropImages, EMPTY_BODY } from "./lib/chapterBody.js";
 import { lastPosition, moveChapter } from "./lib/chapterOrder.js";
-import { moveToEndOf } from "./lib/parts.js";
+import type { Outline } from "./lib/outline.js";
+import { placeNew } from "./lib/parts.js";
 import { bumpProjectVersion } from "./lib/projectRevision.js";
-import { addToToc, removeFromToc } from "./lib/toc.js";
+import { removeFromToc } from "./lib/toc.js";
 import { record } from "./log.js";
 import {
   getOwned,
@@ -62,7 +63,7 @@ export const create = ownerMutation({
       ctx,
       { projectId, title, isDraft },
       doc === undefined ? { doc: EMPTY_BODY, source: "autosave" } : { doc, source: "manual" },
-      partId,
+      partId === undefined ? undefined : () => partId,
     );
     return chapterId;
   },
@@ -163,8 +164,8 @@ export const remove = ownerMutation({
   args: { chapterId: v.id("chapters") },
   handler: async (ctx, { chapterId }): Promise<null> => {
     const chapter = await getOwned(ctx, "chapters", chapterId);
-    await deleteChapter(ctx, chapter);
     await removeFromToc(ctx, chapter);
+    await deleteChapter(ctx, chapter);
     await bumpProjectVersion(ctx, chapter.projectId);
     return null;
   },
@@ -236,18 +237,15 @@ export async function insertVersion(
 type NewChapter = Pick<Doc<"chapters">, "projectId" | "title" | "isDraft">;
 type FirstBody = Pick<NewVersion, "doc" | "source" | "dropsMissingImages">;
 
-/** 챕터를 만들고 `projectVersion` 을 올린다. 만드는 자리는 `create` 와 같다. 제목은 부르는 쪽이 확인한다. */
+/** 챕터를 만들고 `projectVersion` 을 올린다. 만드는 자리는 `placeNew` 가 정한다. 제목은 부르는 쪽이 확인한다. */
 export async function addChapter(
   ctx: OwnerMutationCtx,
   chapter: NewChapter,
   body: FirstBody,
-  partId?: string | null,
+  partIn?: (outline: Outline) => string | null,
 ): Promise<Inserted & { chapterId: Id<"chapters"> }> {
   const { added, omittedImages } = await insertChapter(ctx, chapter, body);
-  await addToToc(ctx, added);
-  if (partId !== undefined) {
-    await moveToEndOf(ctx, added, partId);
-  }
+  await placeNew(ctx, added, partIn);
   await bumpProjectVersion(ctx, chapter.projectId);
   return { omittedImages, chapterId: added._id };
 }

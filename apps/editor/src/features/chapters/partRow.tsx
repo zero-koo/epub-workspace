@@ -10,14 +10,13 @@ export interface PartRowProps extends LineKeys, LinePlace {
   headerHeight: number;
   /** 끄는 챕터를 놓으면 이 부에 들어간다. */
   isTarget: boolean;
-  onToggle: () => void;
   onCreate: () => void;
   onRemove: () => void;
 }
 
 /** 부의 이름. 누르면 접고 편다. */
 export function PartRow(props: PartRowProps) {
-  const { line, headerHeight, isTarget, onToggle, onRename, onCreate, onMove, onRemove } = props;
+  const { line, headerHeight, isTarget, onFold, onRename, onCreate, onMove, onRemove } = props;
   const { part, isOpen, position, count } = line;
   const chapters = formatCount(part.chapterIds.length);
   return (
@@ -53,9 +52,8 @@ export function PartRow(props: PartRowProps) {
         <button
           {...focusable}
           aria-expanded={isOpen}
-          aria-label={`${titleOf(part)} 챕터 ${chapters}개`}
           className="flex h-full min-w-0 flex-1 items-center gap-1 rounded-row px-2 text-left font-semibold"
-          onClick={onToggle}
+          onClick={() => onFold(isOpen ? "close" : "open")}
           // biome-ignore lint/style/noInlineStyles: 붙박이 머리의 높이는 재어서 안다
           style={{ scrollMarginTop: headerHeight }}
           type="button"
@@ -68,7 +66,10 @@ export function PartRow(props: PartRowProps) {
           <span className={`min-w-0 flex-1 truncate ${part.title === "" ? "text-muted" : ""}`}>
             {titleOf(part)}
           </span>
-          <span className="shrink-0 font-normal text-label text-muted">{chapters}</span>
+          <span aria-hidden={true} className="shrink-0 font-normal text-label text-muted">
+            {chapters}
+          </span>
+          <span className="sr-only">챕터 {chapters}개</span>
         </button>
       )}
     </LineFrame>

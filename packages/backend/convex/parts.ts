@@ -3,11 +3,10 @@
 import { ConvexError, v } from "convex/values";
 import type { Id } from "./_generated/dataModel.js";
 import { checkChapterTitle } from "./lib/bookFields.js";
-import { moveChapter as moveBehind } from "./lib/chapterOrder.js";
 import type { Anchor, Outline } from "./lib/outline.js";
 import { createPart, moveChapterTo, movePartTo, removePart, renamePartTo } from "./lib/parts.js";
 import { bumpProjectVersion } from "./lib/projectRevision.js";
-import { getToc, listParts } from "./lib/toc.js";
+import { listParts } from "./lib/toc.js";
 import {
   getOwned,
   type OwnerMutationCtx,
@@ -95,19 +94,9 @@ export const moveChapter = ownerMutation({
   handler: async (ctx, { chapterId, partId, after }): Promise<null> => {
     const chapter = await getOwned(ctx, "chapters", chapterId);
     const { projectId } = chapter;
-    const previous = await checkAnchor(ctx, projectId, after);
-    // 목차가 없는 책은 부도 없어 이웃한 챕터만 읽는다.
-    const isFlat =
-      partId === null &&
-      (after === null || previous !== null) &&
-      (await getToc(ctx, projectId)) === null;
-    await bumpIf(
-      ctx,
-      projectId,
-      isFlat
-        ? (await moveBehind(ctx, chapter, previous)) !== null
-        : await moveChapterTo(ctx, chapter, () => ({ partId, after })),
-    );
+    await checkAnchor(ctx, projectId, after);
+    const isMoved = await moveChapterTo(ctx, chapter, () => ({ partId, after }));
+    await bumpIf(ctx, projectId, isMoved);
     return null;
   },
 });
@@ -118,9 +107,12 @@ const bumpIf = async (ctx: OwnerMutationCtx, projectId: Id<"projects">, isChange
   }
 };
 
-/** 챕터면 같은 책의 것인지 보고 그 챕터를 준다. */
-const checkAnchor = async (ctx: OwnerQueryCtx, projectId: Id<"projects">, after: Anchor | null) =>
-  after !== null && "chapterId" in after ? await ownedIn(ctx, projectId, after.chapterId) : null;
+/** 챕터면 같은 책의 것이어야 한다. */
+const checkAnchor = async (ctx: OwnerQueryCtx, projectId: Id<"projects">, after: Anchor | null) => {
+  if (after !== null && "chapterId" in after) {
+    await ownedIn(ctx, projectId, after.chapterId);
+  }
+};
 
 async function ownedIn(ctx: OwnerQueryCtx, projectId: Id<"projects">, chapterId: Id<"chapters">) {
   const chapter = await getOwned(ctx, "chapters", chapterId);

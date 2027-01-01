@@ -66,19 +66,19 @@ export async function moveChapter(
 
 /**
  * 챕터의 순서를 `order` 로 바꾼다. `chapters` 는 책의 모든 챕터이고, 이어진 챕터 한 묶음을 옮긴 순서여야 한다. 묶음과 건너뛴
- * 챕터 가운데 적은 쪽을 고친다.
+ * 챕터 가운데 적은 쪽을 고친다. 바꾼 순서의 챕터를 준다.
  */
 export async function reorder(
   ctx: Pick<MutationCtx, "db">,
   chapters: readonly Doc<"chapters">[],
   order: readonly Id<"chapters">[],
-): Promise<void> {
+): Promise<Doc<"chapters">[]> {
   const byId = new Map(chapters.map((chapter) => [chapter._id, chapter]));
   const moved = order.flatMap((id) => byId.get(id) ?? []);
   const isChanged = (chapter: Doc<"chapters">, index: number) => chapter !== chapters[index];
   const from = moved.findIndex(isChanged);
   if (from === -1) {
-    return;
+    return moved;
   }
   const to = moved.findLastIndex(isChanged) + 1;
   // 바뀐 구간은 두 묶음이 자리를 맞바꾼 것이다. 원래의 첫 챕터가 뒤 묶음의 처음이다.
@@ -87,6 +87,7 @@ export async function reorder(
   await (first.length <= second.length
     ? moveBlock(ctx, first, moved[from - 1] ?? null, moved[middle] ?? null)
     : moveBlock(ctx, second, moved[middle - 1] ?? null, moved[to] ?? null));
+  return moved;
 }
 
 /** 이어진 챕터들을 서로 이웃한 `previous` 와 `next` 사이에 놓고, 자리가 바뀐 챕터를 모두 준다. */
@@ -116,7 +117,7 @@ async function respaceAround(
     return [];
   }
   const { before, after } = chaptersOf(ctx, first.projectId);
-  // 다시 펴는 챕터에 바깥 경계 하나와 옮기는 챕터 자신이 더 있을 수 있다.
+  // 다시 펴는 챕터에 바깥 경계 하나와 옮기는 챕터들이 더 있을 수 있다.
   const size = RESPACED_PER_SIDE + 1 + block.length;
   const own = new Set(block.map(({ _id }) => _id));
   const others = (chapters: Doc<"chapters">[]) => chapters.filter(({ _id }) => !own.has(_id));

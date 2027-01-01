@@ -1,4 +1,4 @@
-/** 목록에 보이는 줄. 부를 접으면 그 안의 챕터는 지금 챕터만 남는다. */
+/** 목록에 보이는 줄과, 끌어 놓을 자리의 셈. 부를 접으면 그 안의 챕터는 지금 챕터만 남는다. */
 
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import {
@@ -95,13 +95,11 @@ export function topsOf(lines: readonly Line[], heights: Heights): number[] {
   return tops;
 }
 
-/** 놓으면 갈 자리와 그것을 보이는 법. */
-export type Drop<Target> = Target & {
-  mark:
-    | { kind: "line"; y: number; isInside: boolean }
-    /** 접힌 부에 놓는다. */
-    | { kind: "part"; partId: string };
-};
+/** 놓을 자리를 보이는 법. */
+export type DropMark =
+  | { kind: "line"; y: number; isInside: boolean }
+  /** 접힌 부에 놓는다. */
+  | { kind: "part"; partId: string };
 
 interface Surface {
   outline: Outline;
@@ -126,7 +124,7 @@ export function chapterDropAt(
   surface: Surface,
   chapterId: Id<"chapters">,
   y: number,
-): Drop<{ place: Place }> | null {
+): { place: Place; mark: DropMark } | null {
   const { outline } = surface;
   const { line, top, bottom, isLower, isBelow } = lineAt(surface, y);
   if (line === undefined) {
@@ -138,7 +136,7 @@ export function chapterDropAt(
     const after = before.findLast((each) => keyOf(each) !== chapterId);
     return { partId, after: after ?? null };
   };
-  const marked = (place: Place, shownAs: Drop<object>["mark"]) => {
+  const marked = (place: Place, shownAs: DropMark) => {
     const next = placeChapter(outline, chapterId, place);
     return next === null || isSameOutline(next, outline) ? null : { place, mark: shownAs };
   };
@@ -172,7 +170,7 @@ export function partDropAt(
   surface: Surface,
   partId: string,
   y: number,
-): Drop<{ after: Anchor | null }> | null {
+): { after: Anchor | null; mark: DropMark } | null {
   const { outline, lines, tops } = surface;
   const { line } = lineAt(surface, y);
   if (line === undefined) {

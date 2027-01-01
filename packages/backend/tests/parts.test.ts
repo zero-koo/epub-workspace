@@ -251,9 +251,71 @@ describe("부를 만들고 고치고 없앤다", () => {
       data: { code: "toc-full" },
     });
   });
+
+  it.each([null, "빈 부"])("목차가 가득 차도 새 챕터는 만든다(partId 가 %s)", async (partId) => {
+    const { t, as, projectId, idOf } = await setUp(["1화"]);
+    const chapterId = await idOf("1화");
+    await t.run(async ({ db }) => {
+      await db.insert("tocs", {
+        projectId,
+        entries: [
+          { depth: 0, title: "1부", partId: "1부" },
+          ...Array.from({ length: 8190 }, () => ({ depth: 1, chapterId })),
+          { depth: 0, title: "빈 부", partId: "빈 부" },
+        ],
+      });
+    });
+
+    await as.mutation(api.chapters.create, { projectId, title: "2화", partId });
+    const chapters = await as.query(api.chapters.list, { projectId });
+    expect(chapters.map(({ title }) => title)).toEqual(["1화", "2화"]);
+  });
+});
+
+describe("목차에 없는 챕터", () => {
+  it("앞에 있던 부가 옮겨져도 따라가지 않는다", async () => {
+    const { movePart, partId, shown } = await setUp(
+      ["표지", "1화", "2화"],
+      [heading("1부", link("1화", 1)), heading("2부", link("2화", 2))],
+    );
+    await movePart("1부", null);
+    expect(await shown()).toBe("1부[1화] 표지 2부[2화]");
+    await movePart("1부", { partId: await partId("2부") });
+    expect(await shown()).toBe("표지 2부[2화] 1부[1화]");
+  });
+
+  it("앞 챕터를 지우거나 합쳐도 앞의 부에 들어가지 않는다", async () => {
+    for (const edit of ["remove", "merge"] as const) {
+      const { as, idOf, shown } = await setUp(
+        ["1화", "부록", "판권"],
+        [heading("1부", link("1화", 0)), link("부록", 1)],
+      );
+      const chapterId = await idOf("부록");
+      await (edit === "remove"
+        ? as.mutation(api.chapters.remove, { chapterId })
+        : as.mutation(api.chapterOps.merge, { chapterId, into: await idOf("1화") }));
+      expect(await shown()).toBe("1부[1화] 판권");
+    }
+  });
+
+  it("새 부는 그 뒤, 책의 맨 끝에 생긴다", async () => {
+    const { addPart, shown } = await setUp(["1화", "판권"], [link("1화", 0)]);
+    await addPart("1부");
+    expect(await shown()).toBe("1화 판권 1부[]");
+  });
 });
 
 describe("챕터를 고치면 부가 따라간다", () => {
+  it("빈 부 앞의 챕터를 나누면 바로 뒤에 온다", async () => {
+    const { as, idOf, addPart, shown } = await setUp(["1화"]);
+    await addPart("1부");
+    await as.mutation(api.chapterOps.split, {
+      ...{ chapterId: await idOf("1화"), baseVersion: 1, title: "1화 (2)" },
+      ...{ head: body(), tail: body() },
+    });
+    expect(await shown()).toBe("1화 1화 (2) 1부[]");
+  });
+
   const parted = async () => {
     const book = await setUp(five);
     const first = await book.addPart("1부", "2화");
@@ -420,11 +482,10 @@ describe("가져온 책의 목차", () => {
   ];
 
   it.each(cases)("%s. 고치지 않으면 목차가 그대로다", async (_, titles, toc, expected) => {
-    const { shown, bookToc, stored } = await setUp(titles, toc);
+    const { shown, bookToc } = await setUp(titles, toc);
 
     expect(await shown()).toBe(expected);
     expect(await bookToc()).toEqual(toc);
-    expect((await stored())?.entries.some(({ partId }) => partId !== undefined)).toBe(false);
   });
 
   it("부를 고쳐도 보이지 않는 깊은 묶음과 절은 남는다", async () => {
@@ -677,18 +738,93 @@ const operations = {
     await as.mutation(api.chapters.remove, { chapterId });
     return withoutChapter(step.before, chapterId);
   },
+  merge: async ({ as }: Book, { before, at }: Step) => {
+    const order = orderOf(before);
+    const index = order.length > 1 ? 1 + (at % (order.length - 1)) : 0;
+    const [into, chapterId] = [order[index - 1], order[index]];
+    if (into === undefined || chapterId === undefined) {
+      return before;
+    }
+    await as.mutation(api.chapterOps.merge, { chapterId, into });
+    return withoutChapter(before, chapterId);
+  },
+  split: async ({ as }: Book, step: Step) => {
+    const from = chapterAt(step);
+    if (from === undefined) {
+      return step.before;
+    }
+    const { version: baseVersion } = await as.query(api.chapters.getBody, { chapterId: from });
+    const result = await as.mutation(api.chapterOps.split, {
+      ...{ chapterId: from, baseVersion, title: "뒤쪽", head: body(), tail: body() },
+    });
+    if (result.stale) {
+      throw new Error("나누지 못했다");
+    }
+    const { chapterId } = result;
+    return step.before.flatMap((item): Outline => {
+      if (!chaptersIn(item).includes(from)) {
+        return [item];
+      }
+      const ids = chaptersIn(item).flatMap((id) => (id === from ? [id, chapterId] : id));
+      return isPart(item) ? [{ ...item, chapterIds: ids }] : looseIn(ids);
+    });
+  },
 };
 
 const edits = array(
   record({
     kind: constantFrom(
       ...(["into", "into", "into", "out", "out", "movePart", "movePart"] as const),
-      ...(["addPart", "group", "group", "removePart", "create", "remove"] as const),
+      ...([
+        "addPart",
+        "group",
+        "group",
+        "removePart",
+        "create",
+        "remove",
+        "merge",
+        "split",
+      ] as const),
     ),
     ...{ at: nat(), to: nat() },
   }),
   { maxLength: 10 },
 );
+
+/** 읽는 순서대로 된 목차. 빠뜨린 챕터가 있다. */
+const partialToc = array(constantFrom("부", "부 안", "부 밖", "없음"), {
+  minLength: 1,
+  maxLength: 7,
+}).map((kinds) => {
+  const toc: { title: string; depth: number; chapter?: number }[] = [];
+  let depth = 0;
+  for (const [chapter, kind] of kinds.entries()) {
+    if (kind === "부") {
+      toc.push({ title: `${chapter}부`, depth: 0 });
+      depth = 1;
+    } else if (kind === "부 밖") {
+      depth = 0;
+    }
+    if (kind !== "없음") {
+      toc.push({ title: `${chapter}화`, depth, chapter });
+    }
+  }
+  return { titles: kinds.map((_, index) => `${index}화`), toc };
+});
+
+it("목차에 없는 챕터가 있어도 고치지 않은 챕터는 제자리에 보인다", async () => {
+  await assert(
+    property(partialToc, edits, async ({ titles, toc }, steps) => {
+      const book = await setUp(titles, nestToc(toc));
+      for (const { kind, at, to } of steps) {
+        const before = await book.outline();
+        const expected = await operations[kind](book, { before, at, to });
+        expect(await book.outline()).toEqual(expected);
+      }
+    }),
+    { numRuns: 300 },
+  );
+});
 
 it("어떻게 고쳐도 화면이 셈한 짜임과 서버의 짜임, 내보낸 목차가 같다", async () => {
   await assert(

@@ -23,6 +23,8 @@ const statusOf = (page: Page): Locator => listOf(page).getByRole("status");
 /** 보이는 줄마다 글. 부는 이름과 챕터 수다. */
 const lines = (page: Page): Locator =>
   listOf(page).locator("li :is(a, button[aria-expanded]:not([aria-haspopup]))");
+/** 부의 줄의 글. 보이는 수와 읽어 주는 수가 이어진다. */
+const partLine = (title: string, count: number) => `${title}${count}챕터 ${count}개`;
 const lineOf = (focusable: Locator): Locator => focusable.locator("xpath=ancestor::li");
 /** 이름 뒤에 단축키가 붙는다. */
 const itemOf = (page: Page, name: string): Locator =>
@@ -114,12 +116,12 @@ test("부를 만들고, 이름을 바꾸고, 없애도 챕터는 남는다", asy
   await expectAccessible(page);
   await nameField(page).fill("뒷이야기");
   await nameField(page).press("Enter");
-  await expect(lines(page)).toHaveText(["1화", "2화", "3화", "뒷이야기0"]);
+  await expect(lines(page)).toHaveText(["1화", "2화", "3화", partLine("뒷이야기", 0)]);
 
   await chooseFrom(page, linkOf(page, "2화"), "여기부터 새 부");
   await expect(nameField(page)).toHaveValue("2부");
   await nameField(page).press("Enter");
-  const grouped = ["1화", "2부2", "2화", "3화", "뒷이야기0"];
+  const grouped = ["1화", partLine("2부", 2), "2화", "3화", partLine("뒷이야기", 0)];
   await expect(lines(page)).toHaveText(grouped);
 
   await partOf(page, "2부").press("F2");
@@ -134,7 +136,7 @@ test("부를 만들고, 이름을 바꾸고, 없애도 챕터는 남는다", asy
   await expect(partOf(page, "겨울")).toBeVisible();
 
   await chooseFrom(page, partOf(page, "겨울"), "부 없애기");
-  await expect(lines(page)).toHaveText(["1화", "2화", "3화", "뒷이야기0"]);
+  await expect(lines(page)).toHaveText(["1화", "2화", "3화", partLine("뒷이야기", 0)]);
   await expect(linkOf(page, "2화")).toBeFocused();
   await expect(statusOf(page)).toHaveText("『겨울』을 없앴습니다. 챕터는 그대로 있습니다");
   await chooseFrom(page, partOf(page, "뒷이야기"), "부 없애기");
@@ -148,7 +150,9 @@ test("새 챕터는 지금 챕터가 있는 부의 끝에, 부의 메뉴로는 �
 }) => {
   const book = await openBook(page, author, TWO_PARTS, 1);
   await chooseNew(page, "새 챕터");
-  await expect(lines(page)).toHaveText([...["서문", "1부3", "1화", "2화", "5화", "2부1", "3화"]]);
+  await expect(lines(page)).toHaveText([
+    ...["서문", partLine("1부", 3), "1화", "2화", "5화", partLine("2부", 1), "3화"],
+  ]);
   await chooseFrom(page, partOf(page, "2부"), "이 부에 새 챕터");
   await expect(linkOf(page, "6화")).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("textbox", { name: "챕터 제목" })).toBeFocused();
@@ -164,7 +168,9 @@ test("챕터를 끌어 부에 넣고, 다른 부로 옮기고, 밖으로 꺼낸�
   const inner = (await lineOf(linkOf(page, "1화")).boundingBox())!;
   await expect.poll(async () => (await dropLine.boundingBox())?.x).toBe(inner.x);
   await page.mouse.up();
-  await expect(lines(page)).toHaveText([...["1부3", "1화", "서문", "2화", "2부1", "3화"]]);
+  await expect(lines(page)).toHaveText([
+    ...[partLine("1부", 3), "1화", "서문", "2화", partLine("2부", 1), "3화"],
+  ]);
   await expect(statusOf(page)).toHaveText("서문, 『1부』 3개 가운데 2번째로 옮겼습니다");
 
   await dragTo(page, linkOf(page, "1화"), partOf(page, "2부"), 0.8);
@@ -196,7 +202,9 @@ test("부를 끌면 챕터째 옮겨진다", async ({ page, author }) => {
   const book = await openBook(page, author, TWO_PARTS);
   await dragTo(page, partOf(page, "2부"), linkOf(page, "서문"), 0.2);
   await page.mouse.up();
-  await expect(lines(page)).toHaveText([...["2부1", "3화", "서문", "1부2", "1화", "2화"]]);
+  await expect(lines(page)).toHaveText([
+    ...[partLine("2부", 1), "3화", "서문", partLine("1부", 2), "1화", "2화"],
+  ]);
   await expect(statusOf(page)).toHaveText("2부, 3줄 가운데 1번째로 옮겼습니다");
   await expect
     .poll(async () => await saved(author, book))
@@ -231,14 +239,16 @@ test("마우스 없이 부 사이를 오가고, 접고 펴고, 메뉴로 옮긴�
   await expect(partOf(page, "1부")).toBeFocused();
   await page.keyboard.press("ArrowLeft");
   await expect(partOf(page, "1부")).toHaveAttribute("aria-expanded", "false");
-  await expect(lines(page)).toHaveText(["2부2", "서문", "3화", "1부2"]);
+  await expect(lines(page)).toHaveText([partLine("2부", 2), "서문", "3화", partLine("1부", 2)]);
   await page.keyboard.press("ArrowUp");
   await expect(linkOf(page, "3화")).toBeFocused();
 
   // 접힌 부로 옮기면 펴서 옮긴 줄을 보인다.
   await chooseFrom(page, linkOf(page, "3화"), "다른 부로 옮기기", "1부");
   await expect(linkOf(page, "3화")).toBeFocused();
-  await expect(lines(page)).toHaveText([...["2부1", "서문", "1부3", "1화", "2화", "3화"]]);
+  await expect(lines(page)).toHaveText([
+    ...[partLine("2부", 1), "서문", partLine("1부", 3), "1화", "2화", "3화"],
+  ]);
   await chooseFrom(page, linkOf(page, "1화"), "다른 부로 옮기기", "부 밖으로");
   await expect(linkOf(page, "1화")).toBeFocused();
   await expect
@@ -251,11 +261,11 @@ test("접은 부는 새로고침해도 접혀 있고, 지금 챕터의 줄은 �
   await partOf(page, "1부").click();
   await partOf(page, "2부").click();
   await page.reload();
-  await expect(lines(page)).toHaveText(["서문", "1부2", "2부1"]);
+  await expect(lines(page)).toHaveText(["서문", partLine("1부", 2), partLine("2부", 1)]);
 
   await page.goto(`/books/${projectId}/chapters/${chapterIds[2]}`);
   await expect(linkOf(page, "2화")).toHaveAttribute("aria-current", "page");
-  await expect(lines(page)).toHaveText(["서문", "1부2", "2화", "2부1"]);
+  await expect(lines(page)).toHaveText(["서문", partLine("1부", 2), "2화", partLine("2부", 1)]);
   await expect(partOf(page, "1부")).toHaveAttribute("aria-expanded", "false");
 });
 
@@ -296,7 +306,7 @@ test("서버가 거절하면 부가 제자리로 돌아오고 알린다", async 
       server.send(JSON.stringify(sent));
     });
   });
-  const before = ["서문", "1부2", "1화", "2화", "2부1", "3화"];
+  const before = ["서문", partLine("1부", 2), "1화", "2화", partLine("2부", 1), "3화"];
   await openBook(page, author, TWO_PARTS);
   await partOf(page, "2부").press("Alt+ArrowUp");
   await expect(listOf(page).getByRole("alert")).toHaveText("순서를 바꾸지 못했습니다.");

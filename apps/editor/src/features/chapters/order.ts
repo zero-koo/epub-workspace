@@ -1,4 +1,4 @@
-/** 목록에서 챕터와 부가 갈 자리를 고르는 셈. 끌기, 메뉴, 키보드가 모두 `Place` 하나로 모인다. */
+/** 메뉴와 키보드로 한 걸음 옮긴 챕터와 부의 자리. 끌어 놓은 자리는 `lines.ts` 가 셈한다. */
 
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import {

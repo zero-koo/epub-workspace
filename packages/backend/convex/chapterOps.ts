@@ -17,10 +17,11 @@ import {
 } from "./chapters.js";
 import { checkChapterTitle } from "./lib/bookFields.js";
 import { migrateBody, readChapter } from "./lib/chapterBody.js";
-import { isRightAfter, moveChapter } from "./lib/chapterOrder.js";
-import { moveChapterTo, partIdOf, placeBehind } from "./lib/parts.js";
+import { isRightAfter } from "./lib/chapterOrder.js";
+import { partOf } from "./lib/outline.js";
+import { moveChapterTo, placeBehind } from "./lib/parts.js";
 import { bumpProjectVersion } from "./lib/projectRevision.js";
-import { getToc, mergeInToc, splitInToc } from "./lib/toc.js";
+import { mergeInToc, splitInToc } from "./lib/toc.js";
 import {
   getOwned,
   type OwnerMutationCtx,
@@ -41,11 +42,9 @@ export const move = ownerMutation({
     if (previous !== null && previous.projectId !== chapter.projectId) {
       throw new ConvexError({ code: "not-found" });
     }
-    const isMoved =
-      (await getToc(ctx, chapter.projectId)) === null
-        ? (await moveChapter(ctx, chapter, previous)) !== null
-        : after !== chapterId &&
-          (await moveChapterTo(ctx, chapter, (outline) => placeBehind(outline, chapterId, after)));
+    const isMoved = await moveChapterTo(ctx, chapter, (outline) =>
+      placeBehind(outline, chapterId, after),
+    );
     if (isMoved) {
       await bumpProjectVersion(ctx, chapter.projectId);
     }
@@ -234,7 +233,7 @@ export const restoreAsNew = ownerMutation({
       ctx,
       { projectId, title, isDraft },
       { doc: migrateBody(body), source: "manual", dropsMissingImages: true },
-      await partIdOf(ctx, chapter),
+      (outline) => partOf(outline, chapter._id)?.partId ?? null,
     );
   },
 });

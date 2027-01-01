@@ -69,7 +69,7 @@ export const partOf = (outline: Outline, chapterId: ChapterId): Part | undefined
  * 챕터의 순서에 목차의 묶음을 입힌다. 순서는 언제나 `order` 다. `listed` 는 목차의 순서로 온 부와 챕터다.
  *
  * 목차에 없는 챕터는 바로 앞 챕터를 따른다. 부 하나는 이어진 구간 하나이고, 챕터가 흩어져 있으면 가장 긴 구간만 부이며 나머지는
- * 부 밖에 보인다. 챕터가 없는 부는 목차에서 바로 앞에 있는 것의 뒤에 온다.
+ * 부 밖에 보인다. 챕터가 없는 부는 목차에서 바로 앞에 있는 것과, 그것을 따르는 목차에 없는 챕터의 뒤에 온다.
  */
 export function arrange(order: readonly ChapterId[], listed: Outline): Outline {
   const parts = new Map(listed.filter(isPart).map((part) => [part.partId, part]));
@@ -86,17 +86,36 @@ export function arrange(order: readonly ChapterId[], listed: Outline): Outline {
       ? [{ ...part, chapterIds }]
       : chapterIds.map((chapterId) => ({ chapterId }));
   });
-  for (const [index, item] of listed.entries()) {
-    if (isPart(item) && !longest.has(item.partId)) {
-      const previous = listed
-        .slice(0, index)
-        .findLast((other) => outline.some((shown) => isAt(shown, other)));
-      const after = previous ? outline.findIndex((shown) => isAt(shown, previous)) : -1;
-      outline.splice(after + 1, 0, { ...item, chapterIds: [] });
+  return withEmptyParts(outline, listed);
+}
+
+/** 짜임에 아직 없는 부를 빈 부로 넣는다. */
+function withEmptyParts(outline: Outline, listed: Outline): Outline {
+  const shown = new Set(outline.map(keyOf));
+  const followers = new Map<string | null, Part[]>([[null, []]]);
+  let previous: string | null = null;
+  for (const item of listed) {
+    if (shown.has(keyOf(item))) {
+      previous = keyOf(item);
+    } else if (isPart(item)) {
+      followers.set(previous, [...(followers.get(previous) ?? []), { ...item, chapterIds: [] }]);
     }
   }
-  return outline;
+  const inToc = new Set<string>(listed.flatMap((item) => [keyOf(item), ...chaptersIn(item)]));
+  const placed: Outline = [];
+  let waiting = followers.get(null) ?? [];
+  for (const item of outline) {
+    if (inToc.has(keyOf(item))) {
+      placed.push(...waiting);
+      waiting = followers.get(keyOf(item)) ?? [];
+    }
+    placed.push(item);
+  }
+  return [...placed, ...waiting];
 }
+
+const keyOf = (item: OutlineItem): string =>
+  isPart(item) ? `part:${item.partId}` : item.chapterId;
 
 /** 같은 부가 이어지는 구간들. */
 function runsOf(order: readonly ChapterId[], listed: Outline) {

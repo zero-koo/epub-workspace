@@ -44,7 +44,7 @@ const TITLES: Record<ImportWarningCode, string> = {
 };
 const OTHERS = "그 밖에 바뀐 것";
 
-/** 책 정보 서랍에서 고칠 수 있는 것. 목차를 고치는 화면은 없다. */
+/** 책 정보 서랍에서 고칠 수 있는 것. 목차의 묶음은 챕터 목록에서 고친다. */
 const IN_BOOK_INFO: ReadonlySet<string> = new Set<ImportWarningCode>([
   "cover-skipped",
   "book-field-shortened",

@@ -287,6 +287,8 @@ const partOf = (title: string, names: string[]) => ({
   title,
   chapterIds: names.map(idOf),
 });
+/** 부의 줄의 글. 보이는 수와 읽어 주는 수가 이어진다. */
+const partLine = (title: string, count: number) => `${title}${count}챕터 ${count}개`;
 const lineNames = () =>
   [...document.querySelectorAll("li :is(a, button[aria-expanded]:not([aria-haspopup]))")].map(
     ({ textContent }) => textContent,
@@ -318,20 +320,25 @@ it("부가 있으면 깊이를 알리고, 없으면 지금과 같은 목록이�
 it("챕터가 없어도 부가 있으면 부를 보인다", async () => {
   server.parts = [partOf("1부", [])];
   await open([], {}, null);
-  expect(lineNames()).toEqual(["1부0"]);
+  expect(lineNames()).toEqual([partLine("1부", 0)]);
   expect(document.body.textContent).not.toContain("챕터가 없습니다.");
 });
 
 it("접은 부는 이 기기에 책마다 남는다", async () => {
   server.parts = [partOf("1부", ["1화", "2화"])];
   await open([chapter("1화"), chapter("2화")], {}, null);
-  await press("button[aria-expanded]", "1부2");
-  expect(lineNames()).toEqual(["1부2"]);
+  await press("button[aria-expanded]", partLine("1부", 2));
+  expect(lineNames()).toEqual([partLine("1부", 2)]);
   await settle(() => root.unmount());
   root = createRoot(document.querySelector("div")!);
   await open([chapter("1화"), chapter("2화")], {}, null);
-  expect(lineNames()).toEqual(["1부2"]);
-  expect(Object.keys(localStorage)).toEqual([`collapsedParts:${projectId}`]);
+  expect(lineNames()).toEqual([partLine("1부", 2)]);
+
+  await settle(() => root.unmount());
+  root = createRoot(document.querySelector("div")!);
+  const other = { projectId: "other" as Id<"projects"> };
+  await open([chapter("1화"), chapter("2화")], other, null);
+  expect(lineNames()).toEqual([partLine("1부", 2), "1화", "2화"]);
 });
 
 it("부를 불러오지 못하면 목록 대신 알린다", async () => {
