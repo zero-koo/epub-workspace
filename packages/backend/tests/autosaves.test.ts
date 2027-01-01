@@ -160,7 +160,7 @@ describe("단계별 보존", () => {
 
   it("오래된 현재 버전과 autosave 가 아닌 버전은 남고, 구간의 하나로 치지도 않는다", async () => {
     const { chapterId, addSuperseded, rows, unpaired, cleanUp } = await setUp();
-    const sources = ["manual", "import", "pre-import-overwrite"] as const;
+    const sources = ["manual", "import", "pre-import-overwrite", "pre-replace"] as const;
     const protectedIds = await addSuperseded(
       chapterId,
       [NOW - 100 * DAY, today(8, 1), today(8, 2)].flatMap((at) =>

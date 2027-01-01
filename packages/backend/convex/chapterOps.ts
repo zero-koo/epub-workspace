@@ -147,6 +147,7 @@ const IS_KEPT: Record<Doc<"chapterVersions">["source"], boolean> = {
   manual: true,
   import: true,
   "pre-import-overwrite": true,
+  "pre-replace": true,
 };
 const KEPT_SOURCES = (Object.keys(IS_KEPT) as (keyof typeof IS_KEPT)[]).filter(
   (source) => IS_KEPT[source],

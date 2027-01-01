@@ -272,6 +272,8 @@ export async function insertChapter(
 /** 밀려나는 본문을 지워지지 않는 기록으로 남긴다. `memo` 는 메모가 없을 때만 단다. */
 interface Keep {
   memo?: string;
+  /** 밀려난 자동 저장이 얻는 출처. 주지 않으면 `manual` 이다. */
+  source?: "manual" | "pre-replace";
 }
 
 type Edit = Omit<NewVersion, "projectId" | "version" | "savedAt"> & {
@@ -311,7 +313,7 @@ export async function supersede(
   }
   await ctx.db.patch("chapterVersions", current._id, {
     supersededAt: savedAt,
-    ...(isPromoted && { source: "manual" }),
+    ...(isPromoted && { source: keep.source ?? "manual" }),
     ...(keep?.memo !== undefined && current.memo === undefined && { memo: keep.memo }),
   });
 }

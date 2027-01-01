@@ -147,6 +147,9 @@ const matrix: readonly Row[] = [
     ...{ chapterId: chapters, partId: null, after: { chapterId: nextChapter } },
   })),
 
+  row(api.bookText.read, ({ projects }) => ({ projectId: projects, after: 0 })),
+  row(api.bookText.replace, ({ chapters }) => ({ chapterId: chapters, doc, baseVersion: 1 })),
+
   row(api.assets.list, ({ projects }) => ({
     projectId: projects,
     paginationOpts: { numItems: 10, cursor: null },

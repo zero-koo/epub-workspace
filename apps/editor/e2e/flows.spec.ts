@@ -366,7 +366,7 @@ test("1,000 챕터가 넘는 책을 가져와 열고, 제목으로 찾아 열고
 
   await page.getByRole("button", { name: "검색" }).press("Enter");
   await page.getByRole("textbox", { name: "찾는 말" }).fill("777화");
-  await page.getByRole("region", { name: "찾기" }).getByRole("link").press("Enter");
+  await page.getByRole("region", { name: "찾기와 바꾸기" }).getByRole("link").press("Enter");
   await expect(current).toHaveText("777화");
   await expect(current).toBeInViewport({ ratio: 1 });
   await expect(manuscript(page)).toBeVisible();
