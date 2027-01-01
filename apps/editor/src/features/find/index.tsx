@@ -1,56 +1,146 @@
 import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
-import { Link, useParams } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import type { Editor } from "@tiptap/core";
+import type { Node } from "@tiptap/pm/model";
 import { useEditorState } from "@tiptap/react";
-import { ChevronDown, ChevronUp } from "lucide-react";
-import { type ReactNode, useEffect, useEffectEvent, useId, useRef, useState } from "react";
-import type { PanelProps } from "../../contracts.js";
+import {
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { BookSession, PanelProps } from "../../contracts.js";
 import { formatCount } from "../../lib/format.js";
 import { useLiveQuery } from "../../lib/liveQuery.js";
-import { isComposing, useShortcuts } from "../../lib/shortcuts.js";
-import { IconButton } from "../../ui/button.js";
-import { TextField } from "../../ui/field.js";
-import { Loading, Skeleton } from "../../ui/states.js";
-import { clearSearch, type Found, foundOf, searchFor, showCurrent, stepTo } from "./extensions.js";
-import { SidePanel } from "./sidePanel.js";
+import { isComposing, shortcutLabel, useShortcuts } from "../../lib/shortcuts.js";
+import { Button } from "../../ui/button.js";
+import { NotedField } from "../../ui/field.js";
+import { notify } from "../../ui/notices.js";
+import { Segments } from "../../ui/segments.js";
+import type { BookBodies } from "../writing/bookBodies.js";
+import { type BookSearch, type FoundChapter, useBookSearch } from "./bookSearch.js";
+import { createPicker, type Excluded, NONE_EXCLUDED, toggled } from "./choice.js";
+import {
+  clearSearch,
+  type Found,
+  foundOf,
+  goTo,
+  searchFor,
+  showCurrent,
+  stepTo,
+} from "./extensions.js";
+import { Outcome, summaryOf } from "./outcome.js";
+import { type Place, queryFrom } from "./places.js";
+import { replaceInEditor } from "./replace.js";
+import { Places, type PlacesProps, Titles } from "./results.js";
+import type { Replacement } from "./rewrite.js";
+import { PanelFooter, SidePanel } from "./sidePanel.js";
+import { InBook, InChapter } from "./status.js";
 import { withTitle } from "./titles.js";
+import { type Rewriter, useRewrite } from "./useRewrite.js";
 
-const MAX_TITLES = 50;
-const NOT_FOUND = <p className="text-muted">찾는 말이 없습니다.</p>;
+type ChapterId = Id<"chapters">;
+type Scope = "chapter" | "book";
+
+const SCOPES = [
+  { value: "chapter", label: "이 챕터" },
+  { value: "book", label: "책 전체" },
+] as const;
+const HINTS: Record<Scope, string> = {
+  chapter: "지금 챕터의 본문과 모든 챕터의 제목에서 찾습니다",
+  book: "모든 챕터의 본문과 제목에서 찾습니다",
+};
 
 export interface FindProps extends PanelProps {
-  /** 열려 있는 챕터가 없으면 `null` 이다. */
-  editor: Editor | null;
-  projectId: Id<"projects">;
+  book: BookSession;
+  bodies: BookBodies;
+  /** 닫은 사이에 끝난 일의 결과를 보려고 연다. */
+  onOpen: () => void;
 }
 
-/** 찾기(docs/SCREENS.md §9.8). */
-export function Find({ open, editor, projectId, onClose }: FindProps) {
+/** 찾기와 바꾸기(docs/SCREENS.md §9.8). */
+export function Find({ open, book, bodies, onClose, onOpen }: FindProps) {
+  const isHere = useRef(true);
+  useEffect(() => {
+    isHere.current = true;
+    return () => {
+      isHere.current = false;
+    };
+  }, []);
+  const rewriter = useRewrite(book, bodies, (ended) => {
+    if (!isHere.current) {
+      notify(summaryOf(ended));
+    } else if (!open) {
+      notify(summaryOf(ended), { label: "보기", run: onOpen });
+    }
+  });
+  const editor = book.current?.editor ?? null;
   return (
     <SidePanel
       onClose={onClose}
       onFocusManuscript={() => editor?.commands.focus(null, { scrollIntoView: false })}
       open={open}
-      title="찾기"
+      title="찾기와 바꾸기"
     >
-      <Search editor={editor} projectId={projectId} />
+      <Search bodies={bodies} book={book} editor={editor} rewriter={rewriter} />
     </SidePanel>
   );
 }
 
-function Search({ editor, projectId }: Pick<FindProps, "editor" | "projectId">) {
+interface SearchProps {
+  book: BookSession;
+  bodies: BookBodies;
+  /** 열려 있는 챕터가 없으면 `null` 이다. */
+  editor: Editor | null;
+  rewriter: Rewriter;
+}
+
+function Search({ book, bodies, editor, rewriter }: SearchProps) {
+  const { projectId, current } = book;
+  const navigate = useNavigate();
+  const { value: chapters } = useLiveQuery(api.chapters.list, { projectId });
   const [query, setQuery] = useState("");
+  /** `null` 이면 찾기만 한다. 비어 있으면 찾은 말을 지운다. */
+  const [replacement, setReplacement] = useState<string | null>(null);
+  const [scope, setScope] = useState<Scope>("chapter");
+  const [excluded, setExcluded] = useState<Excluded>(NONE_EXCLUDED);
+  const [replaced, setReplaced] = useState<Replaced | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const outcomeRef = useRef<HTMLDivElement>(null);
+  /** 목록에서 고른 다른 챕터의 자리. 그 챕터가 열리면 간다. */
+  const going = useRef<{ chapterId: ChapterId; from: number } | null>(null);
   const found = useEditorState({
     editor,
     // 받은 `editor` 는 다음에 글이 바뀔 때까지 앞 챕터의 것일 수 있다.
     selector: () => (editor === null ? null : foundOf(editor)),
     equalityFn: Object.is,
   });
+  const openId = current?.chapterId;
+  const open = useMemo(
+    () =>
+      openId === undefined || found === null ? null : { chapterId: openId, places: found.matches },
+    [openId, found],
+  );
+  const folded = queryFrom(query);
+  const isSearching = folded !== "";
+  const inBook = useBookSearch({
+    ...{ store: bodies, book, chapters, open },
+    query: folded,
+    isOn: scope === "book",
+  });
 
-  // 챕터를 바꾸면 새 원고에서도 찾는다. 보던 자리는 옮기지 않는다.
-  const searchAgain = useEffectEvent((opened: Editor) => searchFor(opened, query));
+  // 챕터를 바꾸면 새 원고에서도 찾는다. 고른 자리가 있으면 그리로 가고, 없으면 보던 자리를 옮기지 않는다.
+  const searchAgain = useEffectEvent((opened: Editor) => {
+    searchFor(opened, query);
+    if (going.current !== null && going.current.chapterId === openId) {
+      goTo(opened, going.current.from);
+    }
+    going.current = null;
+  });
   useEffect(() => {
     if (editor !== null) {
       searchAgain(editor);
@@ -65,117 +155,251 @@ function Search({ editor, projectId }: Pick<FindProps, "editor" | "projectId">) 
     },
   });
 
+  // 누른 버튼이 사라지므로 결과로 초점을 옮긴다.
+  const isRunning = rewriter.state.kind === "running";
+  useLayoutEffect(() => {
+    if (isRunning || replaced !== null) {
+      outcomeRef.current?.focus();
+    }
+  }, [isRunning, replaced]);
+
   const step = (by: 1 | -1) => {
     if (editor !== null) {
       stepTo(editor, by);
     }
   };
+  /** 찾거나 바꿀 것이 달라지면 앞의 결과를 치운다. */
+  const startOver = () => {
+    setReplaced(null);
+    rewriter.dismiss();
+  };
+  const go = (chapterId: ChapterId, { from }: Place) => {
+    if (editor !== null && chapterId === openId) {
+      goTo(editor, from);
+    } else {
+      going.current = { chapterId, from };
+      void navigate({
+        to: "/books/$projectId/chapters/$chapterId",
+        params: { projectId, chapterId },
+      });
+    }
+  };
 
+  const inChapter: FoundChapter[] = open === null ? [] : [{ ...open, title: "", body: null }];
+  const shown = scope === "book" ? inBook.found : inChapter;
+  const count = countIn(shown);
+  const replace = (picked: readonly Replacement[]) => {
+    startOver();
+    if (scope === "book") {
+      rewriter.replace(picked, replacement ?? "");
+    } else if (editor !== null) {
+      // 읽기만 하는 원고는 누르는 사이에도 생긴다.
+      if (editor.isEditable) {
+        replaceInEditor(editor, picked[0]?.places ?? [], replacement ?? "");
+      }
+      setReplaced({
+        count: editor.isEditable ? countIn(picked) : 0,
+        doc: editor.state.doc,
+      });
+    }
+  };
+
+  const isCounted = isSearching && (scope === "book" ? inBook.isDone : found !== null);
+  const titled = withTitle(chapters ?? [], query);
   return (
     <>
-      <TextField
-        autoComplete="off"
-        label="찾는 말"
+      <Segments
+        disabled={isRunning}
+        label="찾을 곳"
         onChange={(next) => {
-          setQuery(next);
-          if (editor !== null) {
-            searchFor(editor, next);
-            showCurrent(editor);
-          }
+          setScope(next);
+          startOver();
         }}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && !isComposing(event)) {
-            event.preventDefault();
-            step(event.shiftKey ? -1 : 1);
-          }
-        }}
-        ref={inputRef}
-        value={query}
+        options={SCOPES}
+        value={scope}
       />
-      {query.trim() !== "" && (
-        <>
-          <Group title="이 챕터">
-            {found === null ? (
-              <p className="text-muted">본문이 열리면 찾습니다.</p>
-            ) : (
-              <InChapter found={found} onStep={step} />
-            )}
-          </Group>
-          <Group title="챕터 제목">
-            <Titles projectId={projectId} query={query} />
-          </Group>
-        </>
+      <div className="flex flex-col gap-2">
+        <NotedField
+          disabled={isRunning}
+          label="찾는 말"
+          note={<span role="status">{isCounted ? `${formatCount(count)}곳` : null}</span>}
+          onChange={(next) => {
+            setQuery(next);
+            setExcluded(NONE_EXCLUDED);
+            startOver();
+            if (editor !== null) {
+              searchFor(editor, next);
+              showCurrent(editor);
+            }
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !isComposing(event)) {
+              event.preventDefault();
+              step(event.shiftKey ? -1 : 1);
+            }
+          }}
+          placeholder="찾는 말"
+          ref={inputRef}
+          value={query}
+        />
+        <NotedField
+          disabled={isRunning}
+          label="바꿀 말"
+          note={<span aria-hidden={true}>바꿀 말</span>}
+          onChange={(next) => {
+            setReplacement(next);
+            startOver();
+          }}
+          onFocus={() => setReplacement((now) => now ?? "")}
+          value={replacement ?? ""}
+        />
+      </div>
+      <section
+        aria-label="바꾼 결과"
+        className="flex flex-col gap-2 outline-none empty:hidden"
+        ref={outcomeRef}
+        tabIndex={-1}
+      >
+        {replaced !== null && editor !== null && (
+          <ReplacedHere editor={editor} key={openId} replaced={replaced} />
+        )}
+        <Outcome
+          projectId={projectId}
+          rewriter={rewriter}
+          titles={new Map(chapters?.map(({ _id, title }) => [_id, title]))}
+        />
+      </section>
+      {!isSearching && <p className="text-muted text-status">{HINTS[scope]}</p>}
+      {isSearching && !isRunning && (
+        <Results
+          excluded={excluded}
+          found={found}
+          inBook={scope === "book" ? inBook : null}
+          key={`${scope} ${folded}`}
+          onGo={go}
+          onReplace={replace}
+          onStep={step}
+          onToggle={(chapterId, key) => setExcluded(toggled(excluded, chapterId, key))}
+          replacement={replacement}
+          shown={shown}
+          titles={
+            titled.length > 0 && (
+              <Titles chapters={titled} isReplacing={replacement !== null} projectId={projectId} />
+            )
+          }
+        />
       )}
-      <p className="text-muted text-status">지금 챕터의 본문과 모든 챕터의 제목에서 찾습니다</p>
     </>
   );
 }
 
-function Group({ title, children }: { title: string; children: ReactNode }) {
-  const id = useId();
-  return (
-    <section aria-labelledby={id} className="flex flex-col gap-2">
-      <h3 className="font-medium" id={id}>
-        {title}
-      </h3>
-      {children}
-    </section>
-  );
-}
+const countIn = (chapters: readonly { places: readonly Place[] }[]): number =>
+  chapters.reduce((sum, { places }) => sum + places.length, 0);
 
-function InChapter({
-  found: { matches, current },
-  onStep,
-}: {
-  found: Found;
+interface ResultsProps {
+  /** 열려 있는 원고에서 찾은 것. */
+  found: Found | null;
+  /** 이 챕터에서만 찾으면 `null` 이다. */
+  inBook: BookSearch | null;
+  shown: readonly FoundChapter[];
+  /** 제목에서 찾은 챕터. */
+  titles: ReactNode;
+  replacement: string | null;
+  excluded: Excluded;
+  onToggle: PlacesProps["onToggle"];
+  onGo: PlacesProps["onGo"];
   onStep: (by: 1 | -1) => void;
-}) {
-  const isEmpty = matches.length === 0;
+  onReplace: (picked: readonly Replacement[]) => void;
+}
+
+function Results({
+  found,
+  inBook,
+  shown,
+  titles,
+  replacement,
+  excluded,
+  onToggle,
+  onGo,
+  onStep,
+  onReplace,
+}: ResultsProps) {
+  const pick = useMemo(() => createPicker(replacement ?? "", excluded), [replacement, excluded]);
+  const count = countIn(shown);
+  const picked =
+    replacement === null
+      ? []
+      : shown
+          .map(({ chapterId, body, places }) => ({
+            ...{ chapterId, body },
+            places: pick(chapterId, places),
+          }))
+          .filter(({ places }) => places.length > 0);
+  const pickedCount = countIn(picked);
   return (
-    <div className="flex min-h-8 items-center gap-1">
-      <div className="flex-1" role="status">
-        {isEmpty ? NOT_FOUND : `${formatCount(current + 1)} / ${formatCount(matches.length)}`}
-      </div>
-      <IconButton disabled={isEmpty} icon={ChevronUp} label="이전" onClick={() => onStep(-1)} />
-      <IconButton disabled={isEmpty} icon={ChevronDown} label="다음" onClick={() => onStep(1)} />
-    </div>
+    <>
+      {titles}
+      {inBook === null ? (
+        <InChapter found={found} onStep={onStep} />
+      ) : (
+        <InBook count={count} search={inBook} />
+      )}
+      <Places
+        chapters={shown}
+        current={found?.matches[found.current]}
+        excluded={excluded}
+        isGrouped={inBook !== null}
+        onGo={onGo}
+        onToggle={onToggle}
+        replacement={replacement}
+      />
+      {replacement !== null && count > 0 && (
+        <PanelFooter>
+          <p className="text-muted text-status">
+            {count > pickedCount && `${formatCount(count - pickedCount)}곳은 그대로 둡니다`}
+          </p>
+          <Button
+            disabled={inBook?.isDone === false || pickedCount === 0}
+            onClick={() => onReplace(picked)}
+            variant="primary"
+          >
+            {`${formatCount(pickedCount)}곳 ${replacement === "" ? "지우기" : "바꾸기"}`}
+          </Button>
+        </PanelFooter>
+      )}
+    </>
   );
 }
 
-function Titles({ projectId, query }: { projectId: Id<"projects">; query: string }) {
-  const { value: chapters } = useLiveQuery(api.chapters.list, { projectId });
-  const { chapterId: openId } = useParams({ strict: false });
-  if (chapters === undefined) {
-    return (
-      <Loading label="챕터 제목을 불러오는 중">
-        <Skeleton className="h-8 w-full" />
-      </Loading>
-    );
-  }
-  const matches = withTitle(chapters, query);
-  if (matches.length === 0) {
-    return NOT_FOUND;
+interface Replaced {
+  /** 0 이면 원고가 읽기만 하는 중이라 바꾸지 못했다. */
+  count: number;
+  /** 바꾼 직후의 글. */
+  doc: Node;
+}
+
+function ReplacedHere({
+  editor,
+  replaced: { count, doc },
+}: {
+  editor: Editor;
+  replaced: Replaced;
+}) {
+  // 그 뒤에 글을 고쳤으면 되돌리기가 그것부터 되돌린다.
+  const isLatest = useEditorState({ editor, selector: () => editor.state.doc === doc });
+  if (count === 0) {
+    return <p role="status">원고 위의 물음에 먼저 답해 주세요. 바꾼 곳이 없습니다.</p>;
   }
   return (
     <>
-      <ul className="-mx-2 flex flex-col">
-        {matches.slice(0, MAX_TITLES).map(({ _id, title }) => (
-          <li key={_id}>
-            <Link
-              aria-current={_id === openId ? "page" : undefined}
-              className="flex min-h-8 items-center rounded-row px-2 py-1 hover:bg-selected aria-[current=page]:bg-selected aria-[current=page]:font-semibold"
-              params={{ projectId, chapterId: _id }}
-              to="/books/$projectId/chapters/$chapterId"
-            >
-              <span className="min-w-0 truncate">{title}</span>
-            </Link>
-          </li>
-        ))}
-      </ul>
-      {matches.length > MAX_TITLES && (
-        <p className="text-muted text-status">
-          {`맞는 챕터 ${formatCount(matches.length)}개 가운데 ${MAX_TITLES}개입니다. 찾는 말을 더 적어 주세요.`}
-        </p>
+      <p className="font-medium" role="status">{`${formatCount(count)}곳을 바꿨습니다.`}</p>
+      {isLatest && (
+        <>
+          <p className="text-muted text-status">{`원고에서 ${shortcutLabel("Z")}를 눌러도 한 번에 돌아옵니다.`}</p>
+          <div>
+            <Button onClick={() => editor.chain().undo().focus().run()}>되돌리기</Button>
+          </div>
+        </>
       )}
     </>
   );

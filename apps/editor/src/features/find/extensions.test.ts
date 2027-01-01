@@ -198,7 +198,11 @@ it("글을 어떻게 고쳐도 표시가 찾은 자리와 같다", async () => {
           }));
           marked.sort((a, b) => a.from - b.from);
           expect(marked).toEqual(
-            matches.map((match, index) => ({ ...match, isCurrent: index === current })),
+            matches.map((match, index) => ({
+              from: match.from,
+              to: match.to,
+              isCurrent: index === current,
+            })),
           );
           expect(matches.map(textOf)).toEqual(matches.map(() => "하나"));
         }

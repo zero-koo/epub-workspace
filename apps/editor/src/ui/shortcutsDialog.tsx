@@ -4,7 +4,7 @@ import { Dialog } from "./dialog.js";
 /** docs/SCREENS.md §3.5 의 표. */
 const SHORTCUTS: readonly { key: string; does: string }[] = [
   { key: "S", does: "바로 저장" },
-  { key: "F", does: "찾기" },
+  { key: "F", does: "찾기와 바꾸기" },
   { key: "\\", does: "미리보기 켜고 끄기" },
   { key: "B", does: "굵게" },
   { key: "I", does: "기울임" },

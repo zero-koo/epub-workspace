@@ -134,6 +134,10 @@ export function openChapter({
   };
 
   const replaceBody = (doc: ChapterDoc, version: number) => {
+    // 책 전체에서 바꾸는 동안 챕터를 옮기면 닫힌 뒤에 답이 온다.
+    if (isClosed) {
+      return;
+    }
     replacements += 1;
     baseVersion = version;
     replaceDoc(editor, doc);
@@ -201,6 +205,9 @@ export function openChapter({
     return SEVERITY[titleResult] > SEVERITY[bodyResult] ? titleResult : bodyResult;
   };
   const setPaused = (paused: boolean) => {
+    if (isClosed) {
+      return;
+    }
     isPaused = paused;
     editor.setEditable(!paused, false);
     for (const saver of savers) {

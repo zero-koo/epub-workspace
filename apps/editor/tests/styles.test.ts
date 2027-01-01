@@ -59,6 +59,7 @@ const OTHER_PAIRS: Record<string, [over: string, under: string]> = {
   "primary 위의 on-primary": ["on-primary", "primary"],
   "danger-bg 위의 danger": ["danger", "danger-bg"],
   "warning-bg 위의 warning": ["warning", "warning-bg"],
+  "success-bg 위의 success": ["success", "success-bg"],
   "found 위의 원고 글": ["text", "found"],
   "found-current 위의 글(언제나 어두운 글)": ["on-found-current", "found-current"],
 };

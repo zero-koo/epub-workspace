@@ -99,7 +99,7 @@ async function settledBase({ convex, hold, seen }: Target): Promise<number | Blo
 }
 
 /** 끊긴 채 보내면 Convex 가 쌓아 두었다가, 작가가 잊은 뒤에 되돌린다. */
-const isOffline = (convex: ConvexReactClient): boolean =>
+export const isOffline = (convex: ConvexReactClient): boolean =>
   !(navigator.onLine && convex.connectionState().isWebSocketConnected);
 
 async function followServer({ convex, hold, chapterId }: Target): Promise<void> {
