@@ -51,6 +51,37 @@ export function TextField({
   );
 }
 
+export interface NotedFieldProps
+  extends Omit<
+    ComponentProps<"input">,
+    "className" | "style" | "defaultValue" | "value" | "onChange"
+  > {
+  /** 읽는 이름. 보이지 않으므로 `note` 나 `placeholder` 가 무슨 칸인지 알려야 한다. */
+  label: string;
+  /** 칸 안의 오른쪽에 흐리게 두는 말. */
+  note: ReactNode;
+  value: string;
+  onChange: (value: string) => void;
+}
+
+/** 좁은 곳에 두는 이름 없는 칸. */
+export function NotedField({ label, note, onChange, disabled = false, ...props }: NotedFieldProps) {
+  return (
+    <Field.Root
+      className="flex h-8 items-center rounded-control border border-control bg-bg focus-within:outline-2 focus-within:outline-focus focus-within:outline-offset-2 data-disabled:opacity-50"
+      disabled={disabled}
+    >
+      <Field.Control
+        {...props}
+        aria-label={label}
+        className="h-full min-w-0 flex-1 rounded-control bg-transparent px-3 text-text outline-none placeholder:text-muted"
+        onValueChange={onChange}
+      />
+      <span className="shrink-0 pr-3 text-muted text-status">{note}</span>
+    </Field.Root>
+  );
+}
+
 export interface TextAreaProps
   extends TextProps,
     Omit<ComponentProps<"textarea">, "className" | "style" | "defaultValue" | keyof TextProps> {}

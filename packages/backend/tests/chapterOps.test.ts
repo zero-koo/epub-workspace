@@ -382,6 +382,21 @@ describe("chapterOps.merge", () => {
     expect(await body(into)).toMatchObject({ doc: docOf(paragraph("하나")) });
   });
 
+  it("합친 챕터의 찾아 바꾸기 전 글도 앞 챕터의 기록으로 남는다", async () => {
+    const { author, into, chapterId, merge, save, versions } = await setUpTwo();
+    const before = docOf(paragraph("바꾸기 전"));
+    await save(chapterId, before, 1);
+    await author.as.mutation(api.bookText.replace, {
+      ...{ chapterId, doc: docOf(paragraph("바꾼 뒤")), baseVersion: 2 },
+    });
+
+    await merge();
+
+    const kept = (await versions(into)).find(({ source }) => source === "pre-replace")!;
+    const { doc } = await author.as.query(api.chapterOps.getVersionBody, { versionId: kept._id });
+    expect(doc).toBe(before);
+  });
+
   it("각주의 id 와 번호가 겹치지 않고 이미지는 앞 챕터의 것이 된다", async () => {
     const { t, into, chapterId, merge, save, body, addImages, shownBy } = await setUpTwo();
     const [first, second] = await addImages(2);

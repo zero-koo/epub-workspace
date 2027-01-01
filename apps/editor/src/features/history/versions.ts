@@ -14,6 +14,7 @@ const SOURCE_LABELS: Record<Version["source"], string> = {
   manual: "직접 저장",
   import: "가져온 첫 본문",
   "pre-import-overwrite": "가져오기 전",
+  "pre-replace": "찾아 바꾸기 전",
 };
 
 export const sourceLabel = ({ source, memo }: Pick<Version, "source" | "memo">): string =>

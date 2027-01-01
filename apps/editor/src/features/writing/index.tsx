@@ -1,8 +1,8 @@
 import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import { CatchBoundary, type ErrorComponentProps, useRouter } from "@tanstack/react-router";
-import { useConvexAuth } from "convex/react";
-import { type ReactNode, useEffect, useState } from "react";
+import { useConvex, useConvexAuth } from "convex/react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useLiveQuery, valueOrThrow } from "../../lib/liveQuery.js";
 import { errorCode } from "../../lib/messages.js";
 import { MANUSCRIPT_FONT, rememberChapter, useSetting } from "../../lib/settings.js";
@@ -17,6 +17,7 @@ import { History, KeepVersion } from "../history/index.js";
 import { Images } from "../images/index.js";
 import { Recovery } from "../recovery/index.js";
 import { Stats } from "../stats/index.js";
+import { type BookBodies, createBookBodies } from "./bookBodies.js";
 import { charactersOf, useDocValue } from "./editorValue.js";
 import { WritingFrame } from "./frame.js";
 import { LivePreview } from "./livePreview.js";
@@ -49,6 +50,7 @@ export function Writing({ projectId, chapterId, at }: WritingProps) {
     setWindow,
   );
   const { current } = book;
+  const bodies = useBookBodies(projectId);
   const editor = current?.editor ?? null;
   const characters = useDocValue(editor, charactersOf);
   const closeWindow = () => setWindow(null);
@@ -118,10 +120,11 @@ export function Writing({ projectId, chapterId, at }: WritingProps) {
         sidePanels={
           <Beside>
             <Find
-              editor={editor}
+              bodies={bodies}
+              book={book}
               onClose={closeSide}
+              onOpen={() => setSide("find")}
               open={side === "find"}
-              projectId={projectId}
             />
             <Stats
               editor={editor}
@@ -183,6 +186,18 @@ function SignedOutOnly({ error }: ErrorComponentProps) {
     throw error;
   }
   return null;
+}
+
+/** 책 전체의 글. 찾기가 처음 물을 때 읽고, 집필 화면을 떠나면 함께 사라진다. */
+function useBookBodies(projectId: Id<"projects">): BookBodies {
+  const convex = useConvex();
+  return useMemo(
+    () =>
+      createBookBodies(
+        async (after) => await convex.query(api.bookText.read, { projectId, after }),
+      ),
+    [convex, projectId],
+  );
 }
 
 /** 명조를 고를 때만 글꼴 파일을 받는다(docs/SCREENS.md §2.4). */
