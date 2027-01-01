@@ -111,11 +111,14 @@ export const saveManual = ownerMutation({
     memo: v.optional(v.string()),
     keepsReplaced: v.optional(v.boolean()),
   },
-  handler: async (ctx, edit): Promise<SaveResult> => {
+  handler: async (ctx, { keepsReplaced, ...edit }): Promise<SaveResult> => {
     if (Array.from(edit.memo ?? "").length > MAX_MEMO_CHARACTERS) {
       throw new ConvexError({ code: "memo-too-long" });
     }
-    const { stale, version } = await saveBody(ctx, { ...edit, source: "manual" });
+    const { stale, version } = await saveBody(ctx, {
+      ...{ ...edit, source: "manual" },
+      ...(keepsReplaced && { keepsReplacedAs: "manual" }),
+    });
     return { stale, version };
   },
 });
@@ -234,13 +237,13 @@ export async function addChapter(
 
 type Edit = Omit<NewVersion, "projectId" | "version" | "savedAt"> & {
   baseVersion: number;
-  /** 켜면 밀려나는 자동 저장을 수동 저장으로 바꾼다. 그대로 두면 한 시간 뒤부터 정리 작업이 지울 수 있다. */
-  keepsReplaced?: boolean | undefined;
+  /** 밀려나는 자동 저장을 이 출처로 바꾼다. 그대로 두면 한 시간 뒤부터 정리 작업이 지울 수 있다. */
+  keepsReplacedAs?: "manual" | "pre-replace";
 };
 
 export async function saveBody(
   ctx: OwnerMutationCtx,
-  { baseVersion, keepsReplaced = false, ...edit }: Edit,
+  { baseVersion, keepsReplacedAs, ...edit }: Edit,
 ): Promise<SaveResult & Inserted> {
   const { projectId } = await getOwned(ctx, "chapters", edit.chapterId);
   const current = await currentVersionOf(ctx, edit.chapterId);
@@ -248,8 +251,8 @@ export async function saveBody(
     record({ event: "chapter.save_stale", userId: ctx.owner._id, projectId });
     return { stale: true, version: current.version, omittedImages: 0 };
   }
-  const isPromoted = keepsReplaced && current.source === "autosave";
-  if (isPromoted) {
+  const keptAs = current.source === "autosave" ? keepsReplacedAs : undefined;
+  if (keptAs !== undefined) {
     // 새 본문이 챕터의 참조를 바꾸기 전에 옮긴다.
     await keepBodyRefs(ctx, current);
   }
@@ -258,7 +261,7 @@ export async function saveBody(
   const { omittedImages } = await insertVersion(ctx, { ...edit, projectId, version, savedAt });
   await ctx.db.patch("chapterVersions", current._id, {
     supersededAt: savedAt,
-    ...(isPromoted && { source: "manual" }),
+    ...(keptAs !== undefined && { source: keptAs }),
   });
   await bumpProjectVersion(ctx, projectId);
   return { omittedImages, stale: false, version };

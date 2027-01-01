@@ -62,7 +62,7 @@ export const restore = ownerMutation({
     const { chapter, ...body } = await readVersion(ctx, versionId);
     return await saveBody(ctx, {
       ...{ chapterId: chapter._id, baseVersion, source: "manual" },
-      ...{ doc: migrateBody(body), dropsMissingImages: true, keepsReplaced: true },
+      ...{ doc: migrateBody(body), dropsMissingImages: true, keepsReplacedAs: "manual" },
     });
   },
 });

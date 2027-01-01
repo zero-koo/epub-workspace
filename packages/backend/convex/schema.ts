@@ -154,6 +154,8 @@ export default defineSchema({
       v.literal("manual"),
       v.literal("import"),
       v.literal("pre-import-overwrite"),
+      // 책 전체에서 찾아 바꾸기가 밀어낸 자동 저장.
+      v.literal("pre-replace"),
     ),
     memo: v.optional(v.string()),
     // 없으면 현재 본문이다.
