@@ -10,7 +10,7 @@ import { FIXTURES, toEpub } from "../../../fixtures/src/synthetic.js";
 import type { Author } from "./support/authors.js";
 import { paragraphs, seedBook } from "./support/books.js";
 import { type DroppedFile, dragOver } from "./support/dropFile.js";
-import { expectValid, linksIn, meaningOf, textInReader } from "./support/epubs.js";
+import { expectValid, linksIn, meaningOf, outlineIn, textInReader } from "./support/epubs.js";
 import { PNG, seedImage } from "./support/images.js";
 import { controlNetwork } from "./support/network.js";
 import { test } from "./support/test.js";
@@ -156,6 +156,35 @@ for (const name of ["heavy-footnotes", "with-images", "multi-chapter-korean"]) {
     expect(await meaningOf(merged)).toEqual(await meaningOf(source.bytes));
   });
 }
+
+test("가져온 책의 목차 묶음이 부로 보이고, 옮기고 바꾼 부가 내보낸 목차에 그대로 있다", async ({
+  page,
+}) => {
+  test.setTimeout(FLOW_MS);
+  const source = await read("synthetic/multi-chapter-korean.epub");
+  await dropIntoLibrary(page, source);
+  await openOnlyBook(page);
+  const list = chapterList(page);
+  const winter = list.getByRole("button", { name: "1부 겨울 챕터 8개" });
+  await expect(winter).toBeVisible();
+  await expect(list.getByRole("link", { name: "1화", exact: true })).toBeVisible();
+
+  await winter.press("F2");
+  await page.getByRole("textbox", { name: "부 이름" }).fill("첫 부");
+  await page.getByRole("textbox", { name: "부 이름" }).press("Enter");
+  await list.getByRole("link", { name: "1화", exact: true }).press("Shift+F10");
+  await page.getByRole("menuitem", { name: "다른 부로 옮기기" }).press("Enter");
+  await page.getByRole("menuitem", { name: "2부 바다" }).press("Enter");
+  await expect(list.getByRole("button", { name: "2부 바다 챕터 9개" })).toBeVisible();
+  const exported = await exportBook(page);
+  await expectValid("parts/multi-chapter-korean", exported);
+
+  const original = await outlineIn(source.bytes);
+  const [first, second, ...rest] = original;
+  expect(original.map(([title]) => title)).toEqual(["1부 겨울", "2부 바다", "3부 별"]);
+  const [, moved, ...kept] = first!;
+  expect(await outlineIn(exported)).toEqual([["첫 부", ...kept], [...second!, moved], ...rest]);
+});
 
 test("각주의 id 와 번호가 같은 두 챕터를 합친 책이 epubcheck 를 통과한다", async ({
   page,

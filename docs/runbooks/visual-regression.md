@@ -41,6 +41,6 @@ git ls-files -co --exclude-standard | COPYFILE_DISABLE=1 tar --no-xattrs -cf - -
 
 ## CI 에서만 다를 때
 
-「브라우저」 job 은 넷으로 나뉘어 돈다. 실패하면 그 조각의 `브라우저 테스트의 기록 1`~`4` 에 `*-expected.png`, `*-actual.png`, `*-diff.png` 가 남는다. 바꾸려던 것이 아니면 기준 그림을 고치지 않고 원인을 찾는다. 허용하는 차이(`maxDiffPixels`)를 늘려 통과시키지 않는다.
+「브라우저」 job 은 다섯으로 나뉘어 돈다. 실패하면 그 조각의 `브라우저 테스트의 기록 1`~`5` 에 `*-expected.png`, `*-actual.png`, `*-diff.png` 가 남는다. 바꾸려던 것이 아니면 기준 그림을 고치지 않고 원인을 찾는다. 허용하는 차이(`maxDiffPixels`)를 늘려 통과시키지 않는다.
 
 Playwright 의 버전을 올리면 `.github/workflows/ci.yml` 의 컨테이너와 위 명령의 버전을 함께 올리고 모두 다시 찍는다.

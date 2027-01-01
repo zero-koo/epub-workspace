@@ -230,7 +230,7 @@ describe("챕터를 고친 뒤의 목차", () => {
     ]);
   });
 
-  it("묶는 챕터 바로 뒤로 옮기면 그 묶음의 첫 항목이 되고, 묶는 챕터를 옮겨도 묶음은 그대로다", async () => {
+  it("묶는 챕터 바로 뒤로 옮기면 그 묶음의 첫 항목이 되고, 묶는 챕터를 옮기면 묶는 제목이 남는다", async () => {
     const { ids, move, bookToc } = await setUp(
       ["1부", "1화", "2화"],
       [link("1부", 0, link("1화", 1)), link("2화", 2)],
@@ -240,7 +240,9 @@ describe("챕터를 고친 뒤의 목차", () => {
     expect(await bookToc()).toEqual([link("1부", 0, link("2화", 1), link("1화", 2))]);
 
     await move(ids[0]!, ids[1]!);
-    expect(await bookToc()).toEqual([link("1부", 2, link("2화", 0), link("1화", 1))]);
+    expect(await bookToc()).toEqual([
+      heading("1부", link("2화", 0), link("1화", 1), link("1부", 2)),
+    ]);
   });
 
   it("묶음 안에서 맨 앞으로 옮긴 챕터는 그 묶음에 남는다", async () => {
@@ -258,16 +260,19 @@ describe("챕터를 고친 뒤의 목차", () => {
     ]);
   });
 
-  it("묶는 챕터를 옮기면 그 챕터의 절도 묶음에 남는다", async () => {
-    const toc = (first: number, second: number, third: number) => [
-      link("1장", first, link("1.1", first), link("1.2", second)),
-      link("끝", third),
-    ];
-    const { ids, move, bookToc } = await setUp(["1장", "1.2", "끝"], toc(0, 1, 2));
+  it("묶는 챕터를 부 밖으로 옮기면 그 챕터의 절도 함께 간다", async () => {
+    const { ids, move, bookToc } = await setUp(
+      ["1장", "1.2", "끝"],
+      [link("1장", 0, link("1.1", 0), link("1.2", 1)), link("끝", 2)],
+    );
 
     await move(ids[0]!, ids[2]!);
 
-    expect(await bookToc()).toEqual(toc(2, 0, 1));
+    expect(await bookToc()).toEqual([
+      heading("1장", link("1.2", 0)),
+      link("끝", 1),
+      link("1장", 2, link("1.1", 2)),
+    ]);
   });
 
   it("목차가 두 번 가리킨 챕터 뒤로 옮기면 처음 가리킨 항목 뒤로 간다", async () => {
@@ -314,7 +319,8 @@ describe("챕터를 고친 뒤의 목차", () => {
     expect(await bookToc()).toEqual([heading("1부", link("1화", 0))]);
 
     await remove(ids[1]!);
-    expect(await stored()).toBeNull();
+    expect(await bookToc()).toEqual([]);
+    expect((await stored())?.entries).toMatchObject([{ depth: 0, title: "1부" }]);
   });
 
   it("나누면 절의 항목은 그 제목이 있는 챕터를 가리킨다", async () => {

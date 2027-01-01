@@ -60,30 +60,71 @@ export async function moveChapter(
   if (previous?._id === chapter._id || next?._id === chapter._id) {
     return null;
   }
-  const alone = spread([chapter], previous?.position, next?.position);
-  const placed = alone.length > 0 ? alone : await respaceAround(ctx, chapter, previous);
-  const moved = placed.find(({ _id }) => _id === chapter._id);
-  if (moved === undefined) {
-    throw new Error(`챕터를 끼울 자리가 없는 프로젝트: ${chapter.projectId}`);
+  const placed = await moveBlock(ctx, [chapter], previous, next);
+  return placed.find(({ _id }) => _id === chapter._id) ?? null;
+}
+
+/**
+ * 챕터의 순서를 `order` 로 바꾼다. `chapters` 는 책의 모든 챕터이고, 이어진 챕터 한 묶음을 옮긴 순서여야 한다. 묶음과 건너뛴
+ * 챕터 가운데 적은 쪽을 고친다. 바꾼 순서의 챕터를 준다.
+ */
+export async function reorder(
+  ctx: Pick<MutationCtx, "db">,
+  chapters: readonly Doc<"chapters">[],
+  order: readonly Id<"chapters">[],
+): Promise<Doc<"chapters">[]> {
+  const byId = new Map(chapters.map((chapter) => [chapter._id, chapter]));
+  const moved = order.flatMap((id) => byId.get(id) ?? []);
+  const isChanged = (chapter: Doc<"chapters">, index: number) => chapter !== chapters[index];
+  const from = moved.findIndex(isChanged);
+  if (from === -1) {
+    return moved;
   }
-  await Promise.all(placed.map(({ _id, position }) => ctx.db.patch("chapters", _id, { position })));
+  const to = moved.findLastIndex(isChanged) + 1;
+  // 바뀐 구간은 두 묶음이 자리를 맞바꾼 것이다. 원래의 첫 챕터가 뒤 묶음의 처음이다.
+  const middle = moved.findIndex(({ _id }) => _id === chapters[from]?._id);
+  const [first, second] = [moved.slice(from, middle), moved.slice(middle, to)];
+  await (first.length <= second.length
+    ? moveBlock(ctx, first, moved[from - 1] ?? null, moved[middle] ?? null)
+    : moveBlock(ctx, second, moved[middle - 1] ?? null, moved[to] ?? null));
   return moved;
 }
 
-/** `chapter` 를 `previous` 뒤에 넣고 그 앞뒤의 챕터와 함께 고르게 다시 편다. */
+/** 이어진 챕터들을 서로 이웃한 `previous` 와 `next` 사이에 놓고, 자리가 바뀐 챕터를 모두 준다. */
+async function moveBlock(
+  ctx: Pick<MutationCtx, "db">,
+  block: readonly Doc<"chapters">[],
+  previous: Doc<"chapters"> | null,
+  next: Doc<"chapters"> | null,
+): Promise<Doc<"chapters">[]> {
+  const alone = spread(block, previous?.position, next?.position);
+  const placed = alone.length > 0 ? alone : await respaceAround(ctx, block, previous);
+  if (placed.length === 0) {
+    throw new Error(`챕터를 끼울 자리가 없는 프로젝트: ${block[0]?.projectId}`);
+  }
+  await Promise.all(placed.map(({ _id, position }) => ctx.db.patch("chapters", _id, { position })));
+  return placed;
+}
+
+/** `block` 을 `previous` 뒤에 넣고 그 앞뒤의 챕터와 함께 고르게 다시 편다. */
 async function respaceAround(
   ctx: Pick<QueryCtx, "db">,
-  chapter: Doc<"chapters">,
+  block: readonly Doc<"chapters">[],
   previous: Doc<"chapters"> | null,
 ): Promise<Doc<"chapters">[]> {
-  const { before, after } = chaptersOf(ctx, chapter.projectId);
-  // 다시 펴는 챕터에 바깥 경계 하나와 옮기는 챕터 자신이 더 있을 수 있다.
-  const size = RESPACED_PER_SIDE + 2;
-  const others = (chapters: Doc<"chapters">[]) => chapters.filter(({ _id }) => _id !== chapter._id);
+  const [first] = block;
+  if (first === undefined) {
+    return [];
+  }
+  const { before, after } = chaptersOf(ctx, first.projectId);
+  // 다시 펴는 챕터에 바깥 경계 하나와 옮기는 챕터들이 더 있을 수 있다.
+  const size = RESPACED_PER_SIDE + 1 + block.length;
+  const own = new Set(block.map(({ _id }) => _id));
+  const others = (chapters: Doc<"chapters">[]) => chapters.filter(({ _id }) => !own.has(_id));
   const right = others(await after(previous?.position).take(size));
   const left = others(await before(right[0]?.position).take(size));
   return spread(
-    [...left.slice(0, RESPACED_PER_SIDE).reverse(), chapter, ...right.slice(0, RESPACED_PER_SIDE)],
+    [...left.slice(0, RESPACED_PER_SIDE).reverse(), ...block, ...right.slice(0, RESPACED_PER_SIDE)],
     left[RESPACED_PER_SIDE]?.position,
     right[RESPACED_PER_SIDE]?.position,
   );

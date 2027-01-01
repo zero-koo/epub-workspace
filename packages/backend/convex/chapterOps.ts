@@ -17,9 +17,11 @@ import {
 } from "./chapters.js";
 import { checkChapterTitle } from "./lib/bookFields.js";
 import { migrateBody, readChapter } from "./lib/chapterBody.js";
-import { isRightAfter, moveChapter } from "./lib/chapterOrder.js";
+import { isRightAfter } from "./lib/chapterOrder.js";
+import { partOf } from "./lib/outline.js";
+import { moveChapterTo, placeBehind } from "./lib/parts.js";
 import { bumpProjectVersion } from "./lib/projectRevision.js";
-import { mergeInToc, moveInToc, splitInToc } from "./lib/toc.js";
+import { mergeInToc, splitInToc } from "./lib/toc.js";
 import {
   getOwned,
   type OwnerMutationCtx,
@@ -28,7 +30,10 @@ import {
   ownerQuery,
 } from "./owner.js";
 
-/** 챕터를 `after` 바로 뒤로, `null` 이면 책의 맨 앞으로 옮긴다. */
+/**
+ * 챕터를 `after` 바로 뒤로, `null` 이면 책의 맨 앞으로 옮긴다. 부를 모르는 옛 편집기를 연 탭이 부른다. 지금 편집기는
+ * `parts.moveChapter` 를 부른다.
+ */
 export const move = ownerMutation({
   args: { chapterId: v.id("chapters"), after: v.union(v.id("chapters"), v.null()) },
   handler: async (ctx, { chapterId, after }): Promise<null> => {
@@ -37,10 +42,11 @@ export const move = ownerMutation({
     if (previous !== null && previous.projectId !== chapter.projectId) {
       throw new ConvexError({ code: "not-found" });
     }
-    const moved = await moveChapter(ctx, chapter, previous);
-    if (moved !== null) {
-      await moveInToc(ctx, moved);
-      await bumpProjectVersion(ctx, moved.projectId);
+    const isMoved = await moveChapterTo(ctx, chapter, (outline) =>
+      placeBehind(outline, chapterId, after),
+    );
+    if (isMoved) {
+      await bumpProjectVersion(ctx, chapter.projectId);
     }
     return null;
   },
@@ -218,7 +224,7 @@ export const restore = ownerMutation({
   },
 });
 
-/** 새 챕터로 복원. 제목과 초안 표시는 원래 챕터의 것이다. */
+/** 새 챕터로 복원. 제목과 초안 표시는 원래 챕터의 것이고, 원래 챕터가 있는 부의 끝에 생긴다. */
 export const restoreAsNew = ownerMutation({
   args: { versionId: v.id("chapterVersions") },
   handler: async (ctx, { versionId }): Promise<Inserted & { chapterId: Id<"chapters"> }> => {
@@ -228,6 +234,7 @@ export const restoreAsNew = ownerMutation({
       ctx,
       { projectId, title, isDraft },
       { doc: migrateBody(body), source: "manual", dropsMissingImages: true },
+      (outline) => partOf(outline, chapter._id)?.partId ?? null,
     );
   },
 });
