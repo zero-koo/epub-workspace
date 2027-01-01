@@ -53,6 +53,7 @@ export function PartRow(props: PartRowProps) {
         <button
           {...focusable}
           aria-expanded={isOpen}
+          aria-label={`${titleOf(part)} 챕터 ${chapters}개`}
           className="flex h-full min-w-0 flex-1 items-center gap-1 rounded-row px-2 text-left font-semibold"
           onClick={onToggle}
           // biome-ignore lint/style/noInlineStyles: 붙박이 머리의 높이는 재어서 안다
@@ -67,11 +68,7 @@ export function PartRow(props: PartRowProps) {
           <span className={`min-w-0 flex-1 truncate ${part.title === "" ? "text-muted" : ""}`}>
             {titleOf(part)}
           </span>
-          <span className="shrink-0 font-normal text-label text-muted">
-            <span className="sr-only">챕터 </span>
-            {chapters}
-            <span className="sr-only">개</span>
-          </span>
+          <span className="shrink-0 font-normal text-label text-muted">{chapters}</span>
         </button>
       )}
     </LineFrame>

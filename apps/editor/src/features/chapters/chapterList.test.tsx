@@ -318,19 +318,19 @@ it("부가 있으면 깊이를 알리고, 없으면 지금과 같은 목록이�
 it("챕터가 없어도 부가 있으면 부를 보인다", async () => {
   server.parts = [partOf("1부", [])];
   await open([], {}, null);
-  expect(lineNames()).toEqual(["1부챕터 0개"]);
+  expect(lineNames()).toEqual(["1부0"]);
   expect(document.body.textContent).not.toContain("챕터가 없습니다.");
 });
 
 it("접은 부는 이 기기에 책마다 남는다", async () => {
   server.parts = [partOf("1부", ["1화", "2화"])];
   await open([chapter("1화"), chapter("2화")], {}, null);
-  await press("button[aria-expanded]", "1부챕터 2개");
-  expect(lineNames()).toEqual(["1부챕터 2개"]);
+  await press("button[aria-expanded]", "1부2");
+  expect(lineNames()).toEqual(["1부2"]);
   await settle(() => root.unmount());
   root = createRoot(document.querySelector("div")!);
   await open([chapter("1화"), chapter("2화")], {}, null);
-  expect(lineNames()).toEqual(["1부챕터 2개"]);
+  expect(lineNames()).toEqual(["1부2"]);
   expect(Object.keys(localStorage)).toEqual([`collapsedParts:${projectId}`]);
 });
 

@@ -147,14 +147,9 @@ export function useChapterActions(
     }
   };
 
-  /** 바꾼 뒤의 짜임에서 챕터나 부가 있는 자리. */
-  const placeText = (next: Outline, name: string, isIt: (item: Outline[number]) => boolean) => {
-    const position = formatCount(next.findIndex(isIt) + 1);
-    const count = formatCount(next.length);
-    return next.some(isPart)
-      ? `${name}, 부 밖 ${count}줄 가운데 ${position}번째로 옮겼습니다`
-      : `${name}, ${count}개 가운데 ${position}번째로 옮겼습니다`;
-  };
+  /** 바꾼 뒤의 짜임에서 챕터나 부가 맨 위에 있는 자리. */
+  const placeText = (next: Outline, isIt: (item: Outline[number]) => boolean) =>
+    `${formatCount(next.length)}${next.some(isPart) ? "줄" : "개"} 가운데 ${formatCount(next.findIndex(isIt) + 1)}번째로 옮겼습니다`;
 
   return {
     outcome,
@@ -188,7 +183,7 @@ export function useChapterActions(
       const part = partOf(next, chapterId);
       const text = part
         ? `${name}, 『${titleOf(part)}』 ${formatCount(part.chapterIds.length)}개 가운데 ${formatCount(part.chapterIds.indexOf(chapterId) + 1)}번째로 옮겼습니다`
-        : placeText(next, name, (item) => !isPart(item) && item.chapterId === chapterId);
+        : `${name}, ${next.some(isPart) ? "부 밖 " : ""}${placeText(next, (item) => !isPart(item) && item.chapterId === chapterId)}`;
       void attempt(sendMove({ chapterId, ...place }), ORDER_FAILED, { kind: "done", text });
     },
     rename: ({ _id }, title) =>
@@ -271,7 +266,7 @@ export function useChapterActions(
       const next = placePart(outline, partId, after);
       const part = next?.find((item) => isPart(item) && item.partId === partId);
       if (next && part && isPart(part)) {
-        const text = placeText(next, titleOf(part), (item) => item === part);
+        const text = `${titleOf(part)}, ${placeText(next, (item) => item === part)}`;
         void attempt(sendMovePart({ projectId, partId, after }), ORDER_FAILED, {
           ...{ kind: "done", text },
         });
