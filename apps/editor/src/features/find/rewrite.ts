@@ -19,7 +19,7 @@ import { errorCode } from "../../lib/messages.js";
 import { holdChapter, type UnsavedReason } from "../history/hold.js";
 import type { StoredBody } from "../writing/body.js";
 import type { BookBodies } from "../writing/bookBodies.js";
-import { docOf } from "./bookSearch.js";
+import { docOf } from "../writing/bookScan.js";
 import type { Place } from "./places.js";
 import { replacePlaces } from "./replace.js";
 

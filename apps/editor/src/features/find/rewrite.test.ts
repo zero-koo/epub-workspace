@@ -11,9 +11,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { BookSession, FlushResult } from "../../contracts.js";
 import type { StoredBody } from "../writing/body.js";
 import { createBookBodies } from "../writing/bookBodies.js";
+import { docOf } from "../writing/bookScan.js";
 import { createImageUrls } from "../writing/imageUrls.js";
 import { createManuscriptEditor } from "../writing/manuscriptEditor.js";
-import { docOf } from "./bookSearch.js";
 import { blocksIn, placesIn } from "./places.js";
 import { type Replacement, type RewriteTarget, replaceInBook, undoInBook } from "./rewrite.js";
 

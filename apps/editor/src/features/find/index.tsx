@@ -122,7 +122,7 @@ function Search({ book, bodies, editor, rewriter }: SearchProps) {
   const openId = current?.chapterId;
   const open = useMemo(
     () =>
-      openId === undefined || found === null ? null : { chapterId: openId, places: found.matches },
+      openId === undefined || found === null ? null : { chapterId: openId, result: found.matches },
     [openId, found],
   );
   const folded = queryFrom(query);
@@ -192,7 +192,10 @@ function Search({ book, bodies, editor, rewriter }: SearchProps) {
     }
   };
 
-  const inChapter: FoundChapter[] = open === null ? [] : [{ ...open, title: "", body: null }];
+  const inChapter: FoundChapter[] =
+    open === null
+      ? []
+      : [{ chapterId: open.chapterId, title: "", places: open.result, body: null }];
   const shown = scope === "book" ? inBook.found : inChapter;
   const count = countIn(shown);
   const replace = (picked: readonly Replacement[]) => {
