@@ -61,6 +61,8 @@ const OTHER_PAIRS: Record<string, [over: string, under: string]> = {
   "warning-bg 위의 warning": ["warning", "warning-bg"],
   "found 위의 원고 글": ["text", "found"],
   "found-current 위의 글(언제나 어두운 글)": ["on-found-current", "found-current"],
+  "removed-bg 위의 removed": ["removed", "removed-bg"],
+  "added-bg 위의 added": ["added", "added-bg"],
 };
 
 describe("색 토큰", () => {
