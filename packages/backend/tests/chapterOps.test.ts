@@ -374,7 +374,7 @@ describe("chapterOps.merge", () => {
       return (await author.as.query(api.chapterOps.getVersionBody, { versionId: _id })).doc;
     };
     expect(await textOf("합치기 전의 글")).toBe(docOf(paragraph("하나")));
-    expect(await textOf("「2화」 합치기 전의 글")).toBe(docOf(paragraph("둘")));
+    expect(await textOf("『2화』 합치기 전의 글")).toBe(docOf(paragraph("둘")));
     expect(await textOf("초고")).toBe(named);
 
     const versionId = history.find(({ memo }) => memo === "합치기 전의 글")!._id;

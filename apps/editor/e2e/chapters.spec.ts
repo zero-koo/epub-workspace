@@ -447,7 +447,7 @@ test("줄을 오른쪽 버튼으로 눌러도 같은 메뉴가 열린다", async
   const items = page.getByRole("menuitem");
   await linkOf(page, "2화").press("Shift+F10");
   const expected = await items.allTextContents();
-  expect(expected).toHaveLength(8);
+  expect(expected).toHaveLength(9);
   await page.keyboard.press("Escape");
   await expect(items).toHaveCount(0);
   await rowOf(page, "2화").click({ button: "right" });

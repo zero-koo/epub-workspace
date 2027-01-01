@@ -55,11 +55,12 @@ const MAX_TITLE_CHARACTERS = 300;
 const OTHER = " (다른 글)";
 const UNTITLED = "제목 없음";
 
-const cut = (text: string, length: number): string => Array.from(text).slice(0, length).join("");
-
-export const fitTitle = (title: string): string => cut(title, MAX_TITLE_CHARACTERS);
+/** 서버가 받는 길이로 자른다. `suffix` 는 자르지 않고 뒤에 붙인다. */
+export const fitTitle = (title: string, suffix = ""): string =>
+  Array.from(title)
+    .slice(0, MAX_TITLE_CHARACTERS - suffix.length)
+    .join("") + suffix;
 export const shownTitle = (title: string): string => (title.trim() === "" ? UNTITLED : title);
 
 /** 원래 챕터와 나란히 둘 새 챕터의 제목. */
-export const otherTitle = (title: string): string =>
-  cut(shownTitle(title), MAX_TITLE_CHARACTERS - OTHER.length) + OTHER;
+export const otherTitle = (title: string): string => fitTitle(shownTitle(title), OTHER);

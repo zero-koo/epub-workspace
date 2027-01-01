@@ -13,6 +13,8 @@ export interface FormattingProps {
   editor: Editor;
   /** 이미지 창을 연다(docs/SCREENS.md §14). 없으면 넣기 메뉴에 이미지가 없다. */
   onOpenImages?: (() => void) | undefined;
+  /** 커서 자리에서 챕터를 나눈다. 없으면 넣기 메뉴와 단축키에 나누기가 없다. */
+  onSplit?: (() => void) | undefined;
 }
 
 const KEYS = new PluginKey("formattingKeys");
@@ -21,7 +23,7 @@ const KEYS = new PluginKey("formattingKeys");
 const isImageChosen = ({ state }: Editor): boolean => state.selection instanceof NodeSelection;
 
 /** 고른 글의 메뉴와 넣기 메뉴(docs/SCREENS.md §9.2, §9.3). */
-export function Formatting({ editor, onOpenImages }: FormattingProps) {
+export function Formatting({ editor, onOpenImages, onSplit }: FormattingProps) {
   const menu = useMenuStage(editor);
   const menuRef = useRef<HTMLDivElement>(null);
   const insertRef = useRef<HTMLButtonElement>(null);
@@ -49,6 +51,10 @@ export function Formatting({ editor, onOpenImages }: FormattingProps) {
     }
     return true;
   });
+  const split = useEffectEvent(() => {
+    onSplit?.();
+    return onSplit !== undefined;
+  });
   const dismiss = useEffectEvent(() => {
     const isShown = menu.stage !== "hidden";
     menu.setStage("hidden");
@@ -59,6 +65,7 @@ export function Formatting({ editor, onOpenImages }: FormattingProps) {
     const handleKeyDown = keydownHandler({
       "Alt-F10": () => enter(),
       "Mod-k": () => askLink(),
+      "Mod-Enter": () => split(),
       // biome-ignore lint/correctness/noNestedComponentDefinitions: 컴포넌트가 아니라 `Escape` 키에 할 일이다
       Escape: () => dismiss(),
     });
@@ -73,7 +80,12 @@ export function Formatting({ editor, onOpenImages }: FormattingProps) {
 
   return (
     <>
-      <InsertMenu buttonRef={insertRef} editor={editor} onOpenImages={onOpenImages} />
+      <InsertMenu
+        buttonRef={insertRef}
+        editor={editor}
+        onOpenImages={onOpenImages}
+        onSplit={onSplit}
+      />
       <SelectionMenu {...menu} editor={editor} ref={menuRef} />
     </>
   );

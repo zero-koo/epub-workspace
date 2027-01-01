@@ -106,7 +106,7 @@ export const merge = ownerMutation({
     const { doc, at } = joinChapters(first, second);
 
     const savedAt = Date.now();
-    const name = `「${chapter.title || "제목 없음"}」`;
+    const name = `『${chapter.title || "제목 없음"}』`;
     await supersede(ctx, current, { savedAt, keeps: true, memo: "합치기 전의 글" });
     await supersede(ctx, merged, { savedAt, keeps: true, memo: `${name} 합치기 전의 글` });
     const version = await adoptVersions(ctx, chapterId, {

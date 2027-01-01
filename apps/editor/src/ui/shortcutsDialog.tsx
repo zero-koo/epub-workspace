@@ -11,6 +11,7 @@ const SHORTCUTS: readonly { key: string; does: string }[] = [
   { key: "U", does: "밑줄" },
   { key: "⇧X", does: "취소선" },
   { key: "K", does: "링크" },
+  { key: "Enter", does: "커서 자리에서 챕터 나누기" },
   { key: "Z", does: "되돌리기" },
   { key: "⇧Z", does: "다시 하기" },
 ];

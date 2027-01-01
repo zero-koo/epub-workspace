@@ -113,6 +113,41 @@ for (const name of ["real/wikisource-kr-poems.epub", "synthetic/with-images.epub
   });
 }
 
+for (const name of ["heavy-footnotes", "with-images", "multi-chapter-korean"]) {
+  test(`가져온 ${name} 을 나눈 책과 다시 합친 책이 epubcheck 를 통과하고, 합친 책은 원본과 같다`, async ({
+    page,
+    author,
+  }) => {
+    test.setTimeout(FLOW_MS);
+    const source = await read(`synthetic/${name}.epub`);
+    await dropIntoLibrary(page, source);
+    await openOnlyBook(page);
+    const { _id: projectId } = await onlyBook(author);
+    const chapters = async () => await author.convex.query(api.chapters.list, { projectId });
+    const before = await chapters();
+
+    await manuscript(page).focus();
+    // 마지막 문단부터 새 챕터가 된다. 각주와 앞뒤의 이미지가 갈라진다.
+    await manuscript(page).evaluate((element) =>
+      getSelection()?.collapse([...element.querySelectorAll(":scope > p")].at(-1) ?? null, 0),
+    );
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect(page.getByRole("textbox", { name: "챕터 제목" })).toBeFocused();
+    expect(await chapters()).toHaveLength(before.length + 1);
+    await expectValid(`split/${name}`, await exportBook(page));
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
+    await chapterList(page).locator("[aria-current=page]").press("Shift+F10");
+    await page.getByRole("menuitem", { name: "앞 챕터에 합치기" }).press("Enter");
+    await expect.poll(async () => await chapters()).toHaveLength(before.length);
+    await expect(manuscript(page)).toBeFocused();
+    const merged = await exportBook(page);
+    await expectValid(`merged/${name}`, merged);
+    expect(await meaningOf(merged)).toEqual(await meaningOf(source.bytes));
+  });
+}
+
 test("쓰던 탭이 닫히면 서재에서 찾아 되살리고, 그 글이 내보낸 책에 있다", async ({
   page,
   context,

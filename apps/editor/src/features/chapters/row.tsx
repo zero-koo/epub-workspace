@@ -7,7 +7,7 @@ import type { SaveStatus } from "../../contracts.js";
 import { isComposing } from "../../lib/shortcuts.js";
 import { IconButton } from "../../ui/button.js";
 import { ContextMenu, Menu, MenuItem, MenuSeparator } from "../../ui/menu.js";
-import { type Chapter, titleOf } from "./actions.js";
+import { type Chapter, titleOf } from "./chapter.js";
 import { dragDataOf } from "./dragging.js";
 import type { Step } from "./order.js";
 
@@ -35,6 +35,7 @@ export interface RowActions {
   onMove: (step: Step) => void;
   onRename: () => void;
   onDraft: () => void;
+  onMerge: () => void;
   onHistory: () => void;
   onRemove: () => void;
 }
@@ -178,7 +179,7 @@ interface ItemsProps {
 }
 
 function Items({ chapter, index, count, actions }: ItemsProps) {
-  const { onMove, onRename, onDraft, onHistory, onRemove } = actions;
+  const { onMove, onRename, onDraft, onMerge, onHistory, onRemove } = actions;
   const isFirst = index === 0;
   const isLast = index === count - 1;
   return (
@@ -201,6 +202,9 @@ function Items({ chapter, index, count, actions }: ItemsProps) {
       </MenuItem>
       <MenuItem isDisabled={isLast} onSelect={() => onMove("bottom")}>
         맨 아래로
+      </MenuItem>
+      <MenuItem isDisabled={isFirst} onSelect={onMerge}>
+        앞 챕터에 합치기
       </MenuItem>
       <MenuSeparator />
       <MenuItem onSelect={onHistory}>버전 기록</MenuItem>
