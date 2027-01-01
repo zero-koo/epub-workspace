@@ -1,6 +1,6 @@
 import { type ReactNode, useId, useState } from "react";
 import { countCharacters } from "../../lib/format.js";
-import { codeMessage, errorMessage } from "../../lib/messages.js";
+import { codeMessage } from "../../lib/messages.js";
 import { isComposing } from "../../lib/shortcuts.js";
 import { Button } from "../../ui/button.js";
 import { Dialog, DialogClose } from "../../ui/dialog.js";
@@ -18,8 +18,8 @@ export interface NameDialogProps {
   name: string;
   /** 이름 말고 알릴 것. */
   children?: ReactNode;
-  /** 던지면 창에 오류의 문구를 남긴다. */
-  onSubmit: (name: string) => Promise<void>;
+  /** 하지 못했으면 까닭을 준다. 창과 적던 이름이 남는다. */
+  onSubmit: (name: string) => Promise<string | null>;
 }
 
 /** 상용구의 이름을 적는 창. */
@@ -49,13 +49,12 @@ export function NameDialog({
   const submit = async () => {
     setIsWorking(true);
     setFailure(null);
-    try {
-      await onSubmit(name.trim());
+    const refusal = await onSubmit(name.trim());
+    setIsWorking(false);
+    if (refusal === null) {
       close();
-    } catch (error) {
-      setFailure(errorMessage(error));
-    } finally {
-      setIsWorking(false);
+    } else {
+      setFailure(refusal);
     }
   };
 

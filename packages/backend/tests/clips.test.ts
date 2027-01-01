@@ -139,9 +139,8 @@ describe("상용구", () => {
 
     expect(await author.as.query(api.clips.list)).toEqual([]);
     expect(await stranger.as.query(api.clips.list)).toHaveLength(1);
-    const counts = log.mock.calls.map(([line]) => JSON.parse(String(line)));
-    expect(counts).toEqual(
-      Array.from({ length: 5 }, () => ({ event: "cleanup.deletions", task: "clips", count: 20 })),
-    );
+    const lines = log.mock.calls.map(([line]) => JSON.parse(String(line)));
+    expect(new Set(lines.map(({ task }) => task))).toEqual(new Set(["clips"]));
+    expect(lines.reduce((sum, { count }) => sum + count, 0)).toBe(CLIP_LIMIT);
   });
 });

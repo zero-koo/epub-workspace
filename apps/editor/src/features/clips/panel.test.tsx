@@ -2,6 +2,7 @@
 /** 서버 없이 볼 수 있는 상태(docs/SCREENS.md §9.10). 원고와 서버에 이어지는 것은 `e2e/clips.spec.ts` 가 본다. */
 
 import type { Editor } from "@tiptap/core";
+import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { close, control, FakeConvex, press, settle, show, text } from "../../lib/testing.js";
 import { open as openManuscript, saved } from "../formatting/testEditor.js";
@@ -20,6 +21,18 @@ const clip = (name: string, value: string, docSchemaVersion = 2) =>
   }) as unknown as StoredClip;
 
 afterEach(close);
+
+function Toggled() {
+  const [open, setOpen] = useState(true);
+  return (
+    <>
+      <button onClick={() => setOpen(!open)} type="button">
+        여닫기
+      </button>
+      <Clips editor={null} onClose={() => undefined} open={open} />
+    </>
+  );
+}
 
 const showPanel = async (answer: unknown, editor: Editor | null) => {
   HTMLElement.prototype.scrollIntoView = vi.fn();
@@ -53,6 +66,16 @@ it("원고를 고칠 수 없으면 넣지 않고 까닭을 알린다", async () 
   editor.setEditable(true, false);
   await press("검은 별");
   expect(editor.state.doc.textContent).toContain("★");
+  expect(document.querySelector("[role=alert]")).toBeNull();
+});
+
+it("창을 닫았다 열면 지난 까닭이 남지 않는다", async () => {
+  await show(new FakeConvex({ [LIST]: [] }), <Toggled />);
+  await press("고른 글을 상용구로 저장");
+  expect(document.querySelector("[role=alert]")).not.toBeNull();
+  await press("여닫기");
+  await press("여닫기");
+  expect(text()).toContain("특수문자");
   expect(document.querySelector("[role=alert]")).toBeNull();
 });
 

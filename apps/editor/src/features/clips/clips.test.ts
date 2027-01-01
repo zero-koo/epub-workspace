@@ -80,6 +80,18 @@ describe("고른 글로 만들기", () => {
     expect(contentOf(draft(editor))).toEqual([list([p(), list(p(text("안")))], p(text("다음")))]);
   });
 
+  it("목록의 항목을 통째로 고르면 그 항목만 든 목록이다", () => {
+    const editor = open(list(p(text("하나")), p(text("둘"))));
+    editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, 1)));
+    expect(contentOf(draft(editor))).toEqual([list(p(text("하나")))]);
+  });
+
+  it("장면 전환만 골라도 담는다", () => {
+    const editor = open(rule, p(text("글")));
+    editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, 0)));
+    expect(contentOf(draft(editor))).toEqual([rule]);
+  });
+
   it("이미지를 빼고 세며, 캡션은 문단으로 남긴다", () => {
     const editor = open(p(text("앞")), image("바다"), quote(image()), image(), p(text("뒤")));
     selectAll(editor);
@@ -158,8 +170,26 @@ describe("상용구 넣기", () => {
     insertClip(editor, docOf(centered("＊ ＊ ＊")));
     type(editor, "!");
     expect(saved(editor)).toEqual([p(text("앞")), centered("＊ ＊ ＊!"), p(text("뒤"))]);
-    editor.commands.undo();
+    expect(undone(editor)).toEqual([p(text("앞")), centered("＊ ＊ ＊"), p(text("뒤"))]);
     expect(undone(editor)).toEqual(before);
+  });
+
+  it("바로 앞에 친 글은 되돌리기에 함께 빠지지 않는다", () => {
+    const editor = open(p());
+    type(editor, "친 글");
+    insertClip(editor, docOf(p(text("상용구"))));
+    expect(undone(editor)).toEqual([p(text("친 글"))]);
+  });
+
+  it("제목으로 시작할 수 없는 목록의 빈 항목에는 글만 이어지고 빈 줄이 남지 않는다", () => {
+    const editor = open(list(p(text("항목")), p()), p(text("끝")));
+    editor.commands.setTextSelection(editor.state.doc.child(0).nodeSize - 3);
+    insertClip(editor, docOf(heading("제목"), p(text("글"))));
+    type(editor, "!");
+    expect(saved(editor)).toEqual([
+      list(p(text("항목")), [p(text("제목")), p(text("글!"))]),
+      p(text("끝")),
+    ]);
   });
 
   it("장면 전환으로 끝나면 이어 쓸 줄을 남긴다", () => {
@@ -207,9 +237,9 @@ describe("상용구 넣기", () => {
 
   it("각주는 챕터 끝에 놓이고 번호가 이어지며, 넣을 때마다 새 각주다", () => {
     const editor = open(
-      p(text("처음"), text("1", note("a"))),
+      p(text("처음"), text("1", note("b"))),
       p(text("끝")),
-      block("a", p(text("원래 각주"))),
+      block("b", p(text("원래 각주"))),
     );
     const before = saved(editor);
     const clip = docOf(p(text("판권"), text("1", note("a"))), block("a", p(text("상용구 각주"))));

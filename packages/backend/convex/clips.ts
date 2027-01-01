@@ -9,8 +9,6 @@ import { getOwned, ownerMutation, ownerQuery } from "./owner.js";
 /** docs/REQUIREMENTS.md §7.1. 목록을 통째로 구독하므로 두 상한을 곱한 것(3.2 MiB)이 읽기 한도(16 MiB) 안이어야 한다. */
 const CLIP_LIMIT = 100;
 const MAX_CLIP_BYTES = 32 * 1024;
-/** 상한보다 넉넉하다. 상한을 낮춰도 이미 있는 상용구가 목록에서 사라지지 않는다. */
-const LIST_SIZE = 200;
 
 /** 최근에 만든 것부터 준다. */
 export const list = ownerQuery({
@@ -20,7 +18,7 @@ export const list = ownerQuery({
       .query("clips")
       .withIndex("by_owner", (q) => q.eq("ownerId", ctx.owner._id))
       .order("desc")
-      .take(LIST_SIZE),
+      .take(CLIP_LIMIT),
 });
 
 export const create = ownerMutation({

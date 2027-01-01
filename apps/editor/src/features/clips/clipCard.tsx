@@ -25,7 +25,7 @@ export function ClipCard({
   onRemove,
 }: ClipCardProps) {
   return (
-    <li className="group flex items-center rounded-control border border-line bg-bg pr-1">
+    <li className="group flex items-center rounded-control border border-control bg-bg pr-1">
       <button
         className="flex min-w-0 flex-1 flex-col rounded-control px-3 py-2 text-left not-disabled:hover:bg-selected disabled:text-muted"
         disabled={isDisabled || body.kind !== "ready"}

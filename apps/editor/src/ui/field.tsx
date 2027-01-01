@@ -20,8 +20,6 @@ interface FieldProps {
 }
 
 interface TextProps extends FieldProps {
-  /** 이름을 읽어 주기만 한다. 칸 안의 `placeholder` 가 같은 말을 보일 때 쓴다. */
-  isLabelHidden?: boolean;
   value: string;
   onChange: (value: string) => void;
   /** 글자 수의 상한. 넘쳐도 막지 않는다. 서버와 같이 코드 포인트로 센다. */
@@ -30,7 +28,10 @@ interface TextProps extends FieldProps {
 
 export interface TextFieldProps
   extends TextProps,
-    Omit<ComponentProps<"input">, "className" | "style" | "defaultValue" | keyof TextProps> {}
+    Omit<ComponentProps<"input">, "className" | "style" | "defaultValue" | keyof TextProps> {
+  /** 이름을 읽어 주기만 한다. 칸 안의 `placeholder` 가 같은 말을 보일 때 쓴다. */
+  isLabelHidden?: boolean;
+}
 
 export function TextField({
   label,
@@ -67,7 +68,6 @@ export interface TextAreaProps
 
 export function TextArea({
   label,
-  isLabelHidden,
   hint,
   error,
   value,
@@ -77,14 +77,7 @@ export function TextArea({
   ...props
 }: TextAreaProps) {
   return (
-    <Labeled
-      error={error}
-      hint={hint}
-      isLabelHidden={isLabelHidden}
-      label={label}
-      limit={limit}
-      value={value}
-    >
+    <Labeled error={error} hint={hint} label={label} limit={limit} value={value}>
       <Field.Control
         className={`${CONTROL} py-2`}
         onValueChange={onChange}
@@ -104,7 +97,7 @@ function Labeled({
   limit,
   children,
 }: FieldProps & {
-  isLabelHidden: boolean | undefined;
+  isLabelHidden?: boolean | undefined;
   value: string;
   limit: number | undefined;
   children: ReactNode;

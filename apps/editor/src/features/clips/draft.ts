@@ -73,6 +73,10 @@ function blocksIn(selection: Selection): Fragment {
     }
   }
   const { content: chosen } = selection.content().content;
+  // 목록의 항목을 통째로 고르면 목록 없이 항목만 온다.
+  if (chosen[0]?.type.name === "list_item") {
+    return Fragment.from(parent.copy(Fragment.from(chosen)));
+  }
   // 각주의 글만 골랐으면 보통 글로 담는다. 가리키는 참조가 없는 각주는 넣을 수 없다.
   return Fragment.from(
     chosen.every(({ type }) => type.name === "footnote_block")

@@ -1,4 +1,5 @@
 import { type KeyboardEvent, useState } from "react";
+import { Tooltip } from "../../ui/tooltip.js";
 import { CHARACTERS } from "./characters.js";
 
 const COLUMNS = 8;
@@ -30,22 +31,22 @@ export function CharacterGrid({ labelledBy, isDisabled, onInsert }: CharacterGri
   return (
     <div aria-labelledby={labelledBy} className="grid grid-cols-8 gap-1" role="toolbar">
       {CHARACTERS.map(({ text, name }, index) => (
-        <button
-          aria-label={name}
-          className="flex h-8 items-center justify-center rounded-row border border-line bg-bg not-disabled:hover:bg-selected disabled:opacity-50"
-          disabled={isDisabled}
-          key={text}
-          onClick={() => onInsert(text)}
-          onFocus={() => setTabStop(index)}
-          onKeyDown={(event) => onKeyDown(event, index)}
-          // 원고의 커서와 고른 글을 지킨다.
-          onMouseDown={(event) => event.preventDefault()}
-          tabIndex={index === tabStop ? 0 : -1}
-          title={name}
-          type="button"
-        >
-          {text}
-        </button>
+        <Tooltip key={text} label={name}>
+          <button
+            aria-label={name}
+            className="flex h-8 items-center justify-center rounded-row border border-control bg-bg not-disabled:hover:bg-selected disabled:opacity-50"
+            disabled={isDisabled}
+            onClick={() => onInsert(text)}
+            onFocus={() => setTabStop(index)}
+            onKeyDown={(event) => onKeyDown(event, index)}
+            // 원고의 커서와 고른 글을 지킨다.
+            onMouseDown={(event) => event.preventDefault()}
+            tabIndex={index === tabStop ? 0 : -1}
+            type="button"
+          >
+            {text}
+          </button>
+        </Tooltip>
       ))}
     </div>
   );

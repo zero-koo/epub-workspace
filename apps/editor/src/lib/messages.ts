@@ -104,7 +104,7 @@ const ERRORS: Record<ErrorCode, Message> = {
   "clip-limit-reached":
     "상용구는 100개까지 둘 수 있습니다. 쓰지 않는 상용구를 지운 뒤 다시 저장해 주세요.",
   "clip-too-long":
-    "상용구 하나에 담기에는 글이 너무 깁니다. 한글로 1만 자쯤까지입니다. 나누어 저장해 주세요.",
+    "상용구 하나에 담기에는 글이 너무 깁니다. 한글로 6천 자쯤까지입니다. 나누어 저장해 주세요.",
   "clip-has-image": "상용구에는 이미지를 넣을 수 없습니다.",
   "missing-title": MISSING_TITLE,
   "missing-language": MISSING_LANGUAGE,

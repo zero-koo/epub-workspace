@@ -99,7 +99,7 @@ test("고른 글을 저장하면 다른 책과 다른 기기에서 서식째 넣
     .toEqual(docOf(...paragraphs("다른 책의 글").content, centered("＊ ＊ ＊", { type: "bold" })));
   await other.keyboard.press("ControlOrMeta+z");
   await expect(inserted).toHaveCount(0);
-  await expect(manuscript(other)).toContainText("다른 책의 글");
+  await expect(manuscript(other).locator("p")).toHaveCount(2);
 
   const theirs = await openAs(stranger);
   await openChapter(theirs, stranger, paragraphs("남의 글"));
@@ -283,7 +283,7 @@ test("개수와 크기의 상한을 넘으면 까닭을 알리고 적던 이름�
 
   await trySaving("가".repeat(12_000));
   await expect(naming.getByRole("alert")).toContainText(
-    "글이 너무 깁니다. 한글로 1만 자쯤까지입니다.",
+    "글이 너무 깁니다. 한글로 6천 자쯤까지입니다.",
   );
   await expect(naming.getByLabel("이름")).toHaveValue("하나 더");
   await leave();
@@ -325,6 +325,31 @@ test("끊긴 동안에도 넣을 수 있고, 바꾸는 일은 까닭을 알리�
   await expect(panel(page).getByRole("alert")).toContainText("서버와 이어지지 않아");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await network.restore();
+});
+
+test("이름을 적는 사이에 끊기면 저장하지 않고 적던 이름이 남는다", async ({
+  page,
+  context,
+  author,
+}) => {
+  const network = await controlNetwork(context);
+  await openChapter(page, author, paragraphs("지은이"));
+  await railButton(page).click();
+  await selectText(page, "지은이");
+  await saveButton(page).click();
+  const naming = dialog(page, "상용구로 저장");
+  await naming.getByLabel("이름").fill("판권");
+  await network.cut();
+  await page.keyboard.press("Enter");
+  await expect(naming.getByRole("alert")).toContainText("서버와 이어지지 않아");
+  await expect(naming.getByLabel("이름")).toHaveValue("판권");
+  await network.restore();
+  // 끊긴 동안 누른 것이 쌓였다가 저장되지 않는다.
+  await expect(async () => {
+    await page.keyboard.press("Enter");
+    await expect(naming).toHaveCount(0, { timeout: 1000 });
+  }).toPass();
+  expect(await clipNames(author)).toEqual(["판권"]);
 });
 
 test("마우스 없이 저장하고, 넣고, 특수문자를 이어서 넣는다", async ({ page, author }) => {
