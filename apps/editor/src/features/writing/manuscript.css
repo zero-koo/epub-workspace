@@ -1,4 +1,4 @@
-/* 원고의 모양(docs/SCREENS.md §2.4). 내보낸 책의 모양은 `@epub/epub/default-style` 이 정한다. */
+/* 원고의 모양(docs/SCREENS.md §2.4). 내보낸 책의 모양은 `@epub/epub/book-style` 이 정한다. */
 
 .manuscript {
   min-height: 50vh;

@@ -34,6 +34,7 @@ export function TopBar({
   exportingMark,
 }: TopBarProps) {
   const openBookInfo = () => onWindow({ kind: "bookInfo" });
+  const openBookStyle = () => onWindow({ kind: "bookStyle" });
   const openExport = () => onWindow({ kind: "export" });
   return (
     <header className="flex h-13 shrink-0 items-center gap-2 border-line border-b bg-panel px-2">
@@ -71,6 +72,7 @@ export function TopBar({
             />
             <Menu align="end" trigger={<IconButton icon={Ellipsis} label="더 보기" />}>
               <MenuItem onSelect={openBookInfo}>책 정보</MenuItem>
+              <MenuItem onSelect={openBookStyle}>책 스타일</MenuItem>
               <MenuItem onSelect={openExport}>내보내기 {exportingMark}</MenuItem>
             </Menu>
           </>
@@ -86,6 +88,9 @@ export function TopBar({
             </Button>
             <Button onClick={openBookInfo} variant="quiet">
               책 정보
+            </Button>
+            <Button onClick={openBookStyle} variant="quiet">
+              책 스타일
             </Button>
             <Button onClick={openExport} variant="primary">
               내보내기 {exportingMark}

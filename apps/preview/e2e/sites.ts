@@ -84,6 +84,8 @@ export interface Sites {
   /** 편집기를 열고 프레임이 준비될 때까지 기다린다. `isLocked` 가 아니면 편집기에 `frame-src` 가 없다. */
   open: (options?: { isLocked?: boolean; hasPolicy?: boolean }) => Promise<FrameLocator>;
   render: (body: string, theme?: RenderMessage["theme"], chapterId?: string) => Promise<void>;
+  /** 책 스타일을 함께 보낸다. 배포가 어긋나 틀린 값이 올 수도 있다. */
+  renderStyled: (body: string, style: unknown) => Promise<void>;
   /** 같은 브라우저의 요청이 여러 번 오갈 때까지 기다린다. 그동안 오지 않은 요청은 막힌 것으로 본다. 막지 않은 테스트도 이만큼만 기다린다. */
   settle: () => Promise<void>;
   /** 프레임이 편집기에 보낸 글. */
@@ -134,6 +136,13 @@ async function startSites(page: Page): Promise<Sites & { close: () => void }> {
     },
     async render(body, theme = "light", chapterId = "c1") {
       const message: RenderMessage = { type: "render", chapterId, xhtml: chapter(body), theme };
+      await page.evaluate((data) => frames[0]?.postMessage(data, "*"), message);
+    },
+    async renderStyled(body, style) {
+      const message = {
+        ...{ type: "render", chapterId: "c1", xhtml: chapter(body), theme: "light" },
+        style,
+      };
       await page.evaluate((data) => frames[0]?.postMessage(data, "*"), message);
     },
     async settle() {

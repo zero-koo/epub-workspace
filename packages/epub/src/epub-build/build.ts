@@ -1,7 +1,7 @@
 import { type ChapterDoc, writeChapter } from "@epub/chapter";
 import { nodeXmlAdapter } from "@epub/xml/node";
 import type { Book, BookAsset, BookTocEntry } from "../book.js";
-import { DEFAULT_STYLE } from "../defaultStyle.js";
+import { BASIC_STYLE, bookStyleCss } from "../bookStyle.js";
 import { type EpubFile, writeEpubZip } from "../epub-zip/write.js";
 import { relativeHref } from "../href.js";
 import { readToc } from "../nav/reader.js";
@@ -109,7 +109,11 @@ export function buildEpub(
   });
   const files: PackagedFile[] = [
     xhtml(NAV_PATH, nav),
-    { path: STYLE_PATH, mediaType: "text/css", data: encode(DEFAULT_STYLE) },
+    {
+      path: STYLE_PATH,
+      mediaType: "text/css",
+      data: encode(bookStyleCss(book.style ?? BASIC_STYLE)),
+    },
     ...pages,
     ...assets,
   ];

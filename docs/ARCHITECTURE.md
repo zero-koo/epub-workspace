@@ -139,6 +139,8 @@ projects                                       -- 책 한 권
   ownerId         → users
   title, language                              -- 예: 'ko'
   metadata        { author?, publisher?, isbn?, description?, subjects[], contributors[] }
+  style?          { body: { lineHeight, paragraphGap, indent, align }, title: { align, size, spaceAbove }, sceneBreak }
+                                               -- 책 스타일. 없으면 「기본」이다(ADR-0030)
   coverAssetId?   → assets
   coverColor?                                  -- 지금 표지에서 고른 색의 이름. 브라우저가 계산한다(ADR-0028)
   sourceAssetId?  → assets                     -- 가져온 원본 EPUB
@@ -491,7 +493,7 @@ Blob 에서 지우는 일은 환경 변수 `FILE_DELETION_PAUSED` 로 멈춘다.
 - 편집기는 정적 파일이다. 서버에서 그리지 않고 서버 함수도 없다. 데이터는 브라우저가 Convex 에서 바로 구독한다(ADR-0027). 빌드는 `apps/editor/dist/client` 에 나오고, 파일이 아닌 주소는 `/_shell.html` 로 보낸다.
 - 메타데이터와 내보내기는 모달이나 드로어로 열고 자기 라우트를 갖지 않는다. 챕터 맥락이 사라지지 않는다.
 - 미리보기 창은 현재 챕터를 `chapter-codec` + `browser-xml-adapter` 로 XHTML 로 만들어 `postMessage` 로 iframe 에 보낸다. iframe 은 다른 사이트인 별도 Vercel 프로젝트(`apps/preview`)이고, 받은 XHTML 의 노드를 본문에 바꿔 넣는 우리 스크립트 하나만 있다. `sandbox="allow-scripts"` 라 출처가 `null` 이고, CSP 는 우리 파일 말고 모든 스크립트와 요청을 막는다. 편집기의 CSP 는 `frame-src` 로 프레임이 다른 사이트로 옮겨 가지 못하게 한다(ADR-0013, §11).
-- 기본 스타일(`@epub/epub/default-style`)과 리더 앱을 흉내 내는 스타일은 `apps/preview` 가 빌드할 때 담는다. 두 프로젝트는 같은 커밋에서 함께 배포한다. 순서가 어긋난 잠깐 동안은 스타일만 옛것이다.
+- 책 스타일은 값으로 본문과 함께 보내고, CSS 는 `apps/preview` 가 `@epub/epub/book-style` 의 `bookStyleCss` 로 만든다. 편집기가 CSS 글자를 보내지 않으므로 프레임에 아무 규칙이나 넣을 수 없다. 리더 앱을 흉내 내는 스타일은 빌드할 때 담는다. 두 프로젝트는 같은 커밋에서 함께 배포한다. 순서가 어긋난 잠깐 동안 값이 없거나 틀리면 「기본」으로 그린다.
 - 집필 화면은 `<html>` 에 `data-book-color` 를 적어 색 토큰의 값을 그 책의 것으로 바꾼다. 색을 고르고 읽는 곳은 `features/bookColor` 하나다(ADR-0028).
 - 편집기의 TipTap 스키마는 §5.4 의 이름을 그대로 쓴다. 저장하는 문서가 `validateShape` 를 통과하는지 속성 테스트로 본다.
 
@@ -916,7 +918,7 @@ Convex 에 저장하는 모든 본문은 두 단계를 통과한다. 모양 검�
 | 순서 | 함수 | 더 보내는 인자 | `value` |
 |---|---|---|---|
 | 1 | mutation `jobs.claim` | 없음 | `null`. 이 답을 받은 쪽만 일한다 |
-| 2 | query `exportJob.readBook` | 없음 | `{ projectId, modifiedAt, title, language, metadata, coverAssetId, fontAssetIds, toc }`. `coverAssetId` 와 `toc` 는 `null` 일 수 있다 |
+| 2 | query `exportJob.readBook` | 없음 | `{ projectId, modifiedAt, title, language, metadata, style?, coverAssetId, fontAssetIds, toc }`. `coverAssetId` 와 `toc` 는 `null` 일 수 있고 `style` 은 저장한 책에만 있다 |
 | 3 | query `exportJob.readChapters` | `{ from }` | `{ chapters: { title, doc, docSchemaVersion }[], next }` |
 | 4 | action `exportJob.getAssetUrls` | `{ assetIds }`, 100개까지 | `{ assetId, mediaType, url }[]`. 받은 순서대로다 |
 | 5 | mutation `exportJob.startValidation` | `{ sha256 }` | `{ isNeeded }` |
@@ -951,7 +953,7 @@ Convex 에 저장하는 모든 본문은 두 단계를 통과한다. 모양 검�
 - **목차.** `Book.toc` 의 순서와 중첩을 그대로 쓰고, 없으면 챕터 제목으로 만든다. 하위 항목이 없는 묶는 제목은 뺀다. `nav-reader` 처럼 100단계까지만 받는다. 초안 챕터를 뺀 뒤 번호를 맞추는 일은 부르는 쪽이 `toFlatToc` 로 한다(§5.1). 순서가 스파인과 다르면 epubcheck 가 NAV-011 경고를 낸다. 정한 사람의 순서이므로 고치지 않고 `KNOWN_WARNINGS.md` 에 적었다.
 - **표지.** 표지가 있으면 이미지 하나만 든 표지 페이지를 스파인 맨 앞에 두고 랜드마크의 `cover` 로 가리킨다. 다시 가져올 때 랜드마크나 guide 의 `cover` 가 가리키고 표지 이미지 하나 말고 글자가 없는 스파인 문서는 챕터가 아니다. 책 제목은 이 페이지에서 이미지의 `alt` 와 `<title>` 에만 있다.
 - **고쳐 쓰는 것.** 제목, 메타데이터, 목차에서 XML 이 받지 않는 제어 문자를 뺀다(§9.3 과 같은 규칙). 짝이 없는 서로게이트는 저장할 때 거절하지만 여기서는 함께 뺀다. 언어 태그의 `_` 는 `-` 로 바꾼다(`ko_KR` 은 RSC-005 오류다).
-- **기본 스타일**은 `@epub/epub/default-style` 의 글자 하나다. import 가 없어 브라우저의 미리보기도 같은 것을 쓴다(ADR-0004).
+- **책 스타일**은 `@epub/epub/book-style` 의 `bookStyleCss(Book.style ?? BASIC_STYLE)` 이 CSS 로 만든다. import 가 없어 브라우저의 미리보기와 Convex 도 같은 것을 쓴다(ADR-0004, ADR-0030). 서버는 `projects.save` 에서 `isBookStyle` 로 범위를 보고, 벗어나면 `invalid-arguments` 로 거절한다.
 - **폰트**는 매니페스트에 넣어 파일을 보존하지만 스타일이 가리키지 않는다(§14 D21).
 - **잰 값**(2026-12-26, Apple silicon, Node 26, 별도 프로세스). 챕터 100개와 1 MB 이미지 150장인 책의 최대 RSS 는 136~152 MB(3번)이고 이미지가 없으면 100 MB 다. 한 화에 80문단, 본문 JSON 이 모두 17.8M 글자인 1 000 챕터 책은 만드는 데 0.83~1.01초(8번), 최대 RSS 약 250 MB, epubcheck 3.2~3.4초(3번)다. 챕터를 XHTML 로 쓰는 데는 0.2초가 안 들고 나머지는 압축해 파일로 쓰는 시간이다. Sandbox 의 검증 15.8초(ADR-0025)를 더해도 30초 예산에 약 13초가 남는다. 본문 읽기와 올리기까지 더한 값은 위의 「작업자의 처리」에 있다.
 
@@ -960,7 +962,7 @@ Convex 에 저장하는 모든 본문은 두 단계를 통과한다. 모양 검�
 ADR-0011 의 요약.
 
 - **같은 요청의 기준**은 `(projectId, baseProjectVersion, options)` 다. `projectVersion` 은 챕터·메타데이터 저장마다 오른다(챕터의 `version` 과 별개).
-- **스냅샷.** `exports.begin` 이 한 트랜잭션에서 챕터 순서, 제목, 초안 표시, 현재 버전 id, 목차, 폰트를 적는다. 버전의 본문은 불변이라 도중에 저장해도 결과물에 영향이 없다. 메타데이터와 표지는 같은 순간의 값을 함께 적는다. 폰트는 에셋이 바로 지워지므로 파일의 id 까지 적는다.
+- **스냅샷.** `exports.begin` 이 한 트랜잭션에서 챕터 순서, 제목, 초안 표시, 현재 버전 id, 목차, 폰트를 적는다. 버전의 본문은 불변이라 도중에 저장해도 결과물에 영향이 없다. 메타데이터, 책 스타일, 표지는 같은 순간의 값을 함께 적는다. 폰트는 에셋이 바로 지워지므로 파일의 id 까지 적는다.
 - **스냅샷의 크기.** 4 MB, 챕터 8 192개, 폰트 1 000개까지다. 넘으면 `export-too-large` 다. 트랜잭션 하나는 16 MiB 까지 쓰지만 무료 배포는 전체가 1초에 4 MiB 까지 쓴다. 2026-12-27 로컬 Convex 백엔드에서 제목이 모두 300자인 8 192챕터 책을 그대로 적자 시작은 됐지만(약 11 MB) 바로 뒤에 작업자를 부르는 action 이 `Too many writes per second` 로 죽었다. 그때는 다시 부르지 않아(지금은 §7.1 처럼 다시 부른다) 작업이 마감까지 멈춰 있었고 그동안 다른 작가의 저장도 거절됐다. 제목이 모두 60자인 8 192챕터 책과 목차는 시작했고, 책 정보를 읽는 데 0.1초, 본문을 17번에 나눠 읽는 데 2.0초 걸렸다. 한 화 24 KB 인 1 000챕터 책의 본문 24 MB 는 7번에 1.3초다. 수동 저장의 메모가 길고 그런 챕터가 수천 개여도 같은 오류로 거절한다.
 - **프로젝트당 진행 중 하나.** 진행 중일 때 두 번째 `exports.begin` 이 오면
   - 같은 버전과 같은 옵션 → 기존 id 반환(새 작업 없음). 하루 횟수에 세지 않는다. 끝난 내보내기는 같은 버전이어도 다시 만든다. 파일이 지워졌거나 검증을 다시 하려는 것일 수 있다.

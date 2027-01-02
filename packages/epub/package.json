@@ -5,7 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./default-style": "./src/defaultStyle.ts"
+    "./book-style": "./src/bookStyle.ts"
   },
   "scripts": {
     "test": "vitest run",

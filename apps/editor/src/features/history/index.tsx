@@ -1,10 +1,10 @@
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import type { BookSession, ChapterSession, PanelProps } from "../../contracts.js";
 import { notify } from "../../ui/notices.js";
+import { useOpenings } from "../../ui/useOpenings.js";
 import { HistoryWindow } from "./historyWindow.js";
 import { useHold } from "./hold.js";
 import { KeepDialog } from "./keepDialog.js";
-import { useOpenings } from "./openings.js";
 
 export interface HistoryProps extends PanelProps {
   book: BookSession;

@@ -4,6 +4,7 @@
  * 작업자가 잡는 일은 `jobs.claim` 이 한다. 답이 `ended` 면 작업자는 멈춘다.
  */
 
+import type { BookStyle } from "@epub/epub/book-style";
 import { ConvexError, type Infer, v } from "convex/values";
 import { internal } from "./_generated/api.js";
 import type { Doc, Id } from "./_generated/dataModel.js";
@@ -62,6 +63,8 @@ export interface ExportedBook {
   title: string;
   language: string;
   metadata: Doc<"projects">["metadata"];
+  /** 없으면 `buildEpub` 이 「기본」으로 만든다. */
+  style?: BookStyle;
   coverAssetId: Id<"assets"> | null;
   fontAssetIds: Id<"assets">[];
   /** `nestToc` 에 넘긴다. `null` 이면 챕터 제목으로 만드는 책이다. */
@@ -73,16 +76,15 @@ export const readBook = jobQuery({
   args: {},
   handler: async (ctx): Promise<ExportedBook> => {
     const { row } = exportOf(ctx.job);
-    const { modifiedAt, title, language, metadata, coverAssetId, fonts } = await snapshotBook(
-      ctx,
-      row._id,
-    );
+    const { modifiedAt, title, language, metadata, style, coverAssetId, fonts } =
+      await snapshotBook(ctx, row._id);
     return {
       projectId: row.projectId,
       modifiedAt,
       title,
       language,
       metadata,
+      ...(style !== undefined && { style }),
       coverAssetId: coverAssetId ?? null,
       fontAssetIds: fonts.map(({ assetId }) => assetId),
       toc: await snapshotToc(ctx, row),

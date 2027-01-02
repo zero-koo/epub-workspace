@@ -4,7 +4,7 @@ import process from "node:process";
 import { buffer } from "node:stream/consumers";
 import type { ChapterDoc } from "@epub/chapter";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_STYLE } from "../src/defaultStyle.js";
+import { BASIC_STYLE, bookStyleCss, WEB_NOVEL_STYLE } from "../src/bookStyle.js";
 import {
   type Book,
   type BookAsset,
@@ -251,9 +251,14 @@ it("같은 입력이면 바이트까지 같다", async () => {
   expect(first.equals(await build(book()))).toBe(true);
 });
 
-it("모든 챕터가 기본 스타일을 쓴다", async () => {
+it("스타일을 고른 책은 그 CSS 로 만든다", async () => {
+  const { text } = await open(bookOf({ style: WEB_NOVEL_STYLE }));
+  expect(text("OEBPS/style.css")).toBe(bookStyleCss(WEB_NOVEL_STYLE));
+});
+
+it("스타일이 없는 책의 모든 챕터가 기본 스타일을 쓴다", async () => {
   const { text } = await open(bookOf());
-  expect(text("OEBPS/style.css")).toBe(DEFAULT_STYLE);
+  expect(text("OEBPS/style.css")).toBe(bookStyleCss(BASIC_STYLE));
   expect(text(chapterPath(2))).toMatch(
     /<link (?=[^>]*rel="stylesheet")(?=[^>]*href="\.\.\/style\.css")/u,
   );

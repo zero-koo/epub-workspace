@@ -1,13 +1,14 @@
 import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
 import { useMutation } from "convex/react";
-import { type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { PanelProps } from "../../contracts.js";
 import { errorMessage } from "../../lib/messages.js";
 import { Button } from "../../ui/button.js";
 import { DialogClose, Drawer } from "../../ui/dialog.js";
 import { notify } from "../../ui/notices.js";
+import { useIsShown } from "../../ui/useIsShown.js";
 import { ALL_FIELDS, type BookForm, errorsOf, fieldsOf, isEdited, startForm } from "./bookForm.js";
 import { BookLoader } from "./bookLoader.js";
 import { useCoverUpload } from "./coverUpload.js";
@@ -111,16 +112,4 @@ function BookInfoDrawer({ open, onClose, projectId }: BookInfoProps) {
       </div>
     </Drawer>
   );
-}
-
-/** 기다린 뒤에 서랍이 아직 열려 있는지 본다. 부모도 서랍을 닫고, 그 자리에 다른 창을 연다. */
-function useIsShown(open: boolean): RefObject<boolean> {
-  const isShown = useRef(open);
-  useLayoutEffect(() => {
-    isShown.current = open;
-    return () => {
-      isShown.current = false;
-    };
-  }, [open]);
-  return isShown;
 }

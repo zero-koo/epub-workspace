@@ -382,6 +382,8 @@ describe("처음부터 끝까지", () => {
       ),
     );
     expect(counts).toEqual([1, 2, 2, 2, 1]);
+    // 가져온 책은 「기본」의 모양으로 내보낸다.
+    expect((await world.rows("projects"))[0]).not.toHaveProperty("style");
   });
 });
 

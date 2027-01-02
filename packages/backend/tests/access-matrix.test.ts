@@ -8,6 +8,7 @@
  * `job-access.test.ts` 가 본다.
  */
 
+import { WEB_NOVEL_STYLE } from "@epub/epub/book-style";
 import {
   type DefaultFunctionArgs,
   type FunctionReference,
@@ -74,7 +75,10 @@ const matrix: readonly Row[] = [
   row(api.projects.create, () => ({ title: "책", language: "ko" })),
   row(api.projects.list, () => ({})),
   row(api.projects.get, ({ projects }) => ({ projectId: projects })),
-  row(api.projects.save, ({ projects, cover }) => ({ projectId: projects, coverAssetId: cover })),
+  row(api.projects.save, ({ projects, cover }) => ({
+    ...{ projectId: projects, coverAssetId: cover },
+    style: WEB_NOVEL_STYLE,
+  })),
   row(api.projects.colorCover, ({ projects, cover }) => ({
     ...{ projectId: projects, coverAssetId: cover },
     coverColor: "indigo" as const,

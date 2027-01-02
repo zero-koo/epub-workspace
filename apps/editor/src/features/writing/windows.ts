@@ -5,6 +5,7 @@ export type WritingWindow =
   /** 좁은 창에서 챕터 목록과 레일이 들어가는 왼쪽 서랍. */
   | { kind: "chapters" }
   | { kind: "bookInfo" }
+  | { kind: "bookStyle" }
   | { kind: "export" }
   | { kind: "images" }
   | { kind: "keepVersion" }

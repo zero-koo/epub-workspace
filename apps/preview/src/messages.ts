@@ -1,3 +1,5 @@
+import type { BookStyle } from "@epub/epub/book-style";
+
 /** 편집기가 프레임에 보낸다. 프레임의 출처가 `null` 이라 받는 곳은 `"*"` 다(ADR-0013). */
 export interface RenderMessage {
   type: "render";
@@ -6,6 +8,8 @@ export interface RenderMessage {
   /** `writeChapter` 가 쓴 XHTML 파일. */
   xhtml: string;
   theme: "light" | "dark";
+  /** 없거나 틀린 값이면 `BASIC_STYLE` 로 그린다. 편집기와 미리보기의 배포가 잠시 어긋날 수 있다. */
+  style?: BookStyle;
 }
 
 /** 프레임이 편집기에 보낸다. */

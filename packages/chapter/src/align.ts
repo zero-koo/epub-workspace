@@ -14,7 +14,7 @@ export function alignFrom(value: string): Align | null | undefined {
   return isAlign(align) ? align : undefined;
 }
 
-/** 내보낸 XHTML 에 적는 클래스. 모양은 `@epub/epub/default-style` 이 정한다. */
+/** 내보낸 XHTML 에 적는 클래스. 모양은 `@epub/epub/book-style` 이 정한다. */
 export const ALIGN_CLASSES: Readonly<Record<Align, string>> = {
   left: "align-left",
   center: "align-center",

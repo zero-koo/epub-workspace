@@ -19,6 +19,7 @@
     "@convex-dev/auth": "2.1.0",
     "@epub/backend": "workspace:*",
     "@epub/chapter": "workspace:*",
+    "@epub/epub": "workspace:*",
     "@epub/xml": "workspace:*",
     "@fontsource-variable/noto-serif-kr": "6.0.0",
     "@tanstack/react-router": "1.172.1",

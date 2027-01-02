@@ -1,4 +1,5 @@
 import type { ChapterDoc } from "@epub/chapter";
+import type { BookStyle } from "./bookStyle.js";
 import type { EpubFile } from "./epub-zip/write.js";
 
 /** 백엔드의 `projectMetadataValidator` 와 같은 모양이다. Convex 가 읽기 전용 배열을 받지 않아 배열을 그대로 둔다. */
@@ -24,6 +25,8 @@ export interface Book {
   coverId?: string;
   /** 없으면 내보낼 때 챕터 제목으로 만든다. */
   toc?: BookTocEntry[];
+  /** 없으면 `BASIC_STYLE` 이다. 가져오기는 주지 않는다. */
+  style?: BookStyle;
 }
 
 /** 책의 목차 항목. 챕터 문서에는 `id` 가 없어 챕터 단위로만 가리킨다. */
