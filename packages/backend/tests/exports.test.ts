@@ -3,6 +3,7 @@
 /** 내보내기를 작가와 작업자가 부르는 함수로만 끝까지 돌린다(docs/ARCHITECTURE.md §10). */
 
 import { nestToc } from "@epub/epub";
+import { PAPER_BOOK_STYLE, WEB_NOVEL_STYLE } from "@epub/epub/book-style";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api.js";
 import type { Doc, Id } from "../convex/_generated/dataModel.js";
@@ -205,6 +206,7 @@ describe("시작한 시점의 책", () => {
         title: "책",
         language: "ko",
         metadata: { subjects: [], contributors: [] },
+        style: WEB_NOVEL_STYLE,
         coverAssetId: cover,
         fontAssetIds: [font],
         toc: [
@@ -227,6 +229,7 @@ describe("시작한 시점의 책", () => {
     await author.as.mutation(api.projects.save, {
       projectId,
       title: "고친 책",
+      style: PAPER_BOOK_STYLE,
       coverAssetId: null,
     });
     await author.as.mutation(api.assets.removeFont, { assetId: font });
@@ -250,6 +253,14 @@ describe("시작한 시점의 책", () => {
       [cover, "image/png"],
     ]);
     expect(urls.map(({ url }) => world.blob.download(url))).toEqual([woff2, png]);
+  });
+
+  it("스타일을 저장하지 않은 책은 작업자에게 스타일을 주지 않는다", async () => {
+    const { t, projectId, addChapter, claimed, readBook } = await setUp();
+    await addChapter("1화");
+    // 책 스타일이 생기기 전에 만든 책.
+    await t.run(async ({ db }) => await db.patch("projects", projectId, { style: undefined }));
+    expect(await readBook(await claimed())).not.toHaveProperty("style");
   });
 
   it("초안은 옵션대로 빼거나 넣고 목차의 번호를 맞춘다", async () => {
@@ -352,6 +363,14 @@ describe("같은 요청과 밀어내기", () => {
       })),
     );
     expect(entries("job.ended")[0]!.ms).toBeCloseTo(MINUTE, -3);
+  });
+
+  it("책 스타일이 바뀌면 새 내보내기다", async () => {
+    const { addChapter, author, begin, projectId } = await setUp();
+    await addChapter("1화");
+    const before = await begin();
+    await author.as.mutation(api.projects.save, { projectId, style: PAPER_BOOK_STYLE });
+    expect(await begin()).not.toBe(before);
   });
 
   it.each(["font", "removed font"])("폰트가 바뀌면(%s) 새 내보내기다", async (change) => {

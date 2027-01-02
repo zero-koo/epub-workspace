@@ -1,3 +1,4 @@
+import { BASIC_STYLE, PAPER_BOOK_STYLE, WEB_NOVEL_STYLE } from "@epub/epub/book-style";
 import { getDocumentSize } from "convex/values";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../convex/_generated/api.js";
@@ -103,6 +104,7 @@ describe("projects.create", () => {
       ...draft,
       ownerId: author.id,
       metadata: { subjects: [], contributors: [] },
+      style: WEB_NOVEL_STYLE,
       lifecycle: { state: "active" },
     });
     const [revision, ...rest] = await revisionsOf(t, projectId);
@@ -173,6 +175,43 @@ describe("projects.list", () => {
 
     expect(await idsFor(author)).toEqual([second.projects, first.projects]);
     expect(await idsFor(stranger)).toEqual([theirs.projects]);
+  });
+});
+
+describe("책 스타일", () => {
+  it("스타일이 생기기 전의 책에 저장하면 고른 값이 그대로 남고 projectVersion 이 오른다", async () => {
+    const { t, author } = await twoAuthors();
+    const { projects: projectId } = await seedBook(t, author.id);
+    const before = await author.as.query(api.projects.get, { projectId });
+    expect(before).not.toHaveProperty("style");
+    const [{ projectVersion } = { projectVersion: 0 }] = await revisionsOf(t, projectId);
+
+    await author.as.mutation(api.projects.save, { projectId, style: PAPER_BOOK_STYLE });
+    await author.as.mutation(api.projects.save, { projectId, style: PAPER_BOOK_STYLE });
+
+    expect(await author.as.query(api.projects.get, { projectId })).toEqual({
+      ...before,
+      style: PAPER_BOOK_STYLE,
+    });
+    expect(await revisionsOf(t, projectId)).toMatchObject([{ projectVersion: projectVersion + 1 }]);
+  });
+
+  it.each([
+    ["줄 간격", { ...BASIC_STYLE, body: { ...BASIC_STYLE.body, lineHeight: 2.5 } }],
+    ["문단 간격", { ...BASIC_STYLE, body: { ...BASIC_STYLE.body, paragraphGap: -1 } }],
+    ["들여쓰기", { ...BASIC_STYLE, body: { ...BASIC_STYLE.body, indent: Number.NaN } }],
+    ["제목 크기", { ...BASIC_STYLE, title: { ...BASIC_STYLE.title, size: 100 } }],
+    ["제목 위 여백", { ...BASIC_STYLE, title: { ...BASIC_STYLE.title, spaceAbove: 7 } }],
+    ["장면 전환", { ...BASIC_STYLE, sceneBreak: "x; }" as "line" }],
+  ])("범위를 벗어난 %s 은 거절하고 그대로 둔다", async (_, style) => {
+    const { author, projectId } = await setUp();
+    await expect(
+      author.as.mutation(api.projects.save, { projectId, title: "고친 제목", style }),
+    ).rejects.toMatchObject({ data: { code: "invalid-arguments" } });
+    expect(await author.as.query(api.projects.get, { projectId })).toMatchObject({
+      ...draft,
+      style: WEB_NOVEL_STYLE,
+    });
   });
 });
 

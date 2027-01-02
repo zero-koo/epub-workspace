@@ -4,6 +4,7 @@
  * `ownerId` 는 프로젝트와 작가 단위 행에만 있다. 나머지는 `projectId` 로 소유자를 찾는다(ADR-0019).
  */
 
+import { BODY_ALIGNS, SCENE_BREAKS, TITLE_ALIGNS } from "@epub/epub/book-style";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { literals } from "convex-helpers/validators";
@@ -19,6 +20,22 @@ export const projectMetadataValidator = v.object({
 });
 
 export const bookColorValidator = literals(...BOOK_COLORS);
+
+/** 범위는 `checkStyle` 이 본다. 글꼴처럼 나중에 더하는 것은 `v.optional` 로 둔다. 이미 저장된 책에는 없다. */
+export const bookStyleValidator = v.object({
+  body: v.object({
+    lineHeight: v.number(),
+    paragraphGap: v.number(),
+    indent: v.number(),
+    align: literals(...BODY_ALIGNS),
+  }),
+  title: v.object({
+    align: literals(...TITLE_ALIGNS),
+    size: v.number(),
+    spaceAbove: v.number(),
+  }),
+  sceneBreak: literals(...SCENE_BREAKS),
+});
 
 export const fileKindValidator = v.union(
   v.literal("cover"),
@@ -86,6 +103,8 @@ export const exportPartValidator = v.union(
     title: v.string(),
     language: v.string(),
     metadata: projectMetadataValidator,
+    // 없으면 `BASIC_STYLE` 이다.
+    style: v.optional(bookStyleValidator),
     coverAssetId: v.optional(v.id("assets")),
     // 폰트를 지우면 에셋은 바로 없어지고 파일은 1시간 뒤에 없어진다.
     fonts: v.array(
@@ -118,6 +137,8 @@ export default defineSchema({
     title: v.string(),
     language: v.string(),
     metadata: projectMetadataValidator,
+    // 작가가 고른 조판의 값. 없으면 `BASIC_STYLE` 이다(ADR-0030).
+    style: v.optional(bookStyleValidator),
     coverAssetId: v.optional(v.id("assets")),
     // 지금 표지에서 고른 색. 브라우저가 계산한다. 아직 계산하지 않았거나 표지가 없으면 없다(ADR-0028).
     coverColor: v.optional(bookColorValidator),

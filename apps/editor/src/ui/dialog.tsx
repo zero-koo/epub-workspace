@@ -13,9 +13,9 @@ const POPUP =
 const CENTERED =
   "top-1/2 left-1/2 max-h-[calc(100dvh-2rem)] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 rounded-panel border";
 
-/** 글을 넣거나 고르는 칸. Base UI 의 스위치가 숨겨 둔 칸은 뺀다. */
+/** 글을 넣거나 고르는 칸. Base UI 의 스위치가 숨겨 둔 칸은 뺀다. 버튼부터 쓰는 창은 그 버튼에 `data-first-field` 를 붙인다. */
 const FIRST_FIELD =
-  ":is(input, textarea):not([type=hidden], [aria-hidden=true], [tabindex='-1'], :disabled), [role=combobox], [role=switch]";
+  ":is(input, textarea):not([type=hidden], [aria-hidden=true], [tabindex='-1'], :disabled), [role=combobox], [role=switch], [data-first-field]";
 
 interface WindowProps {
   open: boolean;

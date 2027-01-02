@@ -44,6 +44,9 @@ importers:
       '@epub/chapter':
         specifier: workspace:*
         version: link:../../packages/chapter
+      '@epub/epub':
+        specifier: workspace:*
+        version: link:../../packages/epub
       '@epub/xml':
         specifier: workspace:*
         version: link:../../packages/xml
@@ -298,6 +301,9 @@ importers:
       '@epub/chapter':
         specifier: workspace:*
         version: link:../chapter
+      '@epub/epub':
+        specifier: workspace:*
+        version: link:../epub
       '@vercel/blob':
         specifier: 3.0.1
         version: 3.0.1
@@ -311,9 +317,6 @@ importers:
       '@edge-runtime/vm':
         specifier: 5.0.0
         version: 5.0.0
-      '@epub/epub':
-        specifier: workspace:*
-        version: link:../epub
       '@types/node':
         specifier: 24.0.0
         version: 24.0.0

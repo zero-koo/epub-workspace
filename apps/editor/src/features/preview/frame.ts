@@ -1,4 +1,5 @@
 import { type ChapterDoc, writeChapter } from "@epub/chapter";
+import type { BookStyle } from "@epub/epub/book-style";
 import { browserXmlAdapter } from "@epub/xml/browser";
 import { PREVIEW_ORIGINS } from "../../../csp.js";
 
@@ -14,10 +15,12 @@ export interface RenderMessage {
   chapterId: string;
   xhtml: string;
   theme: "light" | "dark";
+  style: BookStyle;
 }
 
 /** 그릴 챕터와 그리는 데 필요한 것. */
 export interface ChapterView {
+  style: BookStyle;
   chapterId: string;
   doc: ChapterDoc;
   title: string | null;

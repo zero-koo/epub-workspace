@@ -8,14 +8,13 @@ import { readdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { api } from "@epub/backend/convex/_generated/api.js";
 import { expect, type Locator, type Page } from "@playwright/test";
-import { PREVIEW_ORIGINS } from "../csp.js";
 import { expectAccessible } from "./support/accessibility.js";
 import type { Author } from "./support/authors.js";
 import { paragraphs, seedBook } from "./support/books.js";
 import { dragOver } from "./support/dropFile.js";
 import { seedImage } from "./support/images.js";
 import { controlNetwork } from "./support/network.js";
-import { startPreviewSite } from "./support/previewSite.js";
+import { connectPreview, startPreviewSite } from "./support/previewSite.js";
 import { test } from "./support/test.js";
 import { closeWhileWriting } from "./support/unsaved.js";
 
@@ -129,17 +128,17 @@ test.afterAll(async () => {
   await (await site)?.close();
 });
 
-/** 진짜 미리보기 사이트를 이어 주고 켠다. */
-async function openPreview(page: Page): Promise<void> {
+/** 진짜 미리보기 사이트를 이어 준다. */
+async function connectSite(page: Page): Promise<void> {
   site ??= startPreviewSite(
     resolve(import.meta.dirname, "../../.."),
     test.info().outputPath("preview"),
   );
-  const { origin } = await site;
-  await page.route(`${PREVIEW_ORIGINS.development}/**`, async (route) => {
-    const url = route.request().url().replace(PREVIEW_ORIGINS.development, origin);
-    await route.fulfill({ response: await route.fetch({ url }) });
-  });
+  await connectPreview(page, (await site).origin);
+}
+
+async function openPreview(page: Page): Promise<void> {
+  await connectSite(page);
   await press(banner(page), "미리보기");
 }
 
@@ -255,6 +254,14 @@ const WINDOWS: Record<string, Surface[]> = {
       name: "책 정보",
       open: async (page) => await press(banner(page), "책 정보"),
       shown: (page) => dialog(page, "책 정보").getByRole("textbox", { name: "제목" }),
+    },
+    {
+      name: "책 스타일",
+      open: async (page) => {
+        await connectSite(page);
+        await press(banner(page), "책 스타일");
+      },
+      shown: drawnPreview,
     },
     {
       name: "내보내기",
@@ -442,6 +449,15 @@ const NARROW_WINDOWS: Surface[] = [
     name: "더 보기 메뉴",
     open: async (page) => await press(banner(page), "더 보기"),
     shown: (page) => menuWith(page, "책 정보"),
+  },
+  {
+    name: "책 스타일",
+    open: async (page) => {
+      await connectSite(page);
+      await press(banner(page), "더 보기");
+      await choose(page, "책 스타일");
+    },
+    shown: drawnPreview,
   },
   {
     name: "화면을 채운 미리보기",

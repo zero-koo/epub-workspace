@@ -215,11 +215,12 @@ test.describe("320px", () => {
     await expect(page.getByRole("main")).toBeFocused();
   });
 
-  test("책 정보와 내보내기는 더 보기 메뉴에 있다", async ({ page, openParts }) => {
+  test("책 정보, 책 스타일, 내보내기는 더 보기 메뉴에 있다", async ({ page, openParts }) => {
     await open(page, openParts, 320);
     await expect(page.getByRole("button", { name: "내보내기" })).toHaveCount(0);
     await page.getByRole("button", { name: "더 보기" }).click();
     await expect(page.getByRole("menuitem", { name: "책 정보" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "책 스타일" })).toBeVisible();
     await expect(page.getByRole("menuitem", { name: "내보내기" })).toBeVisible();
   });
 

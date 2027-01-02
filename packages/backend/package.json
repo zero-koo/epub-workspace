@@ -14,13 +14,13 @@
   "dependencies": {
     "@convex-dev/auth": "2.1.0",
     "@epub/chapter": "workspace:*",
+    "@epub/epub": "workspace:*",
     "@vercel/blob": "3.0.1",
     "convex": "1.52.0",
     "convex-helpers": "0.1.140"
   },
   "devDependencies": {
     "@edge-runtime/vm": "5.0.0",
-    "@epub/epub": "workspace:*",
     "@types/node": "24.0.0",
     "convex-test": "0.0.76",
     "fast-check": "5.0.1",

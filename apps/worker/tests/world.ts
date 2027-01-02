@@ -211,6 +211,9 @@ export async function setUp({
   ): Promise<void> => {
     await author.as.mutation(api.projects.save, { projectId, ...fields });
   };
+  /** 책 스타일이 생기기 전에 만든 책이나 가져온 책으로 만든다. */
+  const forgetStyle = async (): Promise<void> =>
+    await inDb(async ({ db }) => await db.patch("projects", projectId, { style: undefined }));
 
   const begin = async (options = DEFAULTS) =>
     await author.as.mutation(api.exports.begin, { projectId, options });
@@ -262,7 +265,18 @@ export async function setUp({
       addChapter,
       addAsset,
     },
-    ...{ setToc, setDraft, saveProject, begin, settle, get, runExport, download, exportedAssets },
+    ...{
+      setToc,
+      setDraft,
+      saveProject,
+      forgetStyle,
+      begin,
+      settle,
+      get,
+      runExport,
+      download,
+      exportedAssets,
+    },
   };
 }
 

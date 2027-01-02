@@ -1,6 +1,7 @@
 /** 미리보기만 420px 자리에 띄운다. 테스트가 `show` 로 받는 값을 바꾼다. */
 
 import type { ChapterDoc } from "@epub/chapter";
+import { BASIC_STYLE } from "@epub/epub/book-style";
 import { createRoot } from "react-dom/client";
 import { Preview } from "../../src/features/preview/index.js";
 import "../../src/styles.css";
@@ -30,6 +31,7 @@ globalThis.harness = {
           imageUrls={new Map(Object.entries(imageUrls))}
           language="ko"
           onImageError={(assetId) => brokenImages.push(assetId)}
+          style={BASIC_STYLE}
           title="비밀 제목"
         />
       </div>,

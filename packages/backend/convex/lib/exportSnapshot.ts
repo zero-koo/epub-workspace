@@ -42,7 +42,7 @@ const tooLarge = () => new ConvexError({ code: "export-too-large" });
 /** 지금의 책을 적는다. 넣을 챕터가 없으면 `no-chapters`, 너무 크면 `export-too-large` 다. */
 export async function saveSnapshot(
   ctx: MutationCtx,
-  { _id: projectId, title, language, metadata, coverAssetId }: Doc<"projects">,
+  { _id: projectId, title, language, metadata, style, coverAssetId }: Doc<"projects">,
   {
     exportId,
     includeDrafts,
@@ -61,6 +61,7 @@ export async function saveSnapshot(
       title,
       language,
       metadata,
+      ...(style !== undefined && { style }),
       ...(coverAssetId !== undefined && { coverAssetId }),
       fonts: await fontsOf(ctx, projectId),
     },

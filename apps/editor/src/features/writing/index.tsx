@@ -1,5 +1,6 @@
 import { api } from "@epub/backend/convex/_generated/api.js";
 import type { Id } from "@epub/backend/convex/_generated/dataModel.js";
+import { BASIC_STYLE } from "@epub/epub/book-style";
 import { CatchBoundary, type ErrorComponentProps, useRouter } from "@tanstack/react-router";
 import { useConvex, useConvexAuth } from "convex/react";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
@@ -9,6 +10,7 @@ import { MANUSCRIPT_FONT, rememberChapter, useSetting } from "../../lib/settings
 import { ShortcutsDialog } from "../../ui/shortcutsDialog.js";
 import { useBookColor } from "../bookColor/index.js";
 import { BookInfo } from "../bookInfo/index.js";
+import { BookStyleSettings } from "../bookStyle/index.js";
 import { ChapterList } from "../chapters/index.js";
 import { Clips } from "../clips/index.js";
 import { Exporting } from "../exporting/index.js";
@@ -114,7 +116,12 @@ export function Writing({ projectId, chapterId, at }: WritingProps) {
         onWindow={setWindow}
         preview={
           current !== null && (
-            <LivePreview session={current} images={images} language={project?.language ?? "ko"} />
+            <LivePreview
+              images={images}
+              language={project?.language ?? "ko"}
+              session={current}
+              style={project?.style ?? BASIC_STYLE}
+            />
           )
         }
         side={side}
@@ -136,6 +143,15 @@ export function Writing({ projectId, chapterId, at }: WritingProps) {
       />
       <Beside>
         <BookInfo onClose={closeWindow} open={window?.kind === "bookInfo"} projectId={projectId} />
+        {project !== undefined && (
+          <BookStyleSettings
+            images={images}
+            onClose={closeWindow}
+            open={window?.kind === "bookStyle"}
+            project={project}
+            session={current}
+          />
+        )}
         <Exporting
           book={book}
           isBehind={window !== null && window.kind !== "export"}

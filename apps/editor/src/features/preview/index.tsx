@@ -1,5 +1,6 @@
 import type { ChapterDoc } from "@epub/chapter";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import type { BookStyle } from "@epub/epub/book-style";
+import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   type ChapterView,
   type FrameMessage,
@@ -23,14 +24,18 @@ export interface PreviewProps {
   title: string | null;
   /** 책의 언어 태그. */
   language: string;
+  /** 내보낸 책과 같은 CSS 가 되는 값. 바뀌면 바로 다시 그린다. */
+  style: BookStyle;
   /** 에셋 id 마다 서명한 주소. 아직 받지 못한 것은 없다. */
   imageUrls: ReadonlyMap<string, string>;
   /** 그 에셋의 주소가 열리지 않는다. 프레임을 연 동안 같은 에셋은 1분에 한 번만 부른다. */
   onImageError: (assetId: string) => void;
+  /** 틀 아래의 글. */
+  note?: ReactNode;
 }
 
 /** 미리보기(docs/SCREENS.md §11). 부모를 채운다. */
-export function Preview(props: PreviewProps) {
+export function Preview({ note, ...props }: PreviewProps) {
   const [attempt, setAttempt] = useState(0);
   return (
     <section
@@ -39,9 +44,10 @@ export function Preview(props: PreviewProps) {
     >
       <Phone key={attempt} {...props} onRetry={() => setAttempt(attempt + 1)} />
       <p className="text-center text-muted text-status">
-        {isBlank(props.doc)
-          ? "아직 쓴 글이 없습니다."
-          : "글꼴과 글자 크기는 읽는 앱에 따라 달라집니다"}
+        {note ??
+          (isBlank(props.doc)
+            ? "아직 쓴 글이 없습니다."
+            : "글꼴과 글자 크기는 읽는 앱에 따라 달라집니다")}
       </p>
     </section>
   );
@@ -53,13 +59,18 @@ function draw(frame: HTMLIFrameElement | null, chapter: ChapterView, theme: "lig
     chapterId: chapter.chapterId,
     xhtml: toXhtml(chapter),
     theme,
+    style: chapter.style,
   };
   // 프레임의 출처가 `null` 이라 받는 곳을 적을 수 없다. CSP 의 `frame-src` 가 프레임을 우리 사이트에 묶어 둔다(ADR-0013).
   frame?.contentWindow?.postMessage(message, "*");
 }
 
-function Phone({ onRetry, onImageError, ...chapter }: PreviewProps & { onRetry: () => void }) {
-  const { chapterId, doc, title, language, imageUrls } = chapter;
+function Phone({
+  onRetry,
+  onImageError,
+  ...chapter
+}: Omit<PreviewProps, "note"> & { onRetry: () => void }) {
+  const { chapterId, doc, title, language, style, imageUrls } = chapter;
   const frame = useRef<HTMLIFrameElement>(null);
   const reported = useRef(new Map<string, number>());
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
@@ -101,11 +112,11 @@ function Phone({ onRetry, onImageError, ...chapter }: PreviewProps & { onRetry: 
       return;
     }
     const timer = setTimeout(
-      () => draw(frame.current, { chapterId, doc, title, language, imageUrls }, theme),
+      () => draw(frame.current, { chapterId, doc, title, language, style, imageUrls }, theme),
       REDRAW_DELAY_MS,
     );
     return () => clearTimeout(timer);
-  }, [state, chapterId, doc, title, language, imageUrls, theme]);
+  }, [state, chapterId, doc, title, language, style, imageUrls, theme]);
 
   if (state === "failed") {
     return (

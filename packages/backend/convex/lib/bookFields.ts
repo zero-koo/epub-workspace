@@ -3,6 +3,7 @@
  * 한 트랜잭션의 읽기 한도(16 MiB)에 든다. 늘리려면 그 셈을 다시 한다(docs/ARCHITECTURE.md §5.1).
  */
 
+import { isBookStyle } from "@epub/epub/book-style";
 import { ConvexError, compareValues } from "convex/values";
 import type { Doc } from "../_generated/dataModel.js";
 
@@ -106,6 +107,13 @@ function fitField<Field extends keyof BookFields>(
 ): [Field, BookFields[Field]][] {
   const value: BookFields[Field] | undefined = given[field];
   return value === undefined ? [] : [[field, rules[field].fit(value)]];
+}
+
+/** 화면은 범위 안의 값만 보낸다. */
+export function checkStyle(style: Doc<"projects">["style"]): void {
+  if (style !== undefined && !isBookStyle(style)) {
+    throw new ConvexError({ code: "invalid-arguments" });
+  }
 }
 
 export const checkChapterTitle = (title: string): void => chapterTitle.check(title);

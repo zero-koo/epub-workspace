@@ -2,7 +2,8 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { png } from "@epub/backend/tests/sampleFiles.js";
-import { parseEpub } from "@epub/epub";
+import { parseEpub, readZip } from "@epub/epub";
+import { BASIC_STYLE, bookStyleCss, PAPER_BOOK_STYLE } from "@epub/epub/book-style";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULTS, passed, say, setUp } from "./world.js";
 
@@ -40,6 +41,27 @@ const entries = (event: string) =>
   logged
     .map((line) => JSON.parse(line) as Record<string, unknown>)
     .filter((entry) => entry.event === event);
+
+describe("책 스타일", () => {
+  const styleSheetOf = async (world: Awaited<ReturnType<typeof setUp>>) => {
+    const { exportId } = await world.runExport({ includeDrafts: false, validate: false });
+    return (await readZip(await world.download(exportId))).get("OEBPS/style.css")?.toString();
+  };
+
+  it("저장한 스타일의 CSS 로 내보낸다", async () => {
+    const world = await setUp();
+    await world.addChapter("1화", say("본문"));
+    await world.saveProject({ style: PAPER_BOOK_STYLE });
+    expect(await styleSheetOf(world)).toBe(bookStyleCss(PAPER_BOOK_STYLE));
+  });
+
+  it("스타일이 생기기 전의 책은 「기본」의 CSS 로 내보낸다", async () => {
+    const world = await setUp();
+    await world.addChapter("1화", say("본문"));
+    await world.forgetStyle();
+    expect(await styleSheetOf(world)).toBe(bookStyleCss(BASIC_STYLE));
+  });
+});
 
 describe("검증", () => {
   it("검증을 끄면 epubcheck 를 돌리지 않는다", async () => {

@@ -1,4 +1,4 @@
-import { DEFAULT_STYLE } from "@epub/epub/default-style";
+import { BASIC_STYLE, bookStyleCss, isBookStyle } from "@epub/epub/book-style";
 import type { FrameMessage, RenderMessage } from "./messages.js";
 import { READER_STYLE } from "./readerStyle.js";
 
@@ -38,7 +38,18 @@ function replaceBody(fresh: HTMLElement): void {
 
 let shownChapter: string | undefined;
 
-function render({ chapterId, xhtml, theme }: RenderMessage): void {
+const sheet = document.createElement("style");
+document.head.append(sheet);
+
+function dress(style: unknown): void {
+  const css = bookStyleCss(isBookStyle(style) ? style : BASIC_STYLE) + READER_STYLE;
+  // 같은 것을 다시 넣어도 브라우저는 모든 글의 모양을 새로 셈한다.
+  if (sheet.textContent !== css) {
+    sheet.textContent = css;
+  }
+}
+
+function render({ chapterId, xhtml, theme, style }: RenderMessage): void {
   const chapter = new DOMParser().parseFromString(xhtml, "application/xhtml+xml");
   for (const element of chapter.body.querySelectorAll(REMOVED)) {
     element.remove();
@@ -52,6 +63,7 @@ function render({ chapterId, xhtml, theme }: RenderMessage): void {
   }
   root.lang = chapter.documentElement.lang;
   root.dataset.theme = theme;
+  dress(style);
   replaceBody(chapter.body);
   if (chapterId !== shownChapter) {
     shownChapter = chapterId;
@@ -79,10 +91,6 @@ function followOnlyFootnotes(event: MouseEvent): void {
     goTo(href.slice(1));
   }
 }
-
-const style = document.createElement("style");
-style.textContent = DEFAULT_STYLE + READER_STYLE;
-document.head.append(style);
 
 document.addEventListener("click", followOnlyFootnotes);
 document.addEventListener("auxclick", (event) => event.preventDefault());

@@ -3,8 +3,10 @@ import { chapterDocs } from "@epub/chapter/testing";
 import { checkFixture } from "@epub/epub-validate/testing";
 import { sample } from "fast-check";
 import { describe, expect, it } from "vitest";
+import { type BookStyle, PAPER_BOOK_STYLE, WEB_NOVEL_STYLE } from "../src/bookStyle.js";
 import { type Book, buildEpub } from "../src/index.js";
 import { bookOf, doc, image, OPTIONS, png, STYLED, say } from "./sampleBook.js";
+import { EVERY_CHOICE } from "./styleChoices.js";
 
 describe("epubcheck", () => {
   const check = (fixture: string, book: Book) => checkFixture(fixture, buildEpub(book, OPTIONS));
@@ -92,6 +94,16 @@ describe("epubcheck", () => {
     const assets = [...new Set(ids)].map(png);
     expect(assets.length).toBeGreaterThan(10);
     expect(await check("every-node.epub", bookOf({ chapters, assets }))).toEqual([]);
+  });
+
+  it.each<[string, BookStyle]>([
+    ["웹소설", WEB_NOVEL_STYLE],
+    ["종이책", PAPER_BOOK_STYLE],
+    ...EVERY_CHOICE.map((style, at): [string, BookStyle] => [`고른 값 ${at + 1}`, style]),
+  ])("책 스타일 「%s」에 오류도 경고도 없다", { timeout: 60_000 }, async (_, style) => {
+    const content = doc(...STYLED, { type: "horizontal_rule" }, say("다음 장면"));
+    const book = bookOf({ chapters: [{ title: "1화", doc: content }], style });
+    expect(await check("book-style.epub", book)).toEqual([]);
   });
 
   it("고친 제목과 언어, 묶는 제목이 든 목차에 오류가 없다", { timeout: 60_000 }, async () => {

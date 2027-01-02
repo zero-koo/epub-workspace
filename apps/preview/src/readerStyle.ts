@@ -1,4 +1,4 @@
-/** 글꼴을 정하지 않은 책을 휴대폰의 리더 앱이 보이는 모습(docs/SCREENS.md §2.4). 기본 스타일 위에 얹는다. */
+/** 글꼴을 정하지 않은 책을 휴대폰의 리더 앱이 보이는 모습(docs/SCREENS.md §2.4). 책 스타일 위에 얹는다. */
 export const READER_STYLE = `:root {
   color-scheme: light;
   background: #ffffff;
