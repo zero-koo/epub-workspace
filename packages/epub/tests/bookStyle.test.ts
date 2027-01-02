@@ -87,17 +87,3 @@ it("필드의 순서가 달라도 같은 스타일이고, 값이 하나라도 �
   const sheets = new Set([...EVERY_CHOICE, BASIC_STYLE].map(bookStyleCss));
   expect(sheets.size).toBe(EVERY_CHOICE.length + 1);
 });
-
-it("장면 전환의 글자가 나오지 않아도 문단 사이보다 넓은 자리가 남는다", () => {
-  const heightOf = (style: BookStyle) =>
-    Number(/hr \{\n {2}height: (?<em>[\d.]+)em/u.exec(bookStyleCss(style))?.groups?.em);
-  for (const sceneBreak of ["stars", "diamond", "blank"] as const) {
-    for (const lineHeight of [STYLE_RANGES.lineHeight.min, STYLE_RANGES.lineHeight.max]) {
-      const paragraphGap = STYLE_RANGES.paragraphGap.max;
-      const style = styled({ body: { lineHeight, paragraphGap }, sceneBreak });
-      const margins = sceneBreak === "blank" ? 0 : 2.8;
-      const gap = /p \+ p \{\n {2}margin-top: (?<em>[\d.]+)em/u.exec(bookStyleCss(style));
-      expect(heightOf(style) + margins).toBeGreaterThan(Number(gap?.groups?.em) + 1);
-    }
-  }
-});

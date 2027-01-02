@@ -155,7 +155,7 @@ sub, sup {
   text-align: justify;
 }
 
-li > p, figcaption, aside p {
+${body.align === "justify" ? ".align-left, .align-center, .align-right {\n  word-break: keep-all;\n}\n\n" : ""}li > p, figcaption, aside p {
   text-indent: 0;
 }
 
@@ -191,6 +191,13 @@ const BODY_ALIGN_CSS: Record<BookStyle["body"]["align"], string> = {
   justify: "  text-align: justify;\n  word-break: normal;\n",
 };
 
+/** 제목 1 이 「기본」의 크기일 때 브라우저가 그리는 제목 2 와 3 의 크기. */
+const SMALLER_TITLES = { h2: 1.5, h3: 1.17 };
+
+/** 제목 1 을 줄인 만큼 줄여, 제목 1 이 더 작아지지 않는다. */
+const follow = (basicSize: number, size: number): number =>
+  1 + ((basicSize - 1) * (size - 1)) / (BASIC_STYLE.title.size - 1);
+
 /** `em` 은 제목의 글자 크기를 따르므로 나눠 적는다. */
 function titleCss(title: BookStyle["title"]): string {
   const { align, size, spaceAbove } = title;
@@ -202,6 +209,14 @@ function titleCss(title: BookStyle["title"]): string {
   margin-top: ${em(spaceAbove / size)};
   font-size: ${em(size)};
   text-align: ${align};
+}
+
+h2 {
+  font-size: ${em(follow(SMALLER_TITLES.h2, size))};
+}
+
+h3 {
+  font-size: ${em(follow(SMALLER_TITLES.h3, size))};
 }
 
 `;

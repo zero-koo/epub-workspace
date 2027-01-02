@@ -256,7 +256,7 @@ it("스타일을 고른 책은 그 CSS 로 만든다", async () => {
   expect(text("OEBPS/style.css")).toBe(bookStyleCss(WEB_NOVEL_STYLE));
 });
 
-it("스타일이 없는 책의 모든 챕터가 기본 스타일을 쓴다", async () => {
+it("스타일이 없는 책의 모든 챕터가 「기본」을 쓴다", async () => {
   const { text } = await open(bookOf());
   expect(text("OEBPS/style.css")).toBe(bookStyleCss(BASIC_STYLE));
   expect(text(chapterPath(2))).toMatch(

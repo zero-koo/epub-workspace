@@ -39,7 +39,7 @@ const isBlankNode = (doc: Node) => isBlank(doc.toJSON() as ChapterDoc);
 interface StylePreviewProps {
   style: BookStyle;
   language: string;
-  /** 연 챕터가 없으면 `null` 이다. */
+  /** 연 챕터가 없거나 아직 받지 못했으면 `null` 이다. */
   session: ChapterSession | null;
   images: ImageUrls;
 }
@@ -54,7 +54,7 @@ export function StylePreview({ style, language, session, images }: StylePreviewP
       doc={SAMPLE}
       imageUrls={NO_IMAGES}
       language="ko"
-      note={`아직 쓴 글이 없어 예문으로 미리 봅니다. ${followsReader}`}
+      note={`${session === null ? "" : "아직 쓴 글이 없어 "}예문으로 미리 봅니다. ${followsReader}`}
       onImageError={nothing}
       style={style}
       title={null}
