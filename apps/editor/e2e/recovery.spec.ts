@@ -255,12 +255,8 @@ async function expectFits(page: Page): Promise<void> {
     )
     .toBe(true);
   await atEachWidth(page, async (width) => {
-    // 폭을 바꾼 바로 뒤에는 아직 앞의 배치다.
-    await expect
-      .poll(async () => await page.evaluate(() => document.documentElement.scrollWidth), {
-        message: `${width}`,
-      })
-      .toBeLessThanOrEqual(width);
+    const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+    expect(scrollWidth, `${width}`).toBeLessThanOrEqual(width);
     await expectAccessible(page);
   });
 }
